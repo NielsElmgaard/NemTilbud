@@ -1,0 +1,61 @@
+# NemTilbud
+
+A personal, unified promotional flyer for Danish grocery chains that tracks offer price history, highlights cross-chain bargains, and watches for target deals.
+
+## Language
+
+**Chain**:
+A Danish grocery retail chain (e.g. Rema 1000, Netto, Lidl, Meny, 365discount) whose national weekly **Circular** is tracked.
+_Avoid_: Store, supermarket, shop, retailer, branch
+
+**Circular**:
+A **Chain**'s periodic promotional flyer covering a defined validity window (current or upcoming week), containing a set of **Offers**.
+_Avoid_: Flyer, catalog, pamphlet, newspaper
+
+**Offer**:
+A single promotional price listing from a **Chain**'s **Circular**, with a total price, pack size, **Unit Price**, and validity period, linked to a **Product** and **Category**.
+_Avoid_: Deal, discount, promo, item
+
+**Product**:
+A canonical grocery item identified by **Brand** and item type across pack sizes (e.g. Lurpak Smør across 200g and 250g packs), used to compare **Offers** across **Chains** and track price history via **Unit Price**.
+_Avoid_: SKU, article, vare
+
+**Brand**:
+A product manufacturer or label (e.g. Arla, Lurpak, Änglamark) used to identify **Products** and as a target for a **Watch**.
+_Avoid_: Maker, producer, mærke
+
+**Category**:
+A normalized grocery classification (e.g. Skrabeæg, Mælk) grouping **Products** — including chain-specific private labels — for browsing, cross-brand comparison, and broad **Watches**.
+_Avoid_: Department, aisle, group, tag
+
+**Unit Price**:
+The normalized price of an **Offer** expressed per standard unit (kr/kg, kr/l, or kr/stk), enabling fair comparison of **Offers** with different pack sizes across **Chains** and over time.
+_Avoid_: Kilopris, comparison price
+
+**Price Verdict**:
+An assessment of an **Offer**'s **Unit Price** compared against the rolling 12-month historical median **Unit Price** for that **Product** (alongside historical min/max), shown as neutral when fewer than 3 historical data points exist.
+_Avoid_: Deal score, rating, discount percentage
+
+**Next-Week Warning**:
+A notice on a current **Offer** (or **Shopping List** entry) indicating that a cheaper **Offer** for the same **Product** — or, at a softer level, the same **Category** — is already published in an upcoming **Circular**.
+_Avoid_: Future alert, wait banner
+
+**Watch**:
+A user-defined monitoring rule targeting a **Product**, **Brand**, **Category**, or free-text keyword, triggered when a matching **Offer** appears in selected **Chains** (optionally under a max total price or max **Unit Price**).
+_Avoid_: Alert rule, tracker, subscription, overvågning
+
+**Watch Match**:
+An in-app notification record created when a newly ingested **Offer** satisfies an active **Watch**, trackable as unread/seen and convertible into a **Shopping List** entry.
+_Avoid_: Notification, hit, alert
+
+**Shopping List**:
+The user's unified purchase-planning list containing both free-text entries and offer-backed entries that display the chosen **Offer** (with **Chain**, price, and quantity) while retaining their link to the underlying **Product** or **Category** for cross-chain **Trip Plan** optimization.
+_Avoid_: Cart, basket, checklist
+
+**Trip Plan**:
+An optimized assignment of **Shopping List** entries across at most a user-chosen number of **Chains** (selected from the active **Chains**), ranked by a configurable priority (e.g. maximum item coverage first vs. lowest checkout total), surfacing any uncovered items and top alternative combinations.
+_Avoid_: Route, store split, shopping optimization
+
+**Alias Rule**:
+A user-confirmed mapping that permanently merges two **Products** or assigns a raw circular title to a canonical **Product** or **Category**, applied automatically on future **Circular** imports.
+_Avoid_: Override, manual fix, regex rule
