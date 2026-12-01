@@ -1,0 +1,532 @@
+import { describe, expect, it } from "vitest";
+import { createDatabase } from "../../src/server/db/client.js";
+import { createApp } from "../../src/server/app.js";
+import type {
+  CircularDataSource,
+  ExternalCircular,
+  ExternalOffer,
+} from "../../src/server/ingestion/circular-data-source.js";
+
+function createFakeDataSource(
+  circularsByChain: Record<string, ExternalCircular[]>,
+  offersByCircular: Record<string, ExternalOffer[]>,
+  failingChains: Record<string, string> = {},
+): CircularDataSource {
+  return {
+    sourceName: "fake",
+    async fetchCirculars(chainExternalIds: string[]) {
+      const result: ExternalCircular[] = [];
+      for (const chainExternalId of chainExternalIds) {
+        const failure = failingChains[chainExternalId];
+        if (failure) {
+          throw new Error(failure);
+        }
+        result.push(...(circularsByChain[chainExternalId] ?? []));
+      }
+      return result;
+    },
+    async fetchOffers(circularExternalId: string) {
+      return offersByCircular[circularExternalId] ?? [];
+    },
+  };
+}
+
+describe("NemTilbud HTTP API + SQLite seam", () => {
+  it("seeds the five initial Chains and ~15-25 canonical Danish Categories on startup", async () => {
+    const db = createDatabase(":memory:");
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource({}, {}),
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const chainsRes = await app.request("/api/chains");
+    expect(chainsRes.status).toBe(200);
+    const chainsBody = (await chainsRes.json()) as {
+      chains: Array<{ id: string; name: string; externalId: string }>;
+    };
+
+    expect(chainsBody.chains.map((c) => c.name)).toEqual([
+      "REMA 1000",
+      "Netto",
+      "Lidl",
+      "MENY",
+      "365discount",
+    ]);
+    expect(chainsBody.chains.map((c) => c.externalId)).toEqual([
+      "11deC",
+      "9ba51",
+      "71c90",
+      "267e1m",
+      "DWZE1w",
+    ]);
+
+    const categoriesRes = await app.request("/api/categories");
+    expect(categoriesRes.status).toBe(200);
+    const categoriesBody = (await categoriesRes.json()) as {
+      categories: Array<{ id: string; name: string }>;
+    };
+
+    expect(categoriesBody.categories.length).toBeGreaterThanOrEqual(15);
+    expect(categoriesBody.categories.length).toBeLessThanOrEqual(25);
+    expect(categoriesBody.categories.map((c) => c.name)).toEqual(
+      expect.arrayContaining([
+        "Frugt & grønt",
+        "Brød & bagværk",
+        "Mælk & mejeri",
+        "Skrabeæg & æg",
+        "Smør & blandingsprodukter",
+      ]),
+    );
+
+    db.close();
+  });
+
+  it("syncs Circulars and Offers and returns only currently valid Offers in the current view, excluding upcoming Offers", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const dataSource = createFakeDataSource(
+      {
+        "11deC": [
+          {
+            source: "fake",
+            externalId: "rema-w49",
+            chainExternalId: "11deC",
+            label: "Uge 49",
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T11:00:00.000Z",
+            isNonFood: false,
+            offerCount: 2,
+            rawSnapshot: { id: "rema-w49" },
+          },
+        ],
+        "9ba51": [
+          {
+            source: "fake",
+            externalId: "netto-w49-nonfood",
+            chainExternalId: "9ba51",
+            label: "Netto uge 49 Nonfood",
+            validFrom: "2026-11-27T23:00:00.000Z",
+            validTo: "2026-12-04T22:59:59.000Z",
+            publishedAt: "2026-11-26T08:00:00.000Z",
+            isNonFood: true,
+            offerCount: 1,
+            rawSnapshot: { id: "netto-w49-nonfood" },
+          },
+        ],
+      },
+      {
+        "rema-w49": [
+          {
+            source: "fake",
+            externalId: "offer-current-1",
+            circularExternalId: "rema-w49",
+            chainExternalId: "11deC",
+            title: "REMA 1000 Dansk ovnklar flæskesteg",
+            description: "PR. ½ KG",
+            totalPrice: 6.95,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: "https://example.test/flaeskesteg.webp",
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T11:00:00.000Z",
+            circularPage: 1,
+            rawQuantity: null,
+            rawSnapshot: { id: "offer-current-1" },
+          },
+          {
+            source: "fake",
+            externalId: "offer-midweek-upcoming",
+            circularExternalId: "rema-w49",
+            chainExternalId: "11deC",
+            title: "Kærgården",
+            description: "200 g",
+            totalPrice: 10,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: "https://example.test/kaergaarden.webp",
+            validFrom: "2026-12-02T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T11:00:00.000Z",
+            circularPage: 27,
+            rawQuantity: null,
+            rawSnapshot: { id: "offer-midweek-upcoming" },
+          },
+        ],
+        "netto-w49-nonfood": [
+          {
+            source: "fake",
+            externalId: "offer-nonfood-1",
+            circularExternalId: "netto-w49-nonfood",
+            chainExternalId: "9ba51",
+            title: "Kronelys",
+            description: "10-pak",
+            totalPrice: 35,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: "https://example.test/kronelys.webp",
+            validFrom: "2026-11-27T23:00:00.000Z",
+            validTo: "2026-12-04T22:59:59.000Z",
+            publishedAt: "2026-11-26T08:00:00.000Z",
+            circularPage: 6,
+            rawQuantity: null,
+            rawSnapshot: { id: "offer-nonfood-1" },
+          },
+        ],
+      },
+    );
+
+    const app = createApp({
+      db,
+      dataSource,
+      clock: () => now,
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+    const syncBody = (await syncRes.json()) as {
+      status: string;
+      totalCircularsIngested: number;
+      totalOffersIngested: number;
+    };
+    expect(syncBody.status).toBe("completed");
+    expect(syncBody.totalCircularsIngested).toBe(2);
+    expect(syncBody.totalOffersIngested).toBe(3);
+
+    // Current offers view excludes upcoming mid-week Kærgården
+    const currentRes = await app.request("/api/offers");
+    expect(currentRes.status).toBe(200);
+    const currentBody = (await currentRes.json()) as {
+      offers: Array<{
+        title: string;
+        chainName: string;
+        totalPrice: number;
+        validFrom: string;
+        validTo: string;
+        imageUrl: string | null;
+        isNonFood: boolean;
+      }>;
+    };
+
+    expect(currentBody.offers.map((o) => o.title)).toEqual([
+      "Kronelys",
+      "REMA 1000 Dansk ovnklar flæskesteg",
+    ]);
+    const flaeskesteg = currentBody.offers.find((o) =>
+      o.title.includes("flæskesteg"),
+    );
+    expect(flaeskesteg).toMatchObject({
+      chainName: "REMA 1000",
+      totalPrice: 6.95,
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      imageUrl: "https://example.test/flaeskesteg.webp",
+      isNonFood: false,
+    });
+
+    // Filtering out non-food offers
+    const foodOnlyRes = await app.request("/api/offers?includeNonFood=false");
+    const foodOnlyBody = (await foodOnlyRes.json()) as {
+      offers: Array<{ title: string }>;
+    };
+    expect(foodOnlyBody.offers.map((o) => o.title)).toEqual([
+      "REMA 1000 Dansk ovnklar flæskesteg",
+    ]);
+
+    // Upcoming view contains mid-week Kærgården
+    const upcomingRes = await app.request("/api/offers?window=upcoming");
+    const upcomingBody = (await upcomingRes.json()) as {
+      offers: Array<{ title: string; isUpcoming: boolean }>;
+    };
+    expect(upcomingBody.offers).toHaveLength(1);
+    expect(upcomingBody.offers[0]).toMatchObject({
+      title: "Kærgården",
+      isUpcoming: true,
+    });
+
+    db.close();
+  });
+
+  it("re-syncs idempotently without duplicates and retains expired Offers indefinitely", async () => {
+    let currentTime = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    let currentPrice = 15;
+    let weekNumber = 49;
+
+    const dataSource: CircularDataSource = {
+      sourceName: "fake",
+      async fetchCirculars(chainExternalIds) {
+        if (!chainExternalIds.includes("11deC")) {
+          return [];
+        }
+        if (weekNumber === 49) {
+          return [
+            {
+              source: "fake",
+              externalId: "rema-w49",
+              chainExternalId: "11deC",
+              label: "Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: { week: 49 },
+            },
+          ];
+        }
+        return [
+          {
+            source: "fake",
+            externalId: "rema-w50",
+            chainExternalId: "11deC",
+            label: "Uge 50",
+            validFrom: "2026-12-05T23:00:00.000Z",
+            validTo: "2026-12-12T22:59:59.000Z",
+            publishedAt: "2026-12-02T11:00:00.000Z",
+            isNonFood: false,
+            offerCount: 1,
+            rawSnapshot: { week: 50 },
+          },
+        ];
+      },
+      async fetchOffers(circularExternalId) {
+        if (circularExternalId === "rema-w49") {
+          return [
+            {
+              source: "fake",
+              externalId: "schulstad-1",
+              circularExternalId: "rema-w49",
+              chainExternalId: "11deC",
+              title: "Schulstad Brød",
+              description: "470-1080 g",
+              totalPrice: currentPrice,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 9,
+              rawQuantity: null,
+              rawSnapshot: { price: currentPrice },
+            },
+          ];
+        }
+        return [
+          {
+            source: "fake",
+            externalId: "lurpak-1",
+            circularExternalId: "rema-w50",
+            chainExternalId: "11deC",
+            title: "Lurpak Smør",
+            description: "200 g",
+            totalPrice: 14,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-12-05T23:00:00.000Z",
+            validTo: "2026-12-12T22:59:59.000Z",
+            publishedAt: "2026-12-02T11:00:00.000Z",
+            circularPage: 2,
+            rawQuantity: null,
+            rawSnapshot: { price: 14 },
+          },
+        ];
+      },
+    };
+
+    const app = createApp({
+      db,
+      dataSource,
+      clock: () => currentTime,
+    });
+
+    // First sync
+    await app.request("/api/sync", { method: "POST" });
+
+    // Second sync with updated price on same offer (idempotent update, no duplicate)
+    currentPrice = 12;
+    await app.request("/api/sync", { method: "POST" });
+
+    const afterResyncRes = await app.request("/api/offers?window=all");
+    const afterResyncBody = (await afterResyncRes.json()) as {
+      offers: Array<{ title: string; totalPrice: number }>;
+    };
+    expect(afterResyncBody.offers).toHaveLength(1);
+    expect(afterResyncBody.offers[0]).toMatchObject({
+      title: "Schulstad Brød",
+      totalPrice: 12,
+    });
+
+    // Advance clock into next week and sync new circular
+    currentTime = new Date("2026-12-07T10:00:00.000Z");
+    weekNumber = 50;
+    await app.request("/api/sync", { method: "POST" });
+
+    // Current view only shows week 50 offer
+    const currentWeekRes = await app.request("/api/offers");
+    const currentWeekBody = (await currentWeekRes.json()) as {
+      offers: Array<{ title: string; isExpired: boolean }>;
+    };
+    expect(currentWeekBody.offers.map((o) => o.title)).toEqual(["Lurpak Smør"]);
+
+    // All-time view retains expired week 49 offer indefinitely
+    const allTimeRes = await app.request("/api/offers?window=all");
+    const allTimeBody = (await allTimeRes.json()) as {
+      offers: Array<{ title: string; isExpired: boolean }>;
+    };
+    expect(allTimeBody.offers).toHaveLength(2);
+    expect(
+      allTimeBody.offers.find((o) => o.title === "Schulstad Brød")?.isExpired,
+    ).toBe(true);
+    expect(
+      allTimeBody.offers.find((o) => o.title === "Lurpak Smør")?.isExpired,
+    ).toBe(false);
+
+    db.close();
+  });
+
+  it("isolates per-Chain sync failures and reports >12h staleness accurately via GET /api/sync/status", async () => {
+    let currentTime = new Date("2026-11-30T08:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const dataSource = createFakeDataSource(
+      {
+        "11deC": [
+          {
+            source: "fake",
+            externalId: "rema-w49",
+            chainExternalId: "11deC",
+            label: "Uge 49",
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T11:00:00.000Z",
+            isNonFood: false,
+            offerCount: 1,
+            rawSnapshot: { id: "rema-w49" },
+          },
+        ],
+      },
+      {
+        "rema-w49": [
+          {
+            source: "fake",
+            externalId: "offer-rema-1",
+            circularExternalId: "rema-w49",
+            chainExternalId: "11deC",
+            title: "Arla Letmælk",
+            description: "1 liter",
+            totalPrice: 10,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T11:00:00.000Z",
+            circularPage: 1,
+            rawQuantity: null,
+            rawSnapshot: { id: "offer-rema-1" },
+          },
+        ],
+      },
+      {
+        "9ba51": "Tjek 503 Service Unavailable for Netto",
+      },
+    );
+
+    const app = createApp({
+      db,
+      dataSource,
+      clock: () => currentTime,
+    });
+
+    // Before first sync: stale = true
+    const initialStatusRes = await app.request("/api/sync/status");
+    expect(initialStatusRes.status).toBe(200);
+    const initialStatus = (await initialStatusRes.json()) as {
+      isStale: boolean;
+      lastSuccessfulSyncAt: string | null;
+      staleThresholdHours: number;
+      chains: Array<{ chainId: string; lastStatus: string }>;
+    };
+    expect(initialStatus.isStale).toBe(true);
+    expect(initialStatus.lastSuccessfulSyncAt).toBeNull();
+    expect(initialStatus.staleThresholdHours).toBe(12);
+    expect(initialStatus.chains.every((c) => c.lastStatus === "never")).toBe(
+      true,
+    );
+
+    // Sync with Netto failing -> REMA 1000 still succeeds
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+    const syncBody = (await syncRes.json()) as {
+      status: string;
+      totalOffersIngested: number;
+      chains: Array<{
+        chainId: string;
+        status: string;
+        errorMessage: string | null;
+      }>;
+    };
+    expect(syncBody.status).toBe("partial_failure");
+    expect(syncBody.totalOffersIngested).toBe(1);
+    expect(
+      syncBody.chains.find((c) => c.chainId === "netto"),
+    ).toMatchObject({
+      status: "error",
+      errorMessage: "Tjek 503 Service Unavailable for Netto",
+    });
+    expect(
+      syncBody.chains.find((c) => c.chainId === "rema-1000")?.status,
+    ).toBe("success");
+
+    // REMA offer is persisted despite Netto error
+    const offersRes = await app.request("/api/offers");
+    const offersBody = (await offersRes.json()) as {
+      offers: Array<{ title: string }>;
+    };
+    expect(offersBody.offers.map((o) => o.title)).toEqual(["Arla Letmælk"]);
+
+    // Status right after sync: fresh (not stale) and surfaces Netto error
+    const freshStatusRes = await app.request("/api/sync/status");
+    const freshStatus = (await freshStatusRes.json()) as {
+      isStale: boolean;
+      lastSuccessfulSyncAt: string | null;
+      chains: Array<{
+        chainId: string;
+        lastStatus: string;
+        lastError: string | null;
+        lastSyncAt: string | null;
+      }>;
+    };
+    expect(freshStatus.isStale).toBe(false);
+    expect(freshStatus.lastSuccessfulSyncAt).toBe("2026-11-30T08:00:00.000Z");
+    expect(
+      freshStatus.chains.find((c) => c.chainId === "netto"),
+    ).toMatchObject({
+      lastStatus: "error",
+      lastError: "Tjek 503 Service Unavailable for Netto",
+    });
+
+    // Advance 11h 59m -> still not stale
+    currentTime = new Date("2026-11-30T19:59:00.000Z");
+    const stillFresh = (await (
+      await app.request("/api/sync/status")
+    ).json()) as { isStale: boolean };
+    expect(stillFresh.isStale).toBe(false);
+
+    // Advance past 12h (12h 01m) -> stale!
+    currentTime = new Date("2026-11-30T20:01:00.000Z");
+    const staleNow = (await (await app.request("/api/sync/status")).json()) as {
+      isStale: boolean;
+    };
+    expect(staleNow.isStale).toBe(true);
+
+    db.close();
+  });
+});
