@@ -128,6 +128,23 @@ CREATE TABLE IF NOT EXISTS sync_chain_results (
   synced_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS alias_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_type TEXT NOT NULL,
+  match_scope TEXT NOT NULL,
+  match_key TEXT NOT NULL,
+  extra_match_keys_json TEXT NOT NULL DEFAULT '[]',
+  source_label TEXT NOT NULL,
+  source_product_id TEXT,
+  target_product_id TEXT REFERENCES products(id) ON DELETE CASCADE,
+  target_category_id TEXT REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS alias_rules_scope_key_idx
+  ON alias_rules(match_scope, match_key);
+
 CREATE TABLE IF NOT EXISTS shopping_list_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,
@@ -135,7 +152,7 @@ CREATE TABLE IF NOT EXISTS shopping_list_entries (
   quantity INTEGER NOT NULL DEFAULT 1,
   checked INTEGER NOT NULL DEFAULT 0,
   selected_offer_id TEXT REFERENCES offers(id),
-  product_id TEXT REFERENCES products(id),
+  product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
   category_id TEXT REFERENCES categories(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

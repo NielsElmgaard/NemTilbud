@@ -1,17 +1,42 @@
 import { useState } from "react";
-import type { OfferDto, ProductOfferGroupDto } from "../../shared/types.js";
+import type {
+  CategoryDto,
+  OfferDto,
+  ProductOfferGroupDto,
+} from "../../shared/types.js";
 import {
   formatDanishPrice,
   formatUnitPrice,
   formatValidityWindow,
 } from "../format.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
+import {
+  OfferCorrectionControls,
+  type TargetProductOption,
+} from "./OfferCorrectionControls.js";
+import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
   onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
   shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
   addingOfferId?: string | null;
+  onOpenHistory?: (productId: string, productName: string) => void;
+  categories?: readonly CategoryDto[];
+  availableTargetProducts?: readonly TargetProductOption[];
+  mergeSourceProduct?: { productId: string; productName: string } | null;
+  isCorrectionSubmitting?: boolean;
+  onStartMerge?: (source: { productId: string; productName: string }) => void;
+  onConfirmMerge?: (targetProductId: string) => Promise<void>;
+  onCancelMerge?: () => void;
+  onReassignCategory?: (
+    productId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
+  onReassignOfferToProduct?: (
+    offerId: string,
+    targetProductId: string,
+  ) => Promise<void>;
 }
 
 export function ProductOfferCard({
@@ -19,9 +44,24 @@ export function ProductOfferCard({
   onAddOfferToShoppingList,
   shoppingListQuantitiesByOfferId,
   addingOfferId = null,
+  onOpenHistory,
+  categories,
+  availableTargetProducts,
+  mergeSourceProduct = null,
+  isCorrectionSubmitting = false,
+  onStartMerge,
+  onConfirmMerge,
+  onCancelMerge,
+  onReassignCategory,
+  onReassignOfferToProduct,
 }: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { bestOffer, alternativeOffers } = group;
+  const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
+  const canOpenHistory =
+    Boolean(onOpenHistory) &&
+    Boolean(group.productId) &&
+    !group.productId.startsWith("offer:");
 
   const formattedUnitPrice = formatUnitPrice(
     bestOffer.unitPriceMin,
@@ -98,6 +138,8 @@ export function ProductOfferCard({
           <p className="offer-description">{bestOffer.description}</p>
         ) : null}
 
+        {priceVerdict ? <PriceVerdictBadge verdict={priceVerdict} /> : null}
+
         <div className="offer-pricing">
           <div className="offer-price-block">
             <span className="offer-price">
@@ -116,29 +158,43 @@ export function ProductOfferCard({
           <NextWeekWarningBadge warning={nextWeekWarning} />
         ) : null}
 
-        {onAddOfferToShoppingList ? (
+        {onAddOfferToShoppingList || canOpenHistory ? (
           <div className="offer-card-actions">
-            {(() => {
-              const existingQty =
-                shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
-              const isAdding = addingOfferId === bestOffer.id;
-              return (
-                <button
-                  type="button"
-                  className={`add-to-list-button ${
-                    existingQty > 0 ? "is-on-list" : ""
-                  }`}
-                  disabled={isAdding}
-                  onClick={() => void onAddOfferToShoppingList(bestOffer)}
-                >
-                  {isAdding
-                    ? "Tilføjer..."
-                    : existingQty > 0
-                      ? `På indkøbslisten (${existingQty}) · +1`
-                      : "Tilføj til indkøbsliste"}
-                </button>
-              );
-            })()}
+            {onAddOfferToShoppingList
+              ? (() => {
+                  const existingQty =
+                    shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
+                  const isAdding = addingOfferId === bestOffer.id;
+                  return (
+                    <button
+                      type="button"
+                      className={`add-to-list-button ${
+                        existingQty > 0 ? "is-on-list" : ""
+                      }`}
+                      disabled={isAdding}
+                      onClick={() => void onAddOfferToShoppingList(bestOffer)}
+                    >
+                      {isAdding
+                        ? "Tilføjer..."
+                        : existingQty > 0
+                          ? `På indkøbslisten (${existingQty}) · +1`
+                          : "Tilføj til indkøbsliste"}
+                    </button>
+                  );
+                })()
+              : null}
+            {canOpenHistory ? (
+              <button
+                type="button"
+                className="history-action-button"
+                aria-label={`Prishistorik for ${group.productName}`}
+                onClick={() =>
+                  onOpenHistory?.(group.productId, group.productName)
+                }
+              >
+                Prishistorik
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -222,6 +278,25 @@ export function ProductOfferCard({
               </ul>
             ) : null}
           </div>
+        ) : null}
+
+        {onStartMerge &&
+        onConfirmMerge &&
+        onCancelMerge &&
+        onReassignCategory &&
+        onReassignOfferToProduct ? (
+          <OfferCorrectionControls
+            group={group}
+            categories={categories ?? []}
+            availableTargetProducts={availableTargetProducts ?? []}
+            mergeSourceProduct={mergeSourceProduct}
+            isSubmitting={isCorrectionSubmitting}
+            onStartMerge={onStartMerge}
+            onConfirmMerge={onConfirmMerge}
+            onCancelMerge={onCancelMerge}
+            onReassignCategory={onReassignCategory}
+            onReassignOfferToProduct={onReassignOfferToProduct}
+          />
         ) : null}
       </div>
     </article>

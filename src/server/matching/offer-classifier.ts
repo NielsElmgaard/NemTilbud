@@ -978,6 +978,30 @@ function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+export interface ComputedOfferKey {
+  cleanedTitle: string;
+  brand: string | null;
+  remainder: string;
+  normalizedKey: string;
+}
+
+export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
+  const cleanedTitle = cleanTitleText(rawTitle);
+  const { brand, remainder } = extractBrand(cleanedTitle);
+  const itemTokens = tokenizeNormalized(remainder);
+
+  const keyTokens = brand
+    ? [slugifyDanish(brand), ...itemTokens.map(slugifyDanish)].filter(Boolean)
+    : itemTokens.map(slugifyDanish).filter(Boolean);
+
+  const normalizedKey =
+    keyTokens.length > 0
+      ? keyTokens.join("-")
+      : slugifyDanish(cleanedTitle || rawTitle) || "ukendt-produkt";
+
+  return { cleanedTitle, brand, remainder, normalizedKey };
+}
+
 export class DeterministicOfferClassifier implements OfferClassifier {
   classify(input: OfferClassificationInput): OfferClassificationResult {
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
@@ -988,18 +1012,8 @@ export class DeterministicOfferClassifier implements OfferClassifier {
       validCategoryIds,
     );
 
-    const cleanedTitle = cleanTitleText(input.title);
-    const { brand, remainder } = extractBrand(cleanedTitle);
-    const itemTokens = tokenizeNormalized(remainder);
-
-    const keyTokens = brand
-      ? [slugifyDanish(brand), ...itemTokens.map(slugifyDanish)].filter(Boolean)
-      : itemTokens.map(slugifyDanish).filter(Boolean);
-
-    const normalizedKey =
-      keyTokens.length > 0
-        ? keyTokens.join("-")
-        : slugifyDanish(cleanedTitle || input.title) || "ukendt-produkt";
+    const { cleanedTitle, brand, remainder, normalizedKey } =
+      computeOfferNormalizedKey(input.title);
 
     // 1. Exact normalizedKey match against existing Products
     const exactMatch = input.existingProducts.find(

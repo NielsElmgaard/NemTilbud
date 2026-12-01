@@ -1,0 +1,425 @@
+import { and, asc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
+import type {
+  PriceVerdictDto,
+  PriceVerdictStatus,
+  ProductPriceHistoryPointDto,
+  ProductPriceHistoryResponse,
+  StandardUnit,
+} from "../../shared/types.js";
+import type { AppDatabase } from "../db/client.js";
+import { categories, chains, circulars, offers, products } from "../db/schema.js";
+import type { Clock } from "../ingestion/circular-data-source.js";
+
+export const MINIMUM_HISTORY_DATA_POINTS = 3;
+
+function roundToDecimals(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round((value + Number.EPSILON) * factor) / factor;
+}
+
+export function getRolling12MonthWindow(now: Date): {
+  windowStartIso: string;
+  windowEndIso: string;
+} {
+  const start = new Date(now.getTime());
+  start.setUTCFullYear(start.getUTCFullYear() - 1);
+  return {
+    windowStartIso: start.toISOString(),
+    windowEndIso: now.toISOString(),
+  };
+}
+
+export function computeEffectiveUnitPrice(
+  unitPriceMin: number | null,
+  unitPriceMax: number | null,
+): number | null {
+  if (
+    unitPriceMin === null ||
+    !Number.isFinite(unitPriceMin) ||
+    unitPriceMin <= 0
+  ) {
+    return null;
+  }
+  if (
+    unitPriceMax !== null &&
+    Number.isFinite(unitPriceMax) &&
+    unitPriceMax > unitPriceMin
+  ) {
+    return roundToDecimals((unitPriceMin + unitPriceMax) / 2, 2);
+  }
+  return roundToDecimals(unitPriceMin, 2);
+}
+
+interface UnitPriceStats {
+  median: number;
+  min: number;
+  max: number;
+  count: number;
+}
+
+function computeUnitPriceStats(values: readonly number[]): UnitPriceStats | null {
+  if (values.length === 0) {
+    return null;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const min = sorted[0];
+  const max = sorted[sorted.length - 1];
+  if (min === undefined || max === undefined) {
+    return null;
+  }
+  const mid = Math.floor(sorted.length / 2);
+  let rawMedian: number;
+  if (sorted.length % 2 === 1) {
+    rawMedian = sorted[mid] ?? min;
+  } else {
+    const low = sorted[mid - 1] ?? min;
+    const high = sorted[mid] ?? max;
+    rawMedian = (low + high) / 2;
+  }
+  return {
+    median: roundToDecimals(rawMedian, 2),
+    min: roundToDecimals(min, 2),
+    max: roundToDecimals(max, 2),
+    count: sorted.length,
+  };
+}
+
+function classifyVerdictStatus(rawDeltaPercent: number): PriceVerdictStatus {
+  if (rawDeltaPercent <= -15) {
+    return "great";
+  }
+  if (rawDeltaPercent < 0) {
+    return "good";
+  }
+  if (rawDeltaPercent <= 5) {
+    return "average";
+  }
+  return "high";
+}
+
+export function buildPriceVerdict(params: {
+  currentUnitPrice: number | null;
+  standardUnit: StandardUnit | null;
+  historicalUnitPrices: readonly number[];
+}): PriceVerdictDto {
+  const { currentUnitPrice, standardUnit, historicalUnitPrices } = params;
+  const stats = computeUnitPriceStats(historicalUnitPrices);
+  const dataPointCount = stats?.count ?? 0;
+
+  if (
+    currentUnitPrice === null ||
+    standardUnit === null ||
+    stats === null ||
+    dataPointCount < MINIMUM_HISTORY_DATA_POINTS ||
+    stats.median <= 0
+  ) {
+    return {
+      status: "insufficient_history",
+      standardUnit,
+      currentUnitPrice,
+      medianUnitPrice: null,
+      minUnitPrice: null,
+      maxUnitPrice: null,
+      deltaAbsolute: null,
+      deltaPercent: null,
+      dataPointCount,
+      minimumDataPoints: MINIMUM_HISTORY_DATA_POINTS,
+    };
+  }
+
+  const rawDeltaAbsolute = currentUnitPrice - stats.median;
+  const rawDeltaPercent = (rawDeltaAbsolute / stats.median) * 100;
+  // Guard tiny floating-point jitter near exact median
+  const effectivePercent = Math.abs(rawDeltaAbsolute) < 1e-9 ? 0 : rawDeltaPercent;
+
+  return {
+    status: classifyVerdictStatus(effectivePercent),
+    standardUnit,
+    currentUnitPrice,
+    medianUnitPrice: stats.median,
+    minUnitPrice: stats.min,
+    maxUnitPrice: stats.max,
+    deltaAbsolute: roundToDecimals(rawDeltaAbsolute, 2),
+    deltaPercent: roundToDecimals(effectivePercent, 1),
+    dataPointCount,
+    minimumDataPoints: MINIMUM_HISTORY_DATA_POINTS,
+  };
+}
+
+export function isGoodPriceVerdict(
+  verdict: PriceVerdictDto | null | undefined,
+): boolean {
+  return verdict?.status === "great" || verdict?.status === "good";
+}
+
+export interface OfferVerdictInput {
+  id: string;
+  productId: string | null;
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit | null;
+}
+
+export class PriceHistoryService {
+  private readonly db: AppDatabase;
+  private readonly clock: Clock;
+
+  constructor(options: { db: AppDatabase; clock: Clock }) {
+    this.db = options.db;
+    this.clock = options.clock;
+  }
+
+  computeVerdictsForOffers(
+    targetOffers: readonly OfferVerdictInput[],
+  ): Map<string, PriceVerdictDto> {
+    const result = new Map<string, PriceVerdictDto>();
+    if (targetOffers.length === 0) {
+      return result;
+    }
+
+    const now = this.clock();
+    const { windowStartIso, windowEndIso } = getRolling12MonthWindow(now);
+
+    const productIds = Array.from(
+      new Set(
+        targetOffers
+          .map((o) => o.productId)
+          .filter((id): id is string => id !== null && id.length > 0),
+      ),
+    );
+
+    // Map key: `${productId}::${standardUnit}` -> deduplicated rolling 12-month unit prices
+    const historyByProductAndUnit = new Map<string, number[]>();
+
+    if (productIds.length > 0) {
+      const historicalRows = this.db.db
+        .select({
+          chainId: offers.chainId,
+          circularId: offers.circularId,
+          externalId: offers.externalId,
+          productId: offers.productId,
+          unitPriceMin: offers.unitPriceMin,
+          unitPriceMax: offers.unitPriceMax,
+          standardUnit: offers.standardUnit,
+        })
+        .from(offers)
+        .where(
+          and(
+            inArray(offers.productId, productIds),
+            isNotNull(offers.unitPriceMin),
+            isNotNull(offers.standardUnit),
+            lte(offers.validFrom, windowEndIso),
+            gte(offers.validTo, windowStartIso),
+          ),
+        )
+        .all();
+
+      const seenOfferKeys = new Set<string>();
+      for (const row of historicalRows) {
+        if (!row.productId || !row.standardUnit) {
+          continue;
+        }
+        const dedupKey = `${row.chainId}:${row.circularId}:${row.externalId}`;
+        if (seenOfferKeys.has(dedupKey)) {
+          continue;
+        }
+        seenOfferKeys.add(dedupKey);
+
+        const unitPrice = computeEffectiveUnitPrice(
+          row.unitPriceMin,
+          row.unitPriceMax,
+        );
+        if (unitPrice === null) {
+          continue;
+        }
+
+        const bucketKey = `${row.productId}::${row.standardUnit}`;
+        const list = historyByProductAndUnit.get(bucketKey);
+        if (list) {
+          list.push(unitPrice);
+        } else {
+          historyByProductAndUnit.set(bucketKey, [unitPrice]);
+        }
+      }
+    }
+
+    for (const offer of targetOffers) {
+      const currentUnitPrice = computeEffectiveUnitPrice(
+        offer.unitPriceMin,
+        offer.unitPriceMax,
+      );
+      const historicalUnitPrices =
+        offer.productId && offer.standardUnit
+          ? (historyByProductAndUnit.get(
+              `${offer.productId}::${offer.standardUnit}`,
+            ) ?? [])
+          : [];
+
+      result.set(
+        offer.id,
+        buildPriceVerdict({
+          currentUnitPrice,
+          standardUnit: offer.standardUnit,
+          historicalUnitPrices,
+        }),
+      );
+    }
+
+    return result;
+  }
+
+  getProductHistory(productId: string): ProductPriceHistoryResponse | null {
+    const productRow = this.db.db
+      .select({
+        product: products,
+        category: categories,
+      })
+      .from(products)
+      .innerJoin(categories, eq(products.categoryId, categories.id))
+      .where(eq(products.id, productId))
+      .get();
+
+    if (!productRow) {
+      return null;
+    }
+
+    const now = this.clock();
+    const { windowStartIso, windowEndIso } = getRolling12MonthWindow(now);
+
+    const rows = this.db.db
+      .select({
+        offer: offers,
+        chain: chains,
+        circular: circulars,
+      })
+      .from(offers)
+      .innerJoin(chains, eq(offers.chainId, chains.id))
+      .innerJoin(circulars, eq(offers.circularId, circulars.id))
+      .where(
+        and(
+          eq(offers.productId, productId),
+          isNotNull(offers.unitPriceMin),
+          isNotNull(offers.standardUnit),
+          lte(offers.validFrom, windowEndIso),
+        ),
+      )
+      .orderBy(asc(offers.validFrom), asc(chains.name), asc(offers.id))
+      .all();
+
+    const seenOfferKeys = new Set<string>();
+    const allPoints: ProductPriceHistoryPointDto[] = [];
+
+    for (const row of rows) {
+      const dedupKey = `${row.offer.chainId}:${row.offer.circularId}:${row.offer.externalId}`;
+      if (seenOfferKeys.has(dedupKey)) {
+        continue;
+      }
+      seenOfferKeys.add(dedupKey);
+
+      const unitPrice = computeEffectiveUnitPrice(
+        row.offer.unitPriceMin,
+        row.offer.unitPriceMax,
+      );
+      const standardUnit = row.offer.standardUnit as StandardUnit | null;
+      if (unitPrice === null || standardUnit === null || row.offer.unitPriceMin === null) {
+        continue;
+      }
+
+      const withinRolling12Months = row.offer.validTo >= windowStartIso;
+
+      allPoints.push({
+        offerId: row.offer.id,
+        chainId: row.chain.id,
+        chainName: row.chain.name,
+        chainColor: row.chain.color,
+        circularId: row.circular.id,
+        circularLabel: row.circular.label,
+        title: row.offer.title,
+        totalPrice: row.offer.totalPrice,
+        unitPrice,
+        unitPriceMin: row.offer.unitPriceMin,
+        unitPriceMax: row.offer.unitPriceMax,
+        standardUnit,
+        packSizeDisplay: row.offer.packSizeDisplay,
+        minBuyQuantity: row.offer.minBuyQuantity,
+        validFrom: row.offer.validFrom,
+        validTo: row.offer.validTo,
+        isUpcoming: row.offer.validFrom > windowEndIso,
+        isExpired: row.offer.validTo < windowEndIso,
+        withinRolling12Months,
+      });
+    }
+
+    // Determine primary StandardUnit among rolling 12-month points (fallback to all points)
+    const rollingPoints = allPoints.filter((p) => p.withinRolling12Months);
+    const unitSource = rollingPoints.length > 0 ? rollingPoints : allPoints;
+    const primaryUnit = selectPrimaryStandardUnit(unitSource);
+
+    const rollingMatchingPrices = primaryUnit
+      ? rollingPoints
+          .filter((p) => p.standardUnit === primaryUnit)
+          .map((p) => p.unitPrice)
+      : [];
+
+    const stats = computeUnitPriceStats(rollingMatchingPrices);
+    const dataPointCount = stats?.count ?? 0;
+
+    return {
+      productId: productRow.product.id,
+      productName: productRow.product.name,
+      brand: productRow.product.brand,
+      categoryId: productRow.category.id,
+      categoryName: productRow.category.name,
+      summary: {
+        standardUnit: primaryUnit,
+        medianUnitPrice: stats?.median ?? null,
+        minUnitPrice: stats?.min ?? null,
+        maxUnitPrice: stats?.max ?? null,
+        dataPointCount,
+        minimumDataPoints: MINIMUM_HISTORY_DATA_POINTS,
+        hasSufficientHistory: dataPointCount >= MINIMUM_HISTORY_DATA_POINTS,
+        windowStart: windowStartIso,
+        windowEnd: windowEndIso,
+      },
+      points: allPoints,
+    };
+  }
+}
+
+function selectPrimaryStandardUnit(
+  points: readonly ProductPriceHistoryPointDto[],
+): StandardUnit | null {
+  if (points.length === 0) {
+    return null;
+  }
+  const counts = new Map<StandardUnit, { count: number; latestValidFrom: string }>();
+  for (const point of points) {
+    const existing = counts.get(point.standardUnit);
+    if (existing) {
+      existing.count += 1;
+      if (point.validFrom > existing.latestValidFrom) {
+        existing.latestValidFrom = point.validFrom;
+      }
+    } else {
+      counts.set(point.standardUnit, {
+        count: 1,
+        latestValidFrom: point.validFrom,
+      });
+    }
+  }
+
+  let bestUnit: StandardUnit | null = null;
+  let bestCount = -1;
+  let bestLatest = "";
+  for (const [unit, info] of counts.entries()) {
+    if (
+      info.count > bestCount ||
+      (info.count === bestCount && info.latestValidFrom > bestLatest)
+    ) {
+      bestUnit = unit;
+      bestCount = info.count;
+      bestLatest = info.latestValidFrom;
+    }
+  }
+  return bestUnit;
+}
