@@ -4,6 +4,30 @@ export type OfferSortMode = "category" | "unit_price" | "total_price";
 
 export type OfferWindow = "current" | "upcoming" | "all";
 
+export type NextWeekWarningKind = "product" | "category";
+
+export interface NextWeekWarningDto {
+  kind: NextWeekWarningKind;
+  upcomingOfferId: string;
+  upcomingTitle: string;
+  upcomingProductId: string | null;
+  upcomingProductName: string | null;
+  upcomingBrand: string | null;
+  upcomingChainId: string;
+  upcomingChainName: string;
+  upcomingChainColor: string;
+  upcomingValidFrom: string;
+  upcomingValidTo: string;
+  upcomingTotalPrice: number;
+  upcomingUnitPriceMin: number;
+  upcomingUnitPriceMax: number | null;
+  upcomingStandardUnit: StandardUnit;
+  upcomingPackSizeDisplay: string | null;
+  upcomingMinBuyQuantity: number;
+  savingsPerUnit: number;
+  savingsPercent: number;
+}
+
 export type TripPlanPriorityMode =
   | "max_coverage_then_lowest_total"
   | "lowest_total_then_max_coverage"
@@ -53,6 +77,7 @@ export interface OfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  nextWeekWarning?: NextWeekWarningDto | null;
 }
 
 export interface ProductOfferGroupDto {
@@ -66,6 +91,7 @@ export interface ProductOfferGroupDto {
   alternativeOffers: OfferDto[];
   offerCount: number;
   chainCount: number;
+  nextWeekWarning?: NextWeekWarningDto | null;
 }
 
 export interface OffersResponse {
