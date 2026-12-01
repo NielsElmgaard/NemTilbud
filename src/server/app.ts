@@ -11,6 +11,7 @@ import type {
   Clock,
 } from "./ingestion/circular-data-source.js";
 import { SyncService, type SyncTrigger } from "./ingestion/sync-service.js";
+import { PriceHistoryService } from "./history/price-history-service.js";
 import type { OfferClassifier } from "./matching/offer-classifier.js";
 import { OffersService } from "./offers/offers-service.js";
 import {
@@ -31,7 +32,8 @@ export function createApp(options: CreateAppOptions): Hono {
   const clock: Clock = options.clock ?? (() => new Date());
   const syncService = new SyncService({ db, dataSource, clock, classifier });
   const settingsService = new SettingsService({ db, clock });
-  const offersService = new OffersService({ db, clock });
+  const priceHistoryService = new PriceHistoryService({ db, clock });
+  const offersService = new OffersService({ db, clock, priceHistoryService });
 
   const app = new Hono();
 
@@ -125,10 +127,20 @@ export function createApp(options: CreateAppOptions): Hono {
       categoryId: c.req.query("categoryId"),
       q: c.req.query("q"),
       includeNonFood: c.req.query("includeNonFood"),
+      goodOffersOnly: c.req.query("goodOffersOnly"),
       sort: c.req.query("sort"),
     });
 
     return c.json(result);
+  });
+
+  app.get("/api/products/:id/history", (c) => {
+    const productId = c.req.param("id");
+    const history = priceHistoryService.getProductHistory(productId);
+    if (!history) {
+      return c.json({ error: "Produkt ikke fundet" }, 404);
+    }
+    return c.json(history);
   });
 
   if (options.staticDir && fs.existsSync(options.staticDir)) {

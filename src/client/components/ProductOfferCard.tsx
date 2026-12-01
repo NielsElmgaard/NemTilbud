@@ -5,14 +5,24 @@ import {
   formatUnitPrice,
   formatValidityWindow,
 } from "../format.js";
+import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
+  onOpenHistory?: (productId: string, productName: string) => void;
 }
 
-export function ProductOfferCard({ group }: ProductOfferCardProps) {
+export function ProductOfferCard({
+  group,
+  onOpenHistory,
+}: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { bestOffer, alternativeOffers } = group;
+  const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
+  const canOpenHistory =
+    Boolean(onOpenHistory) &&
+    Boolean(group.productId) &&
+    !group.productId.startsWith("offer:");
 
   const formattedUnitPrice = formatUnitPrice(
     bestOffer.unitPriceMin,
@@ -86,6 +96,8 @@ export function ProductOfferCard({ group }: ProductOfferCardProps) {
           <p className="offer-description">{bestOffer.description}</p>
         ) : null}
 
+        {priceVerdict ? <PriceVerdictBadge verdict={priceVerdict} /> : null}
+
         <div className="offer-pricing">
           <div className="offer-price-block">
             <span className="offer-price">
@@ -99,6 +111,19 @@ export function ProductOfferCard({ group }: ProductOfferCardProps) {
             {formatValidityWindow(bestOffer.validFrom, bestOffer.validTo)}
           </span>
         </div>
+
+        {canOpenHistory ? (
+          <div className="offer-card-actions">
+            <button
+              type="button"
+              className="history-action-button"
+              aria-label={`Prishistorik for ${group.productName}`}
+              onClick={() => onOpenHistory?.(group.productId, group.productName)}
+            >
+              Prishistorik
+            </button>
+          </div>
+        ) : null}
 
         {altCount > 0 ? (
           <div className="alternatives-section">

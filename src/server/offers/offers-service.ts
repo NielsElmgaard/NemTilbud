@@ -9,6 +9,10 @@ import type {
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
+import {
+  isGoodPriceVerdict,
+  PriceHistoryService,
+} from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
 export interface QueryOffersParams {
@@ -17,6 +21,7 @@ export interface QueryOffersParams {
   categoryId?: string | undefined;
   q?: string | undefined;
   includeNonFood?: string | undefined;
+  goodOffersOnly?: string | undefined;
   sort?: string | undefined;
 }
 
@@ -31,7 +36,12 @@ function parseSort(raw: string | undefined): {
   mode: OfferSortMode;
   explicit: boolean;
 } {
-  if (raw === "category" || raw === "unit_price" || raw === "total_price") {
+  if (
+    raw === "category" ||
+    raw === "price_verdict" ||
+    raw === "unit_price" ||
+    raw === "total_price"
+  ) {
     return { mode: raw, explicit: true };
   }
   return { mode: "category", explicit: false };
@@ -91,16 +101,25 @@ function matchesSearchQuery(offer: OfferDto, tokens: readonly string[]): boolean
 export class OffersService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
+  private readonly priceHistoryService: PriceHistoryService;
 
-  constructor(options: { db: AppDatabase; clock: Clock }) {
+  constructor(options: {
+    db: AppDatabase;
+    clock: Clock;
+    priceHistoryService?: PriceHistoryService;
+  }) {
     this.db = options.db;
     this.clock = options.clock;
+    this.priceHistoryService =
+      options.priceHistoryService ??
+      new PriceHistoryService({ db: options.db, clock: options.clock });
   }
 
   queryOffers(params: QueryOffersParams): OffersResponse {
     const nowIso = this.clock().toISOString();
     const offerWindow = parseWindow(params.window);
     const { mode: sortMode, explicit: sortExplicit } = parseSort(params.sort);
+    const goodOffersOnly = params.goodOffersOnly === "true";
 
     // Explicit empty chainIds="" means user deselected all chains -> return empty result
     if (params.chainIdsParam !== undefined) {
@@ -115,6 +134,7 @@ export class OffersService {
           meta: {
             window: offerWindow,
             sort: sortMode,
+            goodOffersOnly,
             totalGroups: 0,
             totalOffers: 0,
           },
@@ -220,6 +240,24 @@ export class OffersService {
       }
     }
 
+    const verdictsByOfferId = this.priceHistoryService.computeVerdictsForOffers(
+      mappedRows.map((row) => ({
+        id: row.dto.id,
+        productId: row.dto.productId,
+        unitPriceMin: row.dto.unitPriceMin,
+        unitPriceMax: row.dto.unitPriceMax,
+        standardUnit: row.dto.standardUnit,
+      })),
+    );
+
+    for (const row of mappedRows) {
+      row.dto.priceVerdict = verdictsByOfferId.get(row.dto.id) ?? null;
+    }
+
+    const filteredRows = goodOffersOnly
+      ? mappedRows.filter((row) => isGoodPriceVerdict(row.dto.priceVerdict))
+      : mappedRows;
+
     // Group into canonical Product cards across active Chains
     const groupsByProductId = new Map<
       string,
@@ -234,7 +272,7 @@ export class OffersService {
       }
     >();
 
-    for (const { dto, categorySortOrder } of mappedRows) {
+    for (const { dto, categorySortOrder } of filteredRows) {
       const groupKey = dto.productId ?? `offer:${dto.id}`;
       const existing = groupsByProductId.get(groupKey);
       if (existing) {
@@ -271,10 +309,40 @@ export class OffersService {
         alternativeOffers: sortedItems.slice(1),
         offerCount: sortedItems.length,
         chainCount: distinctChains.size,
+        priceVerdict: bestOffer.priceVerdict ?? null,
       });
     }
 
     groups.sort((a, b) => {
+      if (sortMode === "price_verdict") {
+        const pctDiff = compareNullableAsc(
+          a.priceVerdict?.deltaPercent ?? null,
+          b.priceVerdict?.deltaPercent ?? null,
+        );
+        if (pctDiff !== 0) {
+          return pctDiff;
+        }
+        const absDiff = compareNullableAsc(
+          a.priceVerdict?.deltaAbsolute ?? null,
+          b.priceVerdict?.deltaAbsolute ?? null,
+        );
+        if (absDiff !== 0) {
+          return absDiff;
+        }
+        const unitDiff = compareNullableAsc(
+          a.bestOffer.unitPriceMin,
+          b.bestOffer.unitPriceMin,
+        );
+        if (unitDiff !== 0) {
+          return unitDiff;
+        }
+        const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
+        if (totalDiff !== 0) {
+          return totalDiff;
+        }
+        return a.productName.localeCompare(b.productName, "da-DK");
+      }
+
       if (sortMode === "unit_price") {
         const diff = compareNullableAsc(
           a.bestOffer.unitPriceMin,
@@ -331,9 +399,23 @@ export class OffersService {
       return a.productName.localeCompare(b.productName, "da-DK");
     });
 
-    const flatOffers = mappedRows.map((r) => r.dto);
+    const flatOffers = filteredRows.map((r) => r.dto);
     if (sortExplicit) {
       flatOffers.sort((a, b) => {
+        if (sortMode === "price_verdict") {
+          const pctDiff = compareNullableAsc(
+            a.priceVerdict?.deltaPercent ?? null,
+            b.priceVerdict?.deltaPercent ?? null,
+          );
+          if (pctDiff !== 0) {
+            return pctDiff;
+          }
+          const absDiff = compareNullableAsc(
+            a.priceVerdict?.deltaAbsolute ?? null,
+            b.priceVerdict?.deltaAbsolute ?? null,
+          );
+          return absDiff !== 0 ? absDiff : compareOffersForBest(a, b);
+        }
         if (sortMode === "unit_price") {
           return compareOffersForBest(a, b);
         }
@@ -342,9 +424,9 @@ export class OffersService {
           return totalDiff !== 0 ? totalDiff : compareOffersForBest(a, b);
         }
         const catA =
-          mappedRows.find((r) => r.dto.id === a.id)?.categorySortOrder ?? 999;
+          filteredRows.find((r) => r.dto.id === a.id)?.categorySortOrder ?? 999;
         const catB =
-          mappedRows.find((r) => r.dto.id === b.id)?.categorySortOrder ?? 999;
+          filteredRows.find((r) => r.dto.id === b.id)?.categorySortOrder ?? 999;
         return catA !== catB ? catA - catB : compareOffersForBest(a, b);
       });
     }
@@ -355,6 +437,7 @@ export class OffersService {
       meta: {
         window: offerWindow,
         sort: sortMode,
+        goodOffersOnly,
         totalGroups: groups.length,
         totalOffers: flatOffers.length,
       },

@@ -61,3 +61,30 @@ export function formatSyncTimestamp(iso: string | null): string {
   });
   return fmt.format(date);
 }
+
+export function formatShortDate(iso: string): string {
+  const date = new Date(iso);
+  const fmt = new Intl.DateTimeFormat("da-DK", {
+    day: "numeric",
+    month: "short",
+    year: "2-digit",
+    timeZone: DANISH_TIME_ZONE,
+  });
+  return fmt.format(date);
+}
+
+export function formatSignedPercent(deltaPercent: number): string {
+  const abs = Math.abs(deltaPercent);
+  const isWhole = Math.abs(abs - Math.round(abs)) < 0.05;
+  const formatted = abs.toLocaleString("da-DK", {
+    minimumFractionDigits: isWhole ? 0 : 1,
+    maximumFractionDigits: 1,
+  });
+  if (deltaPercent > 0) {
+    return `+${formatted}%`;
+  }
+  if (deltaPercent < 0) {
+    return `-${formatted}%`;
+  }
+  return "0%";
+}
