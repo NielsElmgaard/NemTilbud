@@ -15,6 +15,7 @@ import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import { ChainFilterBar } from "./components/ChainFilterBar.js";
 import { FilterToolbar, type ViewWindow } from "./components/FilterToolbar.js";
 import type { TargetProductOption } from "./components/OfferCorrectionControls.js";
+import { ProductHistoryModal } from "./components/ProductHistoryModal.js";
 import { ProductOfferCard } from "./components/ProductOfferCard.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
@@ -56,6 +57,7 @@ export function App({ fetchImpl }: AppProps) {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortMode, setSortMode] = useState<OfferSortMode>("category");
+  const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(false);
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
   const [groups, setGroups] = useState<ProductOfferGroupDto[]>([]);
@@ -65,6 +67,10 @@ export function App({ fetchImpl }: AppProps) {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
+  const [historyTarget, setHistoryTarget] = useState<{
+    productId: string;
+    productName: string;
+  } | null>(null);
   const [isAliasRulesOpen, setIsAliasRulesOpen] = useState<boolean>(false);
   const [aliasRules, setAliasRules] = useState<AliasRuleDto[]>([]);
   const [isLoadingAliasRules, setIsLoadingAliasRules] =
@@ -87,6 +93,7 @@ export function App({ fetchImpl }: AppProps) {
       categoryId: string;
       q: string;
       sort: OfferSortMode;
+      goodOffersOnly: boolean;
       includeNonFood: boolean;
     }) => {
       const searchParams = new URLSearchParams();
@@ -96,6 +103,9 @@ export function App({ fetchImpl }: AppProps) {
         params.includeNonFood ? "true" : "false",
       );
       searchParams.set("sort", params.sort);
+      if (params.goodOffersOnly) {
+        searchParams.set("goodOffersOnly", "true");
+      }
       if (params.chainIds !== null) {
         searchParams.set("chainIds", params.chainIds.join(","));
       }
@@ -147,6 +157,7 @@ export function App({ fetchImpl }: AppProps) {
         categoryId: string;
         q: string;
         sort: OfferSortMode;
+        goodOffersOnly: boolean;
         includeNonFood: boolean;
       },
     ) => {
@@ -242,6 +253,7 @@ export function App({ fetchImpl }: AppProps) {
           categoryId: "",
           q: "",
           sort: "category" as OfferSortMode,
+          goodOffersOnly: false,
           includeNonFood: initialIncludeNonFood,
         };
 
@@ -300,6 +312,7 @@ export function App({ fetchImpl }: AppProps) {
           categoryId: selectedCategoryId,
           q: searchQuery,
           sort: sortMode,
+          goodOffersOnly,
           includeNonFood,
         });
       } catch (err) {
@@ -328,6 +341,7 @@ export function App({ fetchImpl }: AppProps) {
     selectedCategoryId,
     searchQuery,
     sortMode,
+    goodOffersOnly,
     includeNonFood,
     fetchOffers,
   ]);
@@ -339,6 +353,7 @@ export function App({ fetchImpl }: AppProps) {
       categoryId: selectedCategoryId,
       q: searchQuery,
       sort: sortMode,
+      goodOffersOnly,
       includeNonFood,
     });
   };
@@ -430,6 +445,7 @@ export function App({ fetchImpl }: AppProps) {
       categoryId: selectedCategoryId,
       q: searchQuery,
       sort: sortMode,
+      goodOffersOnly,
       includeNonFood,
     });
   }, [
@@ -438,6 +454,7 @@ export function App({ fetchImpl }: AppProps) {
     selectedCategoryId,
     searchQuery,
     sortMode,
+    goodOffersOnly,
     includeNonFood,
     fetchOffers,
   ]);
@@ -708,6 +725,8 @@ export function App({ fetchImpl }: AppProps) {
           onCategoryChange={setSelectedCategoryId}
           sortMode={sortMode}
           onSortChange={setSortMode}
+          goodOffersOnly={goodOffersOnly}
+          onGoodOffersOnlyChange={setGoodOffersOnly}
           includeNonFood={includeNonFood}
           onIncludeNonFoodChange={setIncludeNonFood}
         />
@@ -756,6 +775,9 @@ export function App({ fetchImpl }: AppProps) {
                     <ProductOfferCard
                       key={group.productId}
                       group={group}
+                      onOpenHistory={(productId, productName) =>
+                        setHistoryTarget({ productId, productName })
+                      }
                       categories={categories}
                       availableTargetProducts={availableTargetProducts}
                       mergeSourceProduct={mergeSourceProduct}
@@ -777,6 +799,9 @@ export function App({ fetchImpl }: AppProps) {
               <ProductOfferCard
                 key={group.productId}
                 group={group}
+                onOpenHistory={(productId, productName) =>
+                  setHistoryTarget({ productId, productName })
+                }
                 categories={categories}
                 availableTargetProducts={availableTargetProducts}
                 mergeSourceProduct={mergeSourceProduct}
@@ -791,6 +816,15 @@ export function App({ fetchImpl }: AppProps) {
           </div>
         )}
       </main>
+
+      {historyTarget ? (
+        <ProductHistoryModal
+          productId={historyTarget.productId}
+          productName={historyTarget.productName}
+          fetcher={fetcher}
+          onClose={() => setHistoryTarget(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -10,9 +10,11 @@ import {
   OfferCorrectionControls,
   type TargetProductOption,
 } from "./OfferCorrectionControls.js";
+import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
+  onOpenHistory?: (productId: string, productName: string) => void;
   categories?: readonly CategoryDto[];
   availableTargetProducts?: readonly TargetProductOption[];
   mergeSourceProduct?: { productId: string; productName: string } | null;
@@ -32,6 +34,7 @@ export interface ProductOfferCardProps {
 
 export function ProductOfferCard({
   group,
+  onOpenHistory,
   categories,
   availableTargetProducts,
   mergeSourceProduct = null,
@@ -44,6 +47,11 @@ export function ProductOfferCard({
 }: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { bestOffer, alternativeOffers } = group;
+  const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
+  const canOpenHistory =
+    Boolean(onOpenHistory) &&
+    Boolean(group.productId) &&
+    !group.productId.startsWith("offer:");
 
   const formattedUnitPrice = formatUnitPrice(
     bestOffer.unitPriceMin,
@@ -120,6 +128,8 @@ export function ProductOfferCard({
           <p className="offer-description">{bestOffer.description}</p>
         ) : null}
 
+        {priceVerdict ? <PriceVerdictBadge verdict={priceVerdict} /> : null}
+
         <div className="offer-pricing">
           <div className="offer-price-block">
             <span className="offer-price">
@@ -136,6 +146,19 @@ export function ProductOfferCard({
 
         {nextWeekWarning ? (
           <NextWeekWarningBadge warning={nextWeekWarning} />
+        ) : null}
+
+        {canOpenHistory ? (
+          <div className="offer-card-actions">
+            <button
+              type="button"
+              className="history-action-button"
+              aria-label={`Prishistorik for ${group.productName}`}
+              onClick={() => onOpenHistory?.(group.productId, group.productName)}
+            >
+              Prishistorik
+            </button>
+          </div>
         ) : null}
 
         {altCount > 0 ? (

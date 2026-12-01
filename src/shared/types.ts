@@ -1,8 +1,76 @@
 export type StandardUnit = "kg" | "l" | "stk";
 
-export type OfferSortMode = "category" | "unit_price" | "total_price";
+export type OfferSortMode =
+  | "category"
+  | "price_verdict"
+  | "unit_price"
+  | "total_price";
 
 export type OfferWindow = "current" | "upcoming" | "all";
+
+export type PriceVerdictStatus =
+  | "insufficient_history"
+  | "great"
+  | "good"
+  | "average"
+  | "high";
+
+export interface PriceVerdictDto {
+  status: PriceVerdictStatus;
+  standardUnit: StandardUnit | null;
+  currentUnitPrice: number | null;
+  medianUnitPrice: number | null;
+  minUnitPrice: number | null;
+  maxUnitPrice: number | null;
+  deltaAbsolute: number | null;
+  deltaPercent: number | null;
+  dataPointCount: number;
+  minimumDataPoints: number;
+}
+
+export interface ProductPriceHistoryPointDto {
+  offerId: string;
+  chainId: string;
+  chainName: string;
+  chainColor: string;
+  circularId: string;
+  circularLabel: string;
+  title: string;
+  totalPrice: number;
+  unitPrice: number;
+  unitPriceMin: number;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit;
+  packSizeDisplay: string | null;
+  minBuyQuantity: number;
+  validFrom: string;
+  validTo: string;
+  isUpcoming: boolean;
+  isExpired: boolean;
+  withinRolling12Months: boolean;
+}
+
+export interface ProductPriceHistorySummaryDto {
+  standardUnit: StandardUnit | null;
+  medianUnitPrice: number | null;
+  minUnitPrice: number | null;
+  maxUnitPrice: number | null;
+  dataPointCount: number;
+  minimumDataPoints: number;
+  hasSufficientHistory: boolean;
+  windowStart: string;
+  windowEnd: string;
+}
+
+export interface ProductPriceHistoryResponse {
+  productId: string;
+  productName: string;
+  brand: string | null;
+  categoryId: string;
+  categoryName: string;
+  summary: ProductPriceHistorySummaryDto;
+  points: ProductPriceHistoryPointDto[];
+}
 
 export type NextWeekWarningKind = "product" | "category";
 
@@ -77,6 +145,7 @@ export interface OfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  priceVerdict?: PriceVerdictDto | null;
   nextWeekWarning?: NextWeekWarningDto | null;
 }
 
@@ -91,6 +160,7 @@ export interface ProductOfferGroupDto {
   alternativeOffers: OfferDto[];
   offerCount: number;
   chainCount: number;
+  priceVerdict?: PriceVerdictDto | null;
   nextWeekWarning?: NextWeekWarningDto | null;
 }
 
@@ -100,6 +170,7 @@ export interface OffersResponse {
   meta: {
     window: OfferWindow;
     sort: OfferSortMode;
+    goodOffersOnly?: boolean;
     totalGroups: number;
     totalOffers: number;
   };

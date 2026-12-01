@@ -15,6 +15,8 @@ export interface FilterToolbarProps {
   onCategoryChange: (categoryId: string) => void;
   sortMode: OfferSortMode;
   onSortChange: (sortMode: OfferSortMode) => void;
+  goodOffersOnly: boolean;
+  onGoodOffersOnlyChange: (goodOnly: boolean) => void;
   includeNonFood: boolean;
   onIncludeNonFoodChange: (include: boolean) => void;
 }
@@ -29,6 +31,8 @@ export function FilterToolbar({
   onCategoryChange,
   sortMode,
   onSortChange,
+  goodOffersOnly,
+  onGoodOffersOnlyChange,
   includeNonFood,
   onIncludeNonFoodChange,
 }: FilterToolbarProps) {
@@ -97,9 +101,19 @@ export function FilterToolbar({
             }
           >
             <option value="category">Kategori</option>
+            <option value="price_verdict">Bedste prisvurdering</option>
             <option value="unit_price">Laveste enhedspris</option>
             <option value="total_price">Laveste totalpris</option>
           </select>
+        </label>
+
+        <label className="toggle-label toggle-good-offers">
+          <input
+            type="checkbox"
+            checked={goodOffersOnly}
+            onChange={(event) => onGoodOffersOnlyChange(event.target.checked)}
+          />
+          Kun gode tilbud
         </label>
 
         <label className="toggle-label">
