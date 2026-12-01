@@ -364,3 +364,118 @@ export interface ClearShoppingListResponse {
   deletedCount: number;
   scope: ClearShoppingListScope;
 }
+
+export type WatchTargetType = "product" | "brand" | "category" | "keyword";
+
+export type WatchConditionType = "any" | "max_total_price" | "max_unit_price";
+
+export interface WatchDto {
+  id: number;
+  name: string;
+  targetType: WatchTargetType;
+  targetProductId: string | null;
+  targetProductName: string | null;
+  targetCategoryId: string | null;
+  targetCategoryName: string | null;
+  targetQuery: string | null;
+  conditionType: WatchConditionType;
+  thresholdValue: number | null;
+  thresholdUnit: StandardUnit | null;
+  chainIds: string[] | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WatchesResponse {
+  watches: WatchDto[];
+}
+
+export interface CreateWatchRequest {
+  name?: string;
+  targetType: WatchTargetType;
+  targetProductId?: string | null;
+  targetCategoryId?: string | null;
+  targetQuery?: string | null;
+  conditionType: WatchConditionType;
+  thresholdValue?: number | null;
+  thresholdUnit?: StandardUnit | null;
+  chainIds?: string[] | null;
+  isActive?: boolean;
+}
+
+export interface UpdateWatchRequest {
+  name?: string;
+  targetType?: WatchTargetType;
+  targetProductId?: string | null;
+  targetCategoryId?: string | null;
+  targetQuery?: string | null;
+  conditionType?: WatchConditionType;
+  thresholdValue?: number | null;
+  thresholdUnit?: StandardUnit | null;
+  chainIds?: string[] | null;
+  isActive?: boolean;
+}
+
+export interface DeleteWatchResponse {
+  deleted: boolean;
+  id: number;
+}
+
+export interface WatchMatchOfferDto {
+  id: string;
+  chainId: string;
+  chainName: string;
+  chainColor: string;
+  title: string;
+  description: string | null;
+  totalPrice: number;
+  currency: string;
+  validFrom: string;
+  validTo: string;
+  isNonFood: boolean;
+  isUpcoming: boolean;
+  isExpired: boolean;
+  productId: string | null;
+  productName: string | null;
+  brand: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit | null;
+  minBuyQuantity: number;
+  packSizeDisplay: string | null;
+}
+
+export interface WatchMatchDto {
+  id: number;
+  watchId: number;
+  watchName: string;
+  watchTargetType: WatchTargetType;
+  watchConditionType: WatchConditionType;
+  watchThresholdValue: number | null;
+  watchThresholdUnit: StandardUnit | null;
+  offerId: string;
+  offer: WatchMatchOfferDto;
+  isSeen: boolean;
+  seenAt: string | null;
+  matchedAt: string;
+}
+
+export interface WatchMatchesResponse {
+  matches: WatchMatchDto[];
+  unreadCount: number;
+  totalCount: number;
+}
+
+export interface MarkAllWatchMatchesSeenResponse {
+  updatedCount: number;
+  unreadCount: number;
+}
+
+export interface WatchMatchToShoppingListResponse {
+  entry: ShoppingListEntryDto;
+  created: boolean;
+  match: WatchMatchDto;
+}
