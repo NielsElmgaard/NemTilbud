@@ -159,3 +159,87 @@ export interface SyncRunResponse {
   totalOffersIngested: number;
   chains: SyncChainResultDto[];
 }
+
+export type ShoppingListEntryKind = "offer" | "free_text";
+
+export type ClearShoppingListScope = "checked" | "all";
+
+export interface ShoppingListEntryOfferDto {
+  id: string;
+  chainId: string;
+  chainName: string;
+  chainColor: string;
+  title: string;
+  description: string | null;
+  totalPrice: number;
+  currency: string;
+  validFrom: string;
+  validTo: string;
+  isNonFood: boolean;
+  isUpcoming: boolean;
+  isExpired: boolean;
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit | null;
+  minBuyQuantity: number;
+  packSizeDisplay: string | null;
+}
+
+export interface ShoppingListEntryDto {
+  id: number;
+  kind: ShoppingListEntryKind;
+  label: string;
+  quantity: number;
+  checked: boolean;
+  selectedOfferId: string | null;
+  productId: string | null;
+  productName: string | null;
+  brand: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  selectedOffer: ShoppingListEntryOfferDto | null;
+  nextWeekWarning: NextWeekWarningDto | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShoppingListSummaryDto {
+  totalEntries: number;
+  uncheckedEntries: number;
+  checkedEntries: number;
+  offerEntries: number;
+  freeTextEntries: number;
+  warningCount: number;
+}
+
+export interface ShoppingListResponse {
+  entries: ShoppingListEntryDto[];
+  summary: ShoppingListSummaryDto;
+}
+
+export interface AddOfferShoppingListEntryRequest {
+  kind: "offer";
+  selectedOfferId: string;
+  quantity?: number;
+}
+
+export interface AddFreeTextShoppingListEntryRequest {
+  kind: "free_text";
+  label: string;
+  quantity?: number;
+}
+
+export type CreateShoppingListEntryRequest =
+  | AddOfferShoppingListEntryRequest
+  | AddFreeTextShoppingListEntryRequest;
+
+export interface UpdateShoppingListEntryRequest {
+  quantity?: number;
+  checked?: boolean;
+  label?: string;
+}
+
+export interface ClearShoppingListResponse {
+  deletedCount: number;
+  scope: ClearShoppingListScope;
+}

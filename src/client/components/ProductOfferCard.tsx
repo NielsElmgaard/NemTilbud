@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ProductOfferGroupDto } from "../../shared/types.js";
+import type { OfferDto, ProductOfferGroupDto } from "../../shared/types.js";
 import {
   formatDanishPrice,
   formatUnitPrice,
@@ -9,9 +9,17 @@ import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
+  onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
+  shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
+  addingOfferId?: string | null;
 }
 
-export function ProductOfferCard({ group }: ProductOfferCardProps) {
+export function ProductOfferCard({
+  group,
+  onAddOfferToShoppingList,
+  shoppingListQuantitiesByOfferId,
+  addingOfferId = null,
+}: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { bestOffer, alternativeOffers } = group;
 
@@ -108,6 +116,32 @@ export function ProductOfferCard({ group }: ProductOfferCardProps) {
           <NextWeekWarningBadge warning={nextWeekWarning} />
         ) : null}
 
+        {onAddOfferToShoppingList ? (
+          <div className="offer-card-actions">
+            {(() => {
+              const existingQty =
+                shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
+              const isAdding = addingOfferId === bestOffer.id;
+              return (
+                <button
+                  type="button"
+                  className={`add-to-list-button ${
+                    existingQty > 0 ? "is-on-list" : ""
+                  }`}
+                  disabled={isAdding}
+                  onClick={() => void onAddOfferToShoppingList(bestOffer)}
+                >
+                  {isAdding
+                    ? "Tilføjer..."
+                    : existingQty > 0
+                      ? `På indkøbslisten (${existingQty}) · +1`
+                      : "Tilføj til indkøbsliste"}
+                </button>
+              );
+            })()}
+          </div>
+        ) : null}
+
         {altCount > 0 ? (
           <div className="alternatives-section">
             <button
@@ -128,6 +162,9 @@ export function ProductOfferCard({ group }: ProductOfferCardProps) {
                     alt.unitPriceMax,
                     alt.standardUnit,
                   );
+                  const altExistingQty =
+                    shoppingListQuantitiesByOfferId?.get(alt.id) ?? 0;
+                  const altIsAdding = addingOfferId === alt.id;
                   return (
                     <li key={alt.id} className="alternative-item">
                       <div className="alternative-top">
@@ -158,8 +195,26 @@ export function ProductOfferCard({ group }: ProductOfferCardProps) {
                           </span>
                         ) : null}
                       </div>
-                      <div className="alternative-validity">
-                        {formatValidityWindow(alt.validFrom, alt.validTo)}
+                      <div className="alternative-footer">
+                        <span className="alternative-validity">
+                          {formatValidityWindow(alt.validFrom, alt.validTo)}
+                        </span>
+                        {onAddOfferToShoppingList ? (
+                          <button
+                            type="button"
+                            className={`add-to-list-button add-to-list-button-sm ${
+                              altExistingQty > 0 ? "is-on-list" : ""
+                            }`}
+                            disabled={altIsAdding}
+                            onClick={() => void onAddOfferToShoppingList(alt)}
+                          >
+                            {altIsAdding
+                              ? "Tilføjer..."
+                              : altExistingQty > 0
+                                ? `På liste (${altExistingQty}) · +1`
+                                : "Tilføj til indkøbsliste"}
+                          </button>
+                        ) : null}
                       </div>
                     </li>
                   );
