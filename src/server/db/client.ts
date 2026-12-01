@@ -144,6 +144,28 @@ CREATE TABLE IF NOT EXISTS alias_rules (
 
 CREATE UNIQUE INDEX IF NOT EXISTS alias_rules_scope_key_idx
   ON alias_rules(match_scope, match_key);
+
+CREATE TABLE IF NOT EXISTS shopping_list_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  checked INTEGER NOT NULL DEFAULT 0,
+  selected_offer_id TEXT REFERENCES offers(id),
+  product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  category_id TEXT REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS shopping_list_entries_checked_idx
+  ON shopping_list_entries(checked);
+
+CREATE INDEX IF NOT EXISTS shopping_list_entries_offer_idx
+  ON shopping_list_entries(selected_offer_id);
+
+CREATE INDEX IF NOT EXISTS shopping_list_entries_product_idx
+  ON shopping_list_entries(product_id);
 `;
 
 interface ColumnMigration {

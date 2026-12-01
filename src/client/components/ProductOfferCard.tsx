@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { CategoryDto, ProductOfferGroupDto } from "../../shared/types.js";
+import type {
+  CategoryDto,
+  OfferDto,
+  ProductOfferGroupDto,
+} from "../../shared/types.js";
 import {
   formatDanishPrice,
   formatUnitPrice,
@@ -14,6 +18,9 @@ import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
+  onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
+  shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
+  addingOfferId?: string | null;
   onOpenHistory?: (productId: string, productName: string) => void;
   categories?: readonly CategoryDto[];
   availableTargetProducts?: readonly TargetProductOption[];
@@ -34,6 +41,9 @@ export interface ProductOfferCardProps {
 
 export function ProductOfferCard({
   group,
+  onAddOfferToShoppingList,
+  shoppingListQuantitiesByOfferId,
+  addingOfferId = null,
   onOpenHistory,
   categories,
   availableTargetProducts,
@@ -148,16 +158,43 @@ export function ProductOfferCard({
           <NextWeekWarningBadge warning={nextWeekWarning} />
         ) : null}
 
-        {canOpenHistory ? (
+        {onAddOfferToShoppingList || canOpenHistory ? (
           <div className="offer-card-actions">
-            <button
-              type="button"
-              className="history-action-button"
-              aria-label={`Prishistorik for ${group.productName}`}
-              onClick={() => onOpenHistory?.(group.productId, group.productName)}
-            >
-              Prishistorik
-            </button>
+            {onAddOfferToShoppingList
+              ? (() => {
+                  const existingQty =
+                    shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
+                  const isAdding = addingOfferId === bestOffer.id;
+                  return (
+                    <button
+                      type="button"
+                      className={`add-to-list-button ${
+                        existingQty > 0 ? "is-on-list" : ""
+                      }`}
+                      disabled={isAdding}
+                      onClick={() => void onAddOfferToShoppingList(bestOffer)}
+                    >
+                      {isAdding
+                        ? "Tilføjer..."
+                        : existingQty > 0
+                          ? `På indkøbslisten (${existingQty}) · +1`
+                          : "Tilføj til indkøbsliste"}
+                    </button>
+                  );
+                })()
+              : null}
+            {canOpenHistory ? (
+              <button
+                type="button"
+                className="history-action-button"
+                aria-label={`Prishistorik for ${group.productName}`}
+                onClick={() =>
+                  onOpenHistory?.(group.productId, group.productName)
+                }
+              >
+                Prishistorik
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -181,6 +218,9 @@ export function ProductOfferCard({
                     alt.unitPriceMax,
                     alt.standardUnit,
                   );
+                  const altExistingQty =
+                    shoppingListQuantitiesByOfferId?.get(alt.id) ?? 0;
+                  const altIsAdding = addingOfferId === alt.id;
                   return (
                     <li key={alt.id} className="alternative-item">
                       <div className="alternative-top">
@@ -211,8 +251,26 @@ export function ProductOfferCard({
                           </span>
                         ) : null}
                       </div>
-                      <div className="alternative-validity">
-                        {formatValidityWindow(alt.validFrom, alt.validTo)}
+                      <div className="alternative-footer">
+                        <span className="alternative-validity">
+                          {formatValidityWindow(alt.validFrom, alt.validTo)}
+                        </span>
+                        {onAddOfferToShoppingList ? (
+                          <button
+                            type="button"
+                            className={`add-to-list-button add-to-list-button-sm ${
+                              altExistingQty > 0 ? "is-on-list" : ""
+                            }`}
+                            disabled={altIsAdding}
+                            onClick={() => void onAddOfferToShoppingList(alt)}
+                          >
+                            {altIsAdding
+                              ? "Tilføjer..."
+                              : altExistingQty > 0
+                                ? `På liste (${altExistingQty}) · +1`
+                                : "Tilføj til indkøbsliste"}
+                          </button>
+                        ) : null}
                       </div>
                     </li>
                   );

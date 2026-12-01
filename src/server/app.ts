@@ -4,9 +4,11 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { asc } from "drizzle-orm";
 import { Hono } from "hono";
 import type {
+  CreateShoppingListEntryRequest,
   MergeProductsRequest,
   ReassignAliasRuleRequest,
   UpdateAppSettingsRequest,
+  UpdateShoppingListEntryRequest,
 } from "../shared/types.js";
 import {
   AliasRuleNotFoundError,
@@ -27,6 +29,43 @@ import {
   SettingsService,
   SettingsValidationError,
 } from "./settings/settings-service.js";
+import {
+  ShoppingListNotFoundError,
+  ShoppingListService,
+  ShoppingListValidationError,
+  type ShoppingListWarningContext,
+} from "./shopping-list/shopping-list-service.js";
+import { NextWeekWarningService } from "./warnings/next-week-warning-service.js";
+
+function parseWarningContextQuery(
+  chainIdsParam: string | undefined,
+  includeNonFoodParam: string | undefined,
+): ShoppingListWarningContext {
+  const context: ShoppingListWarningContext = {};
+  if (chainIdsParam !== undefined) {
+    context.activeChainIds = chainIdsParam
+      .split(",")
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0);
+  }
+  if (includeNonFoodParam === "true") {
+    context.includeNonFood = true;
+  } else if (includeNonFoodParam === "false") {
+    context.includeNonFood = false;
+  }
+  return context;
+}
+
+function parseEntryId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) {
+    return null;
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    return null;
+  }
+  return parsed;
+}
 
 export interface CreateAppOptions {
   db: AppDatabase;
@@ -41,9 +80,21 @@ export function createApp(options: CreateAppOptions): Hono {
   const clock: Clock = options.clock ?? (() => new Date());
   const syncService = new SyncService({ db, dataSource, clock, classifier });
   const settingsService = new SettingsService({ db, clock });
+  const nextWeekWarningService = new NextWeekWarningService({ db, clock });
   const priceHistoryService = new PriceHistoryService({ db, clock });
-  const offersService = new OffersService({ db, clock, priceHistoryService });
+  const offersService = new OffersService({
+    db,
+    clock,
+    priceHistoryService,
+    nextWeekWarningService,
+  });
   const aliasRulesService = new AliasRulesService({ db, clock });
+  const shoppingListService = new ShoppingListService({
+    db,
+    clock,
+    settingsService,
+    nextWeekWarningService,
+  });
 
   const app = new Hono();
 
@@ -222,6 +273,102 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
+  app.get("/api/shopping-list", (c) => {
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+    return c.json(shoppingListService.listEntries(context));
+  });
+
+  app.post("/api/shopping-list", async (c) => {
+    let body: CreateShoppingListEntryRequest;
+    try {
+      body = (await c.req.json()) as CreateShoppingListEntryRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      const { entry, created } = shoppingListService.createEntry(body, context);
+      return c.json(entry, created ? 201 : 200);
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/shopping-list/:id", async (c) => {
+    const id = parseEntryId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    let body: UpdateShoppingListEntryRequest;
+    try {
+      body = (await c.req.json()) as UpdateShoppingListEntryRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      const updated = shoppingListService.updateEntry(id, body, context);
+      return c.json(updated);
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/shopping-list/:id", (c) => {
+    const id = parseEntryId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    try {
+      shoppingListService.deleteEntry(id);
+      return c.json({ deleted: true, id });
+    } catch (error) {
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/shopping-list", (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== "checked" && scope !== "all") {
+      return c.json(
+        { error: "scope skal være 'checked' eller 'all'" },
+        400,
+      );
+    }
+
+    const result = shoppingListService.clearEntries(scope);
+    return c.json(result);
+  });
   if (options.staticDir && fs.existsSync(options.staticDir)) {
     const resolvedStaticDir = path.resolve(options.staticDir);
     const relativeRoot = path.relative(process.cwd(), resolvedStaticDir) || ".";

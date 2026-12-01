@@ -180,3 +180,18 @@ export const aliasRules = sqliteTable(
     ),
   ],
 );
+
+export const shoppingListEntries = sqliteTable("shopping_list_entries", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull(),
+  label: text("label").notNull(),
+  quantity: integer("quantity").notNull().default(1),
+  checked: integer("checked", { mode: "boolean" }).notNull().default(false),
+  selectedOfferId: text("selected_offer_id").references(() => offers.id),
+  productId: text("product_id").references(() => products.id, {
+    onDelete: "set null",
+  }),
+  categoryId: text("category_id").references(() => categories.id),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
