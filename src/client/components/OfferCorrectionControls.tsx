@@ -1,0 +1,237 @@
+import { useState } from "react";
+import type { CategoryDto, ProductOfferGroupDto } from "../../shared/types.js";
+
+export interface TargetProductOption {
+  productId: string;
+  productName: string;
+  categoryName: string;
+}
+
+export interface OfferCorrectionControlsProps {
+  group: ProductOfferGroupDto;
+  categories: readonly CategoryDto[];
+  availableTargetProducts: readonly TargetProductOption[];
+  mergeSourceProduct: { productId: string; productName: string } | null;
+  isSubmitting: boolean;
+  onStartMerge: (source: { productId: string; productName: string }) => void;
+  onConfirmMerge: (targetProductId: string) => Promise<void>;
+  onCancelMerge: () => void;
+  onReassignCategory: (
+    productId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
+  onReassignOfferToProduct: (
+    offerId: string,
+    targetProductId: string,
+  ) => Promise<void>;
+}
+
+export function OfferCorrectionControls({
+  group,
+  categories,
+  availableTargetProducts,
+  mergeSourceProduct,
+  isSubmitting,
+  onStartMerge,
+  onConfirmMerge,
+  onCancelMerge,
+  onReassignCategory,
+  onReassignOfferToProduct,
+}: OfferCorrectionControlsProps) {
+  const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState(
+    group.categoryId,
+  );
+  const [selectedOfferId, setSelectedOfferId] = useState(group.bestOffer.id);
+  const [selectedTargetProductId, setSelectedTargetProductId] = useState("");
+
+  const otherProducts = availableTargetProducts.filter(
+    (p) => p.productId !== group.productId,
+  );
+  const allOffersInGroup = [group.bestOffer, ...group.alternativeOffers];
+
+  const isMergeSource = mergeSourceProduct?.productId === group.productId;
+  const isMergeCandidate =
+    mergeSourceProduct !== null &&
+    mergeSourceProduct.productId !== group.productId;
+
+  const handleToggleEditor = () => {
+    setIsEditorOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedCategoryId(group.categoryId);
+        setSelectedOfferId(group.bestOffer.id);
+        setSelectedTargetProductId(otherProducts[0]?.productId ?? "");
+      }
+      return next;
+    });
+  };
+
+  const handleSaveCategory = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedCategoryId || selectedCategoryId === group.categoryId) {
+      return;
+    }
+    await onReassignCategory(group.productId, selectedCategoryId);
+    setIsEditorOpen(false);
+  };
+
+  const handleReassignOffer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedOfferId || !selectedTargetProductId) {
+      return;
+    }
+    await onReassignOfferToProduct(selectedOfferId, selectedTargetProductId);
+    setIsEditorOpen(false);
+  };
+
+  return (
+    <div className="correction-controls">
+      {isMergeSource ? (
+        <div className="correction-actions">
+          <span className="merge-source-pill">Valgt til sammensmeltning</span>
+          <button
+            type="button"
+            className="correction-button"
+            onClick={onCancelMerge}
+            disabled={isSubmitting}
+          >
+            Annuller
+          </button>
+        </div>
+      ) : isMergeCandidate ? (
+        <div className="correction-actions">
+          <button
+            type="button"
+            className="merge-target-button"
+            onClick={() => void onConfirmMerge(group.productId)}
+            disabled={isSubmitting}
+          >
+            Sammensmelt her
+          </button>
+        </div>
+      ) : (
+        <div className="correction-actions">
+          {otherProducts.length > 0 ? (
+            <button
+              type="button"
+              className="correction-button"
+              onClick={() =>
+                onStartMerge({
+                  productId: group.productId,
+                  productName: group.productName,
+                })
+              }
+              disabled={isSubmitting}
+            >
+              Sammensmelt
+            </button>
+          ) : null}
+          {categories.length > 0 || otherProducts.length > 0 ? (
+            <button
+              type="button"
+              className="correction-button"
+              aria-expanded={isEditorOpen}
+              onClick={handleToggleEditor}
+              disabled={isSubmitting}
+            >
+              {isEditorOpen ? "Luk ret match" : "Ret match"}
+            </button>
+          ) : null}
+        </div>
+      )}
+
+      {isEditorOpen && !mergeSourceProduct ? (
+        <div className="correction-editor">
+          {categories.length > 0 ? (
+            <form
+              className="correction-form"
+              onSubmit={(event) => void handleSaveCategory(event)}
+            >
+              <label className="correction-label">
+                <span>Ny kategori</span>
+                <select
+                  className="correction-select"
+                  aria-label="Ny kategori"
+                  value={selectedCategoryId}
+                  onChange={(event) =>
+                    setSelectedCategoryId(event.target.value)
+                  }
+                  disabled={isSubmitting}
+                >
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="submit"
+                className="correction-submit"
+                disabled={
+                  isSubmitting ||
+                  !selectedCategoryId ||
+                  selectedCategoryId === group.categoryId
+                }
+              >
+                Gem kategori
+              </button>
+            </form>
+          ) : null}
+
+          {otherProducts.length > 0 ? (
+            <form
+              className="correction-form"
+              onSubmit={(event) => void handleReassignOffer(event)}
+            >
+              {allOffersInGroup.length > 1 ? (
+                <label className="correction-label">
+                  <span>Tilbud der flyttes</span>
+                  <select
+                    className="correction-select"
+                    aria-label="Tilbud der flyttes"
+                    value={selectedOfferId}
+                    onChange={(event) => setSelectedOfferId(event.target.value)}
+                    disabled={isSubmitting}
+                  >
+                    {allOffersInGroup.map((offer) => (
+                      <option key={offer.id} value={offer.id}>
+                        {offer.chainName}: {offer.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label className="correction-label">
+                <span>Flyt tilbud til produkt</span>
+                <select
+                  className="correction-select"
+                  aria-label="Flyt tilbud til produkt"
+                  value={selectedTargetProductId}
+                  onChange={(event) =>
+                    setSelectedTargetProductId(event.target.value)
+                  }
+                  disabled={isSubmitting}
+                >
+                  {otherProducts.map((prod) => (
+                    <option key={prod.productId} value={prod.productId}>
+                      {prod.productName} ({prod.categoryName})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="submit"
+                className="correction-submit"
+                disabled={isSubmitting || !selectedTargetProductId}
+              >
+                Flyt tilbud
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
