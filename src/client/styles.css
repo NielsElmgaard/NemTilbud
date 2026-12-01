@@ -732,6 +732,148 @@ body {
   color: var(--text-muted);
 }
 
+.next-week-warning {
+  margin-top: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 0.8rem;
+}
+
+.next-week-warning--product {
+  background: #fffbeb;
+  border: 1.5px solid #d97706;
+  color: #92400e;
+}
+
+.next-week-warning--category {
+  background: #f0f9ff;
+  border: 1px dashed #7dd3fc;
+  color: #075985;
+}
+
+.next-week-warning-toggle {
+  appearance: none;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.next-week-warning--category .next-week-warning-toggle {
+  font-weight: 600;
+}
+
+.next-week-warning-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.next-week-warning-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.next-week-warning--product .next-week-warning-indicator {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.next-week-warning--category .next-week-warning-indicator {
+  background: #bae6fd;
+  color: #075985;
+}
+
+.next-week-warning-percent {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.next-week-warning--product .next-week-warning-percent {
+  background: #fde68a;
+  color: #78350f;
+}
+
+.next-week-warning--category .next-week-warning-percent {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.next-week-warning-chevron {
+  font-size: 0.68rem;
+  opacity: 0.8;
+}
+
+.next-week-warning-details {
+  padding: 8px 10px 9px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.next-week-warning-context {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.next-week-warning-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.next-week-warning-date {
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.next-week-warning-pricing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.next-week-warning-unit-price {
+  font-size: 0.84rem;
+  font-weight: 750;
+}
+
+.next-week-warning-total {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.next-week-warning-savings {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .empty-state {
   background: var(--surface);
   border: 1px dashed var(--border);

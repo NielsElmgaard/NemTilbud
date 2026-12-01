@@ -36,15 +36,18 @@ export function formatUnitPrice(
   return `${formatDanishDecimal(unitPriceMin)} ${unitLabel}`;
 }
 
-export function formatValidityWindow(validFrom: string, validTo: string): string {
-  const fromDate = new Date(validFrom);
-  const toDate = new Date(validTo);
+export function formatDanishDate(iso: string): string {
+  const date = new Date(iso);
   const fmt = new Intl.DateTimeFormat("da-DK", {
     day: "numeric",
     month: "short",
     timeZone: DANISH_TIME_ZONE,
   });
-  return `${fmt.format(fromDate)} – ${fmt.format(toDate)}`;
+  return fmt.format(date);
+}
+
+export function formatValidityWindow(validFrom: string, validTo: string): string {
+  return `${formatDanishDate(validFrom)} – ${formatDanishDate(validTo)}`;
 }
 
 export function formatSyncTimestamp(iso: string | null): string {
