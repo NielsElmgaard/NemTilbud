@@ -1,32 +1,64 @@
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { and, asc, eq, gt, gte, inArray, lte } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import { Hono } from "hono";
-import type { OfferDto } from "../shared/types.js";
+import type { UpdateAppSettingsRequest } from "../shared/types.js";
 import type { AppDatabase } from "./db/client.js";
-import { categories, chains, circulars, offers } from "./db/schema.js";
+import { categories, chains } from "./db/schema.js";
 import type {
   CircularDataSource,
   Clock,
 } from "./ingestion/circular-data-source.js";
 import { SyncService, type SyncTrigger } from "./ingestion/sync-service.js";
+import type { OfferClassifier } from "./matching/offer-classifier.js";
+import { OffersService } from "./offers/offers-service.js";
+import {
+  SettingsService,
+  SettingsValidationError,
+} from "./settings/settings-service.js";
 
 export interface CreateAppOptions {
   db: AppDatabase;
   dataSource: CircularDataSource;
   clock?: Clock;
+  classifier?: OfferClassifier;
   staticDir?: string;
 }
 
 export function createApp(options: CreateAppOptions): Hono {
-  const { db, dataSource } = options;
+  const { db, dataSource, classifier } = options;
   const clock: Clock = options.clock ?? (() => new Date());
-  const syncService = new SyncService({ db, dataSource, clock });
+  const syncService = new SyncService({ db, dataSource, clock, classifier });
+  const settingsService = new SettingsService({ db, clock });
+  const offersService = new OffersService({ db, clock });
 
   const app = new Hono();
 
   app.get("/api/health", (c) => c.json({ ok: true }));
+
+  app.get("/api/settings", (c) => {
+    return c.json(settingsService.getSettings());
+  });
+
+  app.patch("/api/settings", async (c) => {
+    let body: UpdateAppSettingsRequest;
+    try {
+      body = (await c.req.json()) as UpdateAppSettingsRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const updated = settingsService.updateSettings(body);
+      return c.json(updated);
+    } catch (error) {
+      if (error instanceof SettingsValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
+  });
 
   app.get("/api/chains", (c) => {
     const rows = db.db
@@ -87,72 +119,16 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.get("/api/offers", (c) => {
-    const nowIso = clock().toISOString();
-    const windowParam = c.req.query("window") ?? "current";
-    const includeNonFoodParam = c.req.query("includeNonFood");
-    const chainIdsParam = c.req.query("chainIds");
+    const result = offersService.queryOffers({
+      window: c.req.query("window"),
+      chainIdsParam: c.req.query("chainIds"),
+      categoryId: c.req.query("categoryId"),
+      q: c.req.query("q"),
+      includeNonFood: c.req.query("includeNonFood"),
+      sort: c.req.query("sort"),
+    });
 
-    const conditions = [];
-
-    if (windowParam === "current") {
-      conditions.push(lte(offers.validFrom, nowIso));
-      conditions.push(gte(offers.validTo, nowIso));
-    } else if (windowParam === "upcoming") {
-      conditions.push(gt(offers.validFrom, nowIso));
-    }
-
-    if (includeNonFoodParam === "false") {
-      conditions.push(eq(offers.isNonFood, false));
-    }
-
-    if (chainIdsParam) {
-      const ids = chainIdsParam
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      if (ids.length > 0) {
-        conditions.push(inArray(offers.chainId, ids));
-      }
-    }
-
-    const query = db.db
-      .select({
-        offer: offers,
-        chain: chains,
-        circular: circulars,
-      })
-      .from(offers)
-      .innerJoin(chains, eq(offers.chainId, chains.id))
-      .innerJoin(circulars, eq(offers.circularId, circulars.id));
-
-    const rows = (
-      conditions.length > 0 ? query.where(and(...conditions)) : query
-    )
-      .orderBy(asc(offers.title), asc(offers.totalPrice))
-      .all();
-
-    const mapped: OfferDto[] = rows.map(({ offer, chain, circular }) => ({
-      id: offer.id,
-      chainId: chain.id,
-      chainName: chain.name,
-      chainColor: chain.color,
-      circularId: circular.id,
-      circularLabel: circular.label,
-      externalId: offer.externalId,
-      title: offer.title,
-      description: offer.description,
-      totalPrice: offer.totalPrice,
-      prePrice: offer.prePrice,
-      currency: offer.currency,
-      imageUrl: offer.imageUrl,
-      validFrom: offer.validFrom,
-      validTo: offer.validTo,
-      isNonFood: offer.isNonFood,
-      isUpcoming: offer.validFrom > nowIso,
-      isExpired: offer.validTo < nowIso,
-    }));
-
-    return c.json({ offers: mapped });
+    return c.json(result);
   });
 
   if (options.staticDir && fs.existsSync(options.staticDir)) {

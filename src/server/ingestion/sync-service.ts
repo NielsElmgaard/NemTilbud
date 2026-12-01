@@ -7,12 +7,20 @@ import type {
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
 import {
+  categories,
   chains,
   circulars,
   offers,
+  products,
   syncChainResults,
   syncRuns,
 } from "../db/schema.js";
+import {
+  DeterministicOfferClassifier,
+  type ExistingProductCandidate,
+  type OfferClassifier,
+} from "../matching/offer-classifier.js";
+import { normalizeUnitPrice } from "../normalization/unit-price.js";
 import type { CircularDataSource, Clock } from "./circular-data-source.js";
 
 export const STALE_THRESHOLD_HOURS = 12;
@@ -24,15 +32,18 @@ export class SyncService {
   private readonly db: AppDatabase;
   private readonly dataSource: CircularDataSource;
   private readonly clock: Clock;
+  private readonly classifier: OfferClassifier;
 
   constructor(options: {
     db: AppDatabase;
     dataSource: CircularDataSource;
     clock: Clock;
+    classifier?: OfferClassifier;
   }) {
     this.db = options.db;
     this.dataSource = options.dataSource;
     this.clock = options.clock;
+    this.classifier = options.classifier ?? new DeterministicOfferClassifier();
   }
 
   async runSync(trigger: SyncTrigger = "manual"): Promise<SyncRunResponse> {
@@ -57,6 +68,23 @@ export class SyncService {
       .orderBy(asc(chains.sortOrder))
       .all();
 
+    const allCategories = this.db.db
+      .select({ id: categories.id, name: categories.name })
+      .from(categories)
+      .orderBy(asc(categories.sortOrder))
+      .all();
+
+    const existingProducts: ExistingProductCandidate[] = this.db.db
+      .select({
+        id: products.id,
+        name: products.name,
+        normalizedKey: products.normalizedKey,
+        brand: products.brand,
+        categoryId: products.categoryId,
+      })
+      .from(products)
+      .all();
+
     let totalCircularsIngested = 0;
     let totalOffersIngested = 0;
     let successCount = 0;
@@ -77,6 +105,8 @@ export class SyncService {
           const fetchedOffers = await this.dataSource.fetchOffers(
             circular.externalId,
           );
+
+          const newlyCreatedProducts: ExistingProductCandidate[] = [];
 
           this.db.sqlite.transaction(() => {
             this.db.db
@@ -111,8 +141,63 @@ export class SyncService {
               })
               .run();
 
+            const txProducts = [...existingProducts];
+
             for (const offer of fetchedOffers) {
               const offerId = `${chain.id}:${circularId}:${offer.externalId}`;
+              const unitPrice = normalizeUnitPrice({
+                title: offer.title,
+                description: offer.description,
+                totalPrice: offer.totalPrice,
+                rawQuantity: offer.rawQuantity,
+              });
+
+              const classification = this.classifier.classify({
+                title: offer.title,
+                description: offer.description,
+                isNonFood: circular.isNonFood,
+                chainId: chain.id,
+                existingProducts: txProducts,
+                categories: allCategories,
+              });
+
+              let resolvedProductId = classification.productId;
+              if (!classification.matchedExistingProduct) {
+                const byKey = this.db.db
+                  .select({ id: products.id })
+                  .from(products)
+                  .where(eq(products.normalizedKey, classification.normalizedKey))
+                  .get();
+
+                if (byKey) {
+                  resolvedProductId = byKey.id;
+                } else {
+                  this.db.db
+                    .insert(products)
+                    .values({
+                      id: classification.productId,
+                      name: classification.productName,
+                      normalizedKey: classification.normalizedKey,
+                      brand: classification.brand,
+                      categoryId: classification.categoryId,
+                      createdAt: chainSyncTime,
+                      updatedAt: chainSyncTime,
+                    })
+                    .onConflictDoNothing()
+                    .run();
+
+                  const created: ExistingProductCandidate = {
+                    id: classification.productId,
+                    name: classification.productName,
+                    normalizedKey: classification.normalizedKey,
+                    brand: classification.brand,
+                    categoryId: classification.categoryId,
+                  };
+                  txProducts.push(created);
+                  newlyCreatedProducts.push(created);
+                }
+              }
+
               this.db.db
                 .insert(offers)
                 .values({
@@ -132,6 +217,14 @@ export class SyncService {
                   publishedAt: offer.publishedAt,
                   circularPage: offer.circularPage,
                   isNonFood: circular.isNonFood,
+                  productId: resolvedProductId,
+                  categoryId: classification.categoryId,
+                  brand: classification.brand,
+                  unitPriceMin: unitPrice.unitPriceMin,
+                  unitPriceMax: unitPrice.unitPriceMax,
+                  standardUnit: unitPrice.standardUnit,
+                  minBuyQuantity: unitPrice.minBuyQuantity,
+                  packSizeDisplay: unitPrice.packSizeDisplay,
                   rawQuantityJson: offer.rawQuantity
                     ? JSON.stringify(offer.rawQuantity)
                     : null,
@@ -153,6 +246,14 @@ export class SyncService {
                     publishedAt: offer.publishedAt,
                     circularPage: offer.circularPage,
                     isNonFood: circular.isNonFood,
+                    productId: resolvedProductId,
+                    categoryId: classification.categoryId,
+                    brand: classification.brand,
+                    unitPriceMin: unitPrice.unitPriceMin,
+                    unitPriceMax: unitPrice.unitPriceMax,
+                    standardUnit: unitPrice.standardUnit,
+                    minBuyQuantity: unitPrice.minBuyQuantity,
+                    packSizeDisplay: unitPrice.packSizeDisplay,
                     rawQuantityJson: offer.rawQuantity
                       ? JSON.stringify(offer.rawQuantity)
                       : null,
@@ -163,6 +264,8 @@ export class SyncService {
                 .run();
             }
           })();
+
+          existingProducts.push(...newlyCreatedProducts);
 
           chainOffersCount += fetchedOffers.length;
         }

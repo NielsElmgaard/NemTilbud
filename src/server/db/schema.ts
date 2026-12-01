@@ -26,6 +26,18 @@ export const categories = sqliteTable("categories", {
   createdAt: text("created_at").notNull(),
 });
 
+export const products = sqliteTable("products", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  normalizedKey: text("normalized_key").notNull().unique(),
+  brand: text("brand"),
+  categoryId: text("category_id")
+    .notNull()
+    .references(() => categories.id),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const circulars = sqliteTable(
   "circulars",
   {
@@ -80,6 +92,14 @@ export const offers = sqliteTable(
     isNonFood: integer("is_non_food", { mode: "boolean" })
       .notNull()
       .default(false),
+    productId: text("product_id").references(() => products.id),
+    categoryId: text("category_id").references(() => categories.id),
+    brand: text("brand"),
+    unitPriceMin: real("unit_price_min"),
+    unitPriceMax: real("unit_price_max"),
+    standardUnit: text("standard_unit"),
+    minBuyQuantity: integer("min_buy_quantity").notNull().default(1),
+    packSizeDisplay: text("pack_size_display"),
     rawQuantityJson: text("raw_quantity_json"),
     rawSnapshot: text("raw_snapshot").notNull(),
     firstSyncedAt: text("first_synced_at").notNull(),
@@ -93,6 +113,19 @@ export const offers = sqliteTable(
     ),
   ],
 );
+
+export const appSettings = sqliteTable("app_settings", {
+  id: integer("id").primaryKey(),
+  defaultChainIdsJson: text("default_chain_ids_json").notNull(),
+  includeNonFood: integer("include_non_food", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  tripPlanPriorityMode: text("trip_plan_priority_mode")
+    .notNull()
+    .default("max_coverage_then_lowest_total"),
+  tripPlanMaxChains: integer("trip_plan_max_chains").notNull().default(2),
+  updatedAt: text("updated_at").notNull(),
+});
 
 export const syncRuns = sqliteTable("sync_runs", {
   id: integer("id").primaryKey({ autoIncrement: true }),

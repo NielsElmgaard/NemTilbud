@@ -1,10 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { OfferDto, SyncStatusResponse } from "../shared/types.js";
-import {
-  formatDanishPrice,
-  formatSyncTimestamp,
-  formatValidityWindow,
-} from "./format.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  AppSettingsDto,
+  CategoryDto,
+  ChainDto,
+  OfferDto,
+  OfferSortMode,
+  OffersResponse,
+  ProductOfferGroupDto,
+  SyncStatusResponse,
+} from "../shared/types.js";
+import { ChainFilterBar } from "./components/ChainFilterBar.js";
+import { FilterToolbar, type ViewWindow } from "./components/FilterToolbar.js";
+import { ProductOfferCard } from "./components/ProductOfferCard.js";
+import { SettingsModal } from "./components/SettingsModal.js";
+import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
+import { formatSyncTimestamp } from "./format.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
@@ -13,46 +23,118 @@ export interface AppProps {
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
 
+function fallbackGroupsFromOffers(offers: OfferDto[]): ProductOfferGroupDto[] {
+  return offers.map((offer) => ({
+    productId: offer.productId ?? offer.id,
+    productName: offer.productName ?? offer.title,
+    brand: offer.brand ?? null,
+    categoryId: offer.categoryId ?? "kolonial-og-konserves",
+    categoryName: offer.categoryName ?? "Tilbud",
+    categorySortOrder: 999,
+    bestOffer: offer,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+  }));
+}
+
 export function App({ fetchImpl }: AppProps) {
   const fetcher = fetchImpl ?? defaultFetch;
 
-  const [offers, setOffers] = useState<OfferDto[]>([]);
-  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [chains, setChains] = useState<ChainDto[]>([]);
+  const [categories, setCategories] = useState<CategoryDto[]>([]);
+  const [defaultChainIds, setDefaultChainIds] = useState<string[]>([]);
+  const [defaultIncludeNonFood, setDefaultIncludeNonFood] =
+    useState<boolean>(false);
+
+  const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
+  const [activeWindow, setActiveWindow] = useState<ViewWindow>("current");
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [sortMode, setSortMode] = useState<OfferSortMode>("category");
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
+
+  const [groups, setGroups] = useState<ProductOfferGroupDto[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [isInitialized, setIsInitialized] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasAutoCheckedRef = useRef(false);
 
-  const loadData = useCallback(
-    async (withNonFood: boolean): Promise<SyncStatusResponse | null> => {
-      const [statusRes, offersRes] = await Promise.all([
-        fetcher("/api/sync/status"),
-        fetcher(
-          `/api/offers?window=current&includeNonFood=${withNonFood ? "true" : "false"}`,
-        ),
-      ]);
-
-      if (!statusRes.ok) {
-        throw new Error(`Kunne ikke hente synkroniseringsstatus (${statusRes.status})`);
+  const fetchOffers = useCallback(
+    async (params: {
+      window: ViewWindow;
+      chainIds: string[] | null;
+      categoryId: string;
+      q: string;
+      sort: OfferSortMode;
+      includeNonFood: boolean;
+    }) => {
+      const searchParams = new URLSearchParams();
+      searchParams.set("window", params.window);
+      searchParams.set(
+        "includeNonFood",
+        params.includeNonFood ? "true" : "false",
+      );
+      searchParams.set("sort", params.sort);
+      if (params.chainIds !== null) {
+        searchParams.set("chainIds", params.chainIds.join(","));
       }
+      if (params.categoryId) {
+        searchParams.set("categoryId", params.categoryId);
+      }
+      if (params.q.trim()) {
+        searchParams.set("q", params.q.trim());
+      }
+
+      const offersRes = await fetcher(`/api/offers?${searchParams.toString()}`);
       if (!offersRes.ok) {
         throw new Error(`Kunne ikke hente tilbud (${offersRes.status})`);
       }
 
-      const statusData = (await statusRes.json()) as SyncStatusResponse;
-      const offersData = (await offersRes.json()) as { offers: OfferDto[] };
+      const data = (await offersRes.json()) as Partial<OffersResponse> & {
+        offers?: OfferDto[];
+      };
 
-      setSyncStatus(statusData);
-      setOffers(offersData.offers);
-      return statusData;
+      if (Array.isArray(data.groups)) {
+        setGroups(data.groups);
+      } else if (Array.isArray(data.offers)) {
+        setGroups(fallbackGroupsFromOffers(data.offers));
+      } else {
+        setGroups([]);
+      }
     },
     [fetcher],
   );
 
+  const fetchSyncStatus = useCallback(async (): Promise<SyncStatusResponse> => {
+    const statusRes = await fetcher("/api/sync/status");
+    if (!statusRes.ok) {
+      throw new Error(
+        `Kunne ikke hente synkroniseringsstatus (${statusRes.status})`,
+      );
+    }
+    const statusData = (await statusRes.json()) as SyncStatusResponse;
+    setSyncStatus(statusData);
+    return statusData;
+  }, [fetcher]);
+
   const triggerSync = useCallback(
-    async (trigger: "manual" | "auto", withNonFood: boolean) => {
+    async (
+      trigger: "manual" | "auto",
+      offerParams: {
+        window: ViewWindow;
+        chainIds: string[] | null;
+        categoryId: string;
+        q: string;
+        sort: OfferSortMode;
+        includeNonFood: boolean;
+      },
+    ) => {
       setIsSyncing(true);
       setErrorMessage(null);
       try {
@@ -66,7 +148,7 @@ export function App({ fetchImpl }: AppProps) {
           throw new Error(`Opdatering af tilbud fejlede (${res.status})`);
         }
 
-        await loadData(withNonFood);
+        await Promise.all([fetchSyncStatus(), fetchOffers(offerParams)]);
       } catch (err) {
         setErrorMessage(
           err instanceof Error
@@ -77,26 +159,92 @@ export function App({ fetchImpl }: AppProps) {
         setIsSyncing(false);
       }
     },
-    [fetcher, loadData],
+    [fetcher, fetchOffers, fetchSyncStatus],
   );
 
+  // Initial bootstrap: sync status, chains, categories, settings
   useEffect(() => {
     let cancelled = false;
 
-    async function initialize() {
+    async function bootstrap() {
       setIsLoading(true);
       setErrorMessage(null);
       try {
-        const statusData = await loadData(includeNonFood);
+        const [statusRes, chainsRes, categoriesRes, settingsRes] =
+          await Promise.all([
+            fetcher("/api/sync/status"),
+            fetcher("/api/chains"),
+            fetcher("/api/categories"),
+            fetcher("/api/settings"),
+          ]);
+
+        if (!statusRes.ok) {
+          throw new Error(
+            `Kunne ikke hente synkroniseringsstatus (${statusRes.status})`,
+          );
+        }
+
+        const statusData = (await statusRes.json()) as SyncStatusResponse;
+        let loadedChains: ChainDto[] = [];
+        if (chainsRes.ok) {
+          const chainsBody = (await chainsRes.json()) as { chains: ChainDto[] };
+          loadedChains = chainsBody.chains ?? [];
+        }
+
+        let loadedCategories: CategoryDto[] = [];
+        if (categoriesRes.ok) {
+          const catBody = (await categoriesRes.json()) as {
+            categories: CategoryDto[];
+          };
+          loadedCategories = catBody.categories ?? [];
+        }
+
+        let loadedSettings: AppSettingsDto | null = null;
+        if (settingsRes.ok) {
+          loadedSettings = (await settingsRes.json()) as AppSettingsDto;
+        }
+
+        const initialChainIds = loadedSettings
+          ? loadedSettings.defaultChainIds
+          : loadedChains.length > 0
+            ? loadedChains.map((c) => c.id)
+            : null;
+        const initialIncludeNonFood = loadedSettings?.includeNonFood ?? false;
+
+        if (!cancelled) {
+          setSyncStatus(statusData);
+          setChains(loadedChains);
+          setCategories(loadedCategories);
+          setDefaultChainIds(initialChainIds ?? []);
+          setDefaultIncludeNonFood(initialIncludeNonFood);
+          setActiveChainIds(initialChainIds);
+          setIncludeNonFood(initialIncludeNonFood);
+        }
+
+        const initialOfferParams = {
+          window: "current" as ViewWindow,
+          chainIds: initialChainIds,
+          categoryId: "",
+          q: "",
+          sort: "category" as OfferSortMode,
+          includeNonFood: initialIncludeNonFood,
+        };
+
+        await fetchOffers(initialOfferParams);
+
         if (
           !cancelled &&
           !hasAutoCheckedRef.current &&
-          statusData?.isStale
+          statusData.isStale
         ) {
           hasAutoCheckedRef.current = true;
-          await triggerSync("auto", includeNonFood);
+          await triggerSync("auto", initialOfferParams);
         } else {
           hasAutoCheckedRef.current = true;
+        }
+
+        if (!cancelled) {
+          setIsInitialized(true);
         }
       } catch (err) {
         if (!cancelled) {
@@ -113,16 +261,154 @@ export function App({ fetchImpl }: AppProps) {
       }
     }
 
-    void initialize();
+    void bootstrap();
 
     return () => {
       cancelled = true;
     };
-  }, [includeNonFood, loadData, triggerSync]);
+  }, [fetcher, fetchOffers, triggerSync]);
+
+  // Refetch offers whenever filters/sort/chains change after initial bootstrap
+  useEffect(() => {
+    if (!isInitialized) {
+      return;
+    }
+
+    let cancelled = false;
+    async function reload() {
+      setIsLoading(true);
+      setErrorMessage(null);
+      try {
+        await fetchOffers({
+          window: activeWindow,
+          chainIds: activeChainIds,
+          categoryId: selectedCategoryId,
+          q: searchQuery,
+          sort: sortMode,
+          includeNonFood,
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : "Kunne ikke hente tilbud.",
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void reload();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isInitialized,
+    activeWindow,
+    activeChainIds,
+    selectedCategoryId,
+    searchQuery,
+    sortMode,
+    includeNonFood,
+    fetchOffers,
+  ]);
 
   const handleManualRefresh = () => {
-    void triggerSync("manual", includeNonFood);
+    void triggerSync("manual", {
+      window: activeWindow,
+      chainIds: activeChainIds,
+      categoryId: selectedCategoryId,
+      q: searchQuery,
+      sort: sortMode,
+      includeNonFood,
+    });
   };
+
+  const handleToggleChain = (chainId: string) => {
+    setActiveChainIds((prev) => {
+      const current = prev ?? chains.map((c) => c.id);
+      return current.includes(chainId)
+        ? current.filter((id) => id !== chainId)
+        : [...current, chainId];
+    });
+  };
+
+  const handleResetChains = () => {
+    setActiveChainIds([...defaultChainIds]);
+  };
+
+  const handleSaveSettings = async (next: {
+    defaultChainIds: string[];
+    includeNonFood: boolean;
+  }) => {
+    setIsSavingSettings(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/settings", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(next),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke gemme indstillinger (${res.status})`,
+        );
+      }
+      const saved = (await res.json()) as AppSettingsDto;
+      setDefaultChainIds(saved.defaultChainIds);
+      setDefaultIncludeNonFood(saved.includeNonFood);
+      setActiveChainIds(saved.defaultChainIds);
+      setIncludeNonFood(saved.includeNonFood);
+      setIsSettingsOpen(false);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Kunne ikke gemme indstillinger.",
+      );
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
+  const groupedByCategory = useMemo(() => {
+    if (sortMode !== "category" || selectedCategoryId) {
+      return null;
+    }
+    const sections: Array<{
+      categoryId: string;
+      categoryName: string;
+      items: ProductOfferGroupDto[];
+    }> = [];
+    const byId = new Map<string, (typeof sections)[number]>();
+    for (const group of groups) {
+      const existing = byId.get(group.categoryId);
+      if (existing) {
+        existing.items.push(group);
+      } else {
+        const section = {
+          categoryId: group.categoryId,
+          categoryName: group.categoryName,
+          items: [group],
+        };
+        byId.set(group.categoryId, section);
+        sections.push(section);
+      }
+    }
+    return sections;
+  }, [groups, sortMode, selectedCategoryId]);
+
+  const headingLabel =
+    activeWindow === "upcoming"
+      ? `Kommende tilbud (${groups.length})`
+      : `Aktuelle tilbud (${groups.length})`;
 
   return (
     <div className="app-shell">
@@ -141,6 +427,15 @@ export function App({ fetchImpl }: AppProps) {
               {formatSyncTimestamp(syncStatus?.lastSuccessfulSyncAt ?? null)}
             </strong>
           </span>
+          {chains.length > 0 ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setIsSettingsOpen((prev) => !prev)}
+            >
+              Indstillinger
+            </button>
+          ) : null}
           <button
             type="button"
             className="refresh-button"
@@ -158,115 +453,76 @@ export function App({ fetchImpl }: AppProps) {
         </div>
       ) : null}
 
-      {syncStatus && syncStatus.chains.length > 0 ? (
-        <section
-          className="sync-panel"
-          aria-label="Synkroniseringsstatus pr. kæde"
-        >
-          <div className="sync-panel-header">
-            <h2 className="sync-panel-title">Kædestatus</h2>
-          </div>
-          <ul className="chain-status-list">
-            {syncStatus.chains.map((chain) => (
-              <li
-                key={chain.chainId}
-                className={`chain-status-item${chain.lastStatus === "error" ? " is-error" : ""}`}
-              >
-                <div className="chain-status-top">
-                  <span>
-                    <span
-                      className="chain-dot"
-                      style={{ backgroundColor: chain.chainColor }}
-                      aria-hidden="true"
-                    />
-                    {chain.chainName}
-                  </span>
-                  <span className={`status-pill ${chain.lastStatus}`}>
-                    {chain.lastStatus === "success"
-                      ? "OK"
-                      : chain.lastStatus === "error"
-                        ? "Fejl"
-                        : "Ikke hentet"}
-                  </span>
-                </div>
-                <div className="chain-status-meta">
-                  {chain.lastSyncAt
-                    ? `${formatSyncTimestamp(chain.lastSyncAt)} · ${chain.offersCount} tilbud`
-                    : "Aldrig opdateret"}
-                </div>
-                {chain.lastError ? (
-                  <div className="chain-status-error">{chain.lastError}</div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
+      {isSettingsOpen && chains.length > 0 ? (
+        <SettingsModal
+          chains={chains}
+          defaultChainIds={defaultChainIds}
+          defaultIncludeNonFood={defaultIncludeNonFood}
+          isSaving={isSavingSettings}
+          onSave={handleSaveSettings}
+          onClose={() => setIsSettingsOpen(false)}
+        />
       ) : null}
 
+      {syncStatus ? <SyncStatusPanel syncStatus={syncStatus} /> : null}
+
       <main>
+        <ChainFilterBar
+          chains={chains}
+          activeChainIds={activeChainIds ?? chains.map((c) => c.id)}
+          defaultChainIds={defaultChainIds}
+          onToggleChain={handleToggleChain}
+          onResetToDefaults={handleResetChains}
+        />
+
+        <FilterToolbar
+          window={activeWindow}
+          onWindowChange={setActiveWindow}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          categories={categories}
+          selectedCategoryId={selectedCategoryId}
+          onCategoryChange={setSelectedCategoryId}
+          sortMode={sortMode}
+          onSortChange={setSortMode}
+          includeNonFood={includeNonFood}
+          onIncludeNonFoodChange={setIncludeNonFood}
+        />
+
         <div className="toolbar">
-          <h2 className="section-heading">
-            Aktuelle tilbud ({offers.length})
-          </h2>
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={includeNonFood}
-              onChange={(event) => setIncludeNonFood(event.target.checked)}
-            />
-            Vis nonfood-tilbud
-          </label>
+          <h2 className="section-heading">{headingLabel}</h2>
         </div>
 
-        {isLoading && offers.length === 0 ? (
-          <div className="empty-state">Henter aktuelle tilbud...</div>
-        ) : offers.length === 0 ? (
+        {isLoading && groups.length === 0 ? (
+          <div className="empty-state">Henter tilbud...</div>
+        ) : groups.length === 0 ? (
           <div className="empty-state">
-            Ingen aktuelle tilbud endnu. Klik på &ldquo;Opdater tilbud&rdquo;
-            for at hente ugens tilbudsaviser.
+            {activeChainIds !== null && activeChainIds.length === 0
+              ? "Ingen kæder valgt. Slå en eller flere kæder til ovenfor for at se tilbud."
+              : activeWindow === "upcoming"
+                ? "Ingen kommende tilbud fundet for dine valgte filtre."
+                : "Ingen aktuelle tilbud fundet. Prøv at justere dine filtre eller klik på \"Opdater tilbud\"."}
+          </div>
+        ) : groupedByCategory && groupedByCategory.length > 1 ? (
+          <div className="category-sections">
+            {groupedByCategory.map((section) => (
+              <section key={section.categoryId} className="category-section">
+                <h3 className="category-section-heading">
+                  {section.categoryName}{" "}
+                  <span className="category-count">({section.items.length})</span>
+                </h3>
+                <div className="offers-grid">
+                  {section.items.map((group) => (
+                    <ProductOfferCard key={group.productId} group={group} />
+                  ))}
+                </div>
+              </section>
+            ))}
           </div>
         ) : (
           <div className="offers-grid">
-            {offers.map((offer) => (
-              <article key={offer.id} className="offer-card">
-                <div className="offer-image-wrap">
-                  <div className="offer-badges">
-                    <span
-                      className="chain-badge"
-                      style={{ backgroundColor: offer.chainColor }}
-                    >
-                      {offer.chainName}
-                    </span>
-                    {offer.isNonFood ? (
-                      <span className="nonfood-badge">Nonfood</span>
-                    ) : null}
-                  </div>
-                  {offer.imageUrl ? (
-                    <img
-                      className="offer-image"
-                      src={offer.imageUrl}
-                      alt={offer.title}
-                      loading="lazy"
-                    />
-                  ) : (
-                    <span className="offer-image-placeholder">Intet billede</span>
-                  )}
-                </div>
-                <div className="offer-body">
-                  <h3 className="offer-title">{offer.title}</h3>
-                  {offer.description ? (
-                    <p className="offer-description">{offer.description}</p>
-                  ) : null}
-                  <div className="offer-footer">
-                    <span className="offer-price">
-                      {formatDanishPrice(offer.totalPrice)}
-                    </span>
-                    <span className="offer-validity">
-                      {formatValidityWindow(offer.validFrom, offer.validTo)}
-                    </span>
-                  </div>
-                </div>
-              </article>
+            {groups.map((group) => (
+              <ProductOfferCard key={group.productId} group={group} />
             ))}
           </div>
         )}
