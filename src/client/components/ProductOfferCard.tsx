@@ -1,16 +1,46 @@
 import { useState } from "react";
-import type { ProductOfferGroupDto } from "../../shared/types.js";
+import type { CategoryDto, ProductOfferGroupDto } from "../../shared/types.js";
 import {
   formatDanishPrice,
   formatUnitPrice,
   formatValidityWindow,
 } from "../format.js";
+import {
+  OfferCorrectionControls,
+  type TargetProductOption,
+} from "./OfferCorrectionControls.js";
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
+  categories?: readonly CategoryDto[];
+  availableTargetProducts?: readonly TargetProductOption[];
+  mergeSourceProduct?: { productId: string; productName: string } | null;
+  isCorrectionSubmitting?: boolean;
+  onStartMerge?: (source: { productId: string; productName: string }) => void;
+  onConfirmMerge?: (targetProductId: string) => Promise<void>;
+  onCancelMerge?: () => void;
+  onReassignCategory?: (
+    productId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
+  onReassignOfferToProduct?: (
+    offerId: string,
+    targetProductId: string,
+  ) => Promise<void>;
 }
 
-export function ProductOfferCard({ group }: ProductOfferCardProps) {
+export function ProductOfferCard({
+  group,
+  categories,
+  availableTargetProducts,
+  mergeSourceProduct = null,
+  isCorrectionSubmitting = false,
+  onStartMerge,
+  onConfirmMerge,
+  onCancelMerge,
+  onReassignCategory,
+  onReassignOfferToProduct,
+}: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { bestOffer, alternativeOffers } = group;
 
@@ -159,6 +189,25 @@ export function ProductOfferCard({ group }: ProductOfferCardProps) {
               </ul>
             ) : null}
           </div>
+        ) : null}
+
+        {onStartMerge &&
+        onConfirmMerge &&
+        onCancelMerge &&
+        onReassignCategory &&
+        onReassignOfferToProduct ? (
+          <OfferCorrectionControls
+            group={group}
+            categories={categories ?? []}
+            availableTargetProducts={availableTargetProducts ?? []}
+            mergeSourceProduct={mergeSourceProduct}
+            isSubmitting={isCorrectionSubmitting}
+            onStartMerge={onStartMerge}
+            onConfirmMerge={onConfirmMerge}
+            onCancelMerge={onCancelMerge}
+            onReassignCategory={onReassignCategory}
+            onReassignOfferToProduct={onReassignOfferToProduct}
+          />
         ) : null}
       </div>
     </article>

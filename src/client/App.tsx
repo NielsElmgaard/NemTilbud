@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AliasRuleDto,
+  AliasRulesResponse,
   AppSettingsDto,
   CategoryDto,
   ChainDto,
@@ -9,8 +11,10 @@ import type {
   ProductOfferGroupDto,
   SyncStatusResponse,
 } from "../shared/types.js";
+import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import { ChainFilterBar } from "./components/ChainFilterBar.js";
 import { FilterToolbar, type ViewWindow } from "./components/FilterToolbar.js";
+import type { TargetProductOption } from "./components/OfferCorrectionControls.js";
 import { ProductOfferCard } from "./components/ProductOfferCard.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
@@ -61,6 +65,17 @@ export function App({ fetchImpl }: AppProps) {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
+  const [isAliasRulesOpen, setIsAliasRulesOpen] = useState<boolean>(false);
+  const [aliasRules, setAliasRules] = useState<AliasRuleDto[]>([]);
+  const [isLoadingAliasRules, setIsLoadingAliasRules] =
+    useState<boolean>(false);
+  const [deletingRuleId, setDeletingRuleId] = useState<number | null>(null);
+  const [mergeSourceProduct, setMergeSourceProduct] = useState<{
+    productId: string;
+    productName: string;
+  } | null>(null);
+  const [isCorrectionSubmitting, setIsCorrectionSubmitting] =
+    useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasAutoCheckedRef = useRef(false);
@@ -378,6 +393,195 @@ export function App({ fetchImpl }: AppProps) {
     }
   };
 
+  const fetchAliasRules = useCallback(async () => {
+    setIsLoadingAliasRules(true);
+    try {
+      const res = await fetcher("/api/alias-rules");
+      if (!res.ok) {
+        throw new Error(`Kunne ikke hente aliasregler (${res.status})`);
+      }
+      const body = (await res.json()) as AliasRulesResponse;
+      setAliasRules(body.rules ?? []);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Kunne ikke hente gemte aliasregler.",
+      );
+    } finally {
+      setIsLoadingAliasRules(false);
+    }
+  }, [fetcher]);
+
+  const handleToggleAliasRules = () => {
+    setIsAliasRulesOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        void fetchAliasRules();
+      }
+      return next;
+    });
+  };
+
+  const reloadCurrentOffers = useCallback(async () => {
+    await fetchOffers({
+      window: activeWindow,
+      chainIds: activeChainIds,
+      categoryId: selectedCategoryId,
+      q: searchQuery,
+      sort: sortMode,
+      includeNonFood,
+    });
+  }, [
+    activeWindow,
+    activeChainIds,
+    selectedCategoryId,
+    searchQuery,
+    sortMode,
+    includeNonFood,
+    fetchOffers,
+  ]);
+
+  const handleConfirmMerge = async (targetProductId: string) => {
+    if (!mergeSourceProduct) {
+      return;
+    }
+    setIsCorrectionSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/alias-rules/merge-products", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sourceProductId: mergeSourceProduct.productId,
+          targetProductId,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke sammensmelte produkter (${res.status})`,
+        );
+      }
+      setMergeSourceProduct(null);
+      await reloadCurrentOffers();
+      if (isAliasRulesOpen) {
+        await fetchAliasRules();
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Kunne ikke sammensmelte produkter.",
+      );
+    } finally {
+      setIsCorrectionSubmitting(false);
+    }
+  };
+
+  const handleReassignCategory = async (
+    productId: string,
+    targetCategoryId: string,
+  ) => {
+    setIsCorrectionSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/alias-rules/reassign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ productId, targetCategoryId }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
+        );
+      }
+      await reloadCurrentOffers();
+      if (isAliasRulesOpen) {
+        await fetchAliasRules();
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
+      );
+    } finally {
+      setIsCorrectionSubmitting(false);
+    }
+  };
+
+  const handleReassignOfferToProduct = async (
+    offerId: string,
+    targetProductId: string,
+  ) => {
+    setIsCorrectionSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/alias-rules/reassign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ offerId, targetProductId }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke flytte tilbud (${res.status})`,
+        );
+      }
+      await reloadCurrentOffers();
+      if (isAliasRulesOpen) {
+        await fetchAliasRules();
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Kunne ikke flytte tilbud.",
+      );
+    } finally {
+      setIsCorrectionSubmitting(false);
+    }
+  };
+
+  const handleDeleteAliasRule = async (ruleId: number) => {
+    setDeletingRuleId(ruleId);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher(`/api/alias-rules/${ruleId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke slette aliasregel (${res.status})`,
+        );
+      }
+      setAliasRules((prev) => prev.filter((rule) => rule.id !== ruleId));
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Kunne ikke slette aliasregel.",
+      );
+    } finally {
+      setDeletingRuleId(null);
+    }
+  };
+
+  const availableTargetProducts: TargetProductOption[] = useMemo(
+    () =>
+      groups.map((group) => ({
+        productId: group.productId,
+        productName: group.productName,
+        categoryName: group.categoryName,
+      })),
+    [groups],
+  );
+
   const groupedByCategory = useMemo(() => {
     if (sortMode !== "category" || selectedCategoryId) {
       return null;
@@ -428,13 +632,22 @@ export function App({ fetchImpl }: AppProps) {
             </strong>
           </span>
           {chains.length > 0 ? (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => setIsSettingsOpen((prev) => !prev)}
-            >
-              Indstillinger
-            </button>
+            <>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={handleToggleAliasRules}
+              >
+                Aliasregler
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setIsSettingsOpen((prev) => !prev)}
+              >
+                Indstillinger
+              </button>
+            </>
           ) : null}
           <button
             type="button"
@@ -461,6 +674,16 @@ export function App({ fetchImpl }: AppProps) {
           isSaving={isSavingSettings}
           onSave={handleSaveSettings}
           onClose={() => setIsSettingsOpen(false)}
+        />
+      ) : null}
+
+      {isAliasRulesOpen ? (
+        <AliasRulesModal
+          rules={aliasRules}
+          isLoading={isLoadingAliasRules}
+          deletingRuleId={deletingRuleId}
+          onDeleteRule={handleDeleteAliasRule}
+          onClose={() => setIsAliasRulesOpen(false)}
         />
       ) : null}
 
@@ -493,6 +716,23 @@ export function App({ fetchImpl }: AppProps) {
           <h2 className="section-heading">{headingLabel}</h2>
         </div>
 
+        {mergeSourceProduct ? (
+          <div className="merge-banner" role="status">
+            <span>
+              Vælg et produkt at sammensmelte{" "}
+              <strong>&quot;{mergeSourceProduct.productName}&quot;</strong> med.
+            </span>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setMergeSourceProduct(null)}
+              disabled={isCorrectionSubmitting}
+            >
+              Annuller
+            </button>
+          </div>
+        ) : null}
+
         {isLoading && groups.length === 0 ? (
           <div className="empty-state">Henter tilbud...</div>
         ) : groups.length === 0 ? (
@@ -513,7 +753,19 @@ export function App({ fetchImpl }: AppProps) {
                 </h3>
                 <div className="offers-grid">
                   {section.items.map((group) => (
-                    <ProductOfferCard key={group.productId} group={group} />
+                    <ProductOfferCard
+                      key={group.productId}
+                      group={group}
+                      categories={categories}
+                      availableTargetProducts={availableTargetProducts}
+                      mergeSourceProduct={mergeSourceProduct}
+                      isCorrectionSubmitting={isCorrectionSubmitting}
+                      onStartMerge={setMergeSourceProduct}
+                      onConfirmMerge={handleConfirmMerge}
+                      onCancelMerge={() => setMergeSourceProduct(null)}
+                      onReassignCategory={handleReassignCategory}
+                      onReassignOfferToProduct={handleReassignOfferToProduct}
+                    />
                   ))}
                 </div>
               </section>
@@ -522,7 +774,19 @@ export function App({ fetchImpl }: AppProps) {
         ) : (
           <div className="offers-grid">
             {groups.map((group) => (
-              <ProductOfferCard key={group.productId} group={group} />
+              <ProductOfferCard
+                key={group.productId}
+                group={group}
+                categories={categories}
+                availableTargetProducts={availableTargetProducts}
+                mergeSourceProduct={mergeSourceProduct}
+                isCorrectionSubmitting={isCorrectionSubmitting}
+                onStartMerge={setMergeSourceProduct}
+                onConfirmMerge={handleConfirmMerge}
+                onCancelMerge={() => setMergeSourceProduct(null)}
+                onReassignCategory={handleReassignCategory}
+                onReassignOfferToProduct={handleReassignOfferToProduct}
+              />
             ))}
           </div>
         )}

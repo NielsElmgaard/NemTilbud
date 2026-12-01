@@ -3,7 +3,16 @@ import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { asc } from "drizzle-orm";
 import { Hono } from "hono";
-import type { UpdateAppSettingsRequest } from "../shared/types.js";
+import type {
+  MergeProductsRequest,
+  ReassignAliasRuleRequest,
+  UpdateAppSettingsRequest,
+} from "../shared/types.js";
+import {
+  AliasRuleNotFoundError,
+  AliasRulesService,
+  AliasRuleValidationError,
+} from "./alias-rules/alias-rules-service.js";
 import type { AppDatabase } from "./db/client.js";
 import { categories, chains } from "./db/schema.js";
 import type {
@@ -32,6 +41,7 @@ export function createApp(options: CreateAppOptions): Hono {
   const syncService = new SyncService({ db, dataSource, clock, classifier });
   const settingsService = new SettingsService({ db, clock });
   const offersService = new OffersService({ db, clock });
+  const aliasRulesService = new AliasRulesService({ db, clock });
 
   const app = new Hono();
 
@@ -129,6 +139,75 @@ export function createApp(options: CreateAppOptions): Hono {
     });
 
     return c.json(result);
+  });
+
+  app.get("/api/alias-rules", (c) => {
+    return c.json({ rules: aliasRulesService.listRules() });
+  });
+
+  app.post("/api/alias-rules/merge-products", async (c) => {
+    let body: MergeProductsRequest;
+    try {
+      body = (await c.req.json()) as MergeProductsRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const result = aliasRulesService.mergeProducts(body);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/alias-rules/reassign", async (c) => {
+    let body: ReassignAliasRuleRequest;
+    try {
+      body = (await c.req.json()) as ReassignAliasRuleRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const result = aliasRulesService.reassign(body);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/alias-rules/:id", (c) => {
+    const rawId = c.req.param("id");
+    if (!/^\d+$/.test(rawId)) {
+      return c.json({ error: "Ugyldigt regel-id." }, 400);
+    }
+    const id = Number.parseInt(rawId, 10);
+
+    try {
+      const result = aliasRulesService.deleteRule(id);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
   });
 
   if (options.staticDir && fs.existsSync(options.staticDir)) {

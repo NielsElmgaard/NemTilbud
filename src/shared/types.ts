@@ -133,3 +133,53 @@ export interface SyncRunResponse {
   totalOffersIngested: number;
   chains: SyncChainResultDto[];
 }
+
+export type AliasRuleType =
+  | "product_merge"
+  | "offer_product_reassignment"
+  | "category_reassignment";
+
+export type AliasRuleMatchScope = "product_key" | "title";
+
+export interface AliasRuleDto {
+  id: number;
+  ruleType: AliasRuleType;
+  matchScope: AliasRuleMatchScope;
+  matchKey: string;
+  sourceLabel: string;
+  sourceProductId: string | null;
+  targetProductId: string | null;
+  targetProductName: string | null;
+  targetCategoryId: string | null;
+  targetCategoryName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AliasRulesResponse {
+  rules: AliasRuleDto[];
+}
+
+export interface MergeProductsRequest {
+  sourceProductId: string;
+  targetProductId: string;
+}
+
+export interface ReassignAliasRuleRequest {
+  offerId?: string;
+  productId?: string;
+  targetProductId?: string;
+  targetCategoryId?: string;
+}
+
+export interface AliasRuleMutationResponse {
+  rule: AliasRuleDto;
+  affectedOfferCount: number;
+  targetProductId: string | null;
+  targetCategoryId: string | null;
+}
+
+export interface DeleteAliasRuleResponse {
+  deleted: boolean;
+  id: number;
+}

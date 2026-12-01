@@ -764,3 +764,233 @@ body {
     gap: 12px;
   }
 }
+
+/* Alias Rules & 1-click correction controls */
+.merge-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary);
+  color: var(--primary);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  font-size: 0.92rem;
+}
+
+.correction-controls {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.correction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.correction-button {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.correction-button:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.merge-target-button {
+  appearance: none;
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.merge-target-button:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.merge-source-pill {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.correction-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.correction-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.correction-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.correction-select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  padding: 5px 8px;
+}
+
+.correction-submit {
+  appearance: none;
+  align-self: flex-start;
+  border: none;
+  border-radius: 6px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.correction-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.alias-rules-empty {
+  padding: 16px 0 4px;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.alias-rules-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alias-rule-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+}
+
+.alias-rule-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.alias-rule-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule-type-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.rule-type-pill.product_merge {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.rule-type-pill.category_reassignment {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+
+.rule-type-pill.offer_product_reassignment {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.alias-rule-date {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.alias-rule-mapping {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.alias-rule-arrow {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.danger-button {
+  appearance: none;
+  border: 1px solid var(--danger-border);
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+
+.danger-button:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.danger-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

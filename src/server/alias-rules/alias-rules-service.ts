@@ -1,0 +1,644 @@
+import { desc, eq, inArray } from "drizzle-orm";
+import type {
+  AliasRuleDto,
+  AliasRuleMatchScope,
+  AliasRuleMutationResponse,
+  AliasRuleType,
+  DeleteAliasRuleResponse,
+  MergeProductsRequest,
+  ReassignAliasRuleRequest,
+} from "../../shared/types.js";
+import type { AppDatabase } from "../db/client.js";
+import { aliasRules, categories, offers, products } from "../db/schema.js";
+import type { Clock } from "../ingestion/circular-data-source.js";
+import { computeOfferNormalizedKey } from "../matching/offer-classifier.js";
+
+export class AliasRuleValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AliasRuleValidationError";
+  }
+}
+
+export class AliasRuleNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AliasRuleNotFoundError";
+  }
+}
+
+export function normalizeAliasTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function parseExtraKeys(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface PersistedAliasRuleRecord {
+  id: number;
+  ruleType: AliasRuleType;
+  matchScope: AliasRuleMatchScope;
+  matchKey: string;
+  extraMatchKeys: string[];
+  sourceLabel: string;
+  sourceProductId: string | null;
+  targetProductId: string | null;
+  targetCategoryId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export class AliasRulesService {
+  private readonly db: AppDatabase;
+  private readonly clock: Clock;
+
+  constructor(options: { db: AppDatabase; clock: Clock }) {
+    this.db = options.db;
+    this.clock = options.clock;
+  }
+
+  listRules(): AliasRuleDto[] {
+    const rows = this.db.db
+      .select({
+        rule: aliasRules,
+        targetProduct: products,
+        targetCategory: categories,
+      })
+      .from(aliasRules)
+      .leftJoin(products, eq(aliasRules.targetProductId, products.id))
+      .leftJoin(categories, eq(aliasRules.targetCategoryId, categories.id))
+      .orderBy(desc(aliasRules.updatedAt), desc(aliasRules.id))
+      .all();
+
+    return rows.map((row) => ({
+      id: row.rule.id,
+      ruleType: row.rule.ruleType as AliasRuleType,
+      matchScope: row.rule.matchScope as AliasRuleMatchScope,
+      matchKey: row.rule.matchKey,
+      sourceLabel: row.rule.sourceLabel,
+      sourceProductId: row.rule.sourceProductId,
+      targetProductId: row.rule.targetProductId,
+      targetProductName: row.targetProduct?.name ?? null,
+      targetCategoryId: row.rule.targetCategoryId,
+      targetCategoryName: row.targetCategory?.name ?? null,
+      createdAt: row.rule.createdAt,
+      updatedAt: row.rule.updatedAt,
+    }));
+  }
+
+  getRuleById(id: number): AliasRuleDto | null {
+    const row = this.db.db
+      .select({
+        rule: aliasRules,
+        targetProduct: products,
+        targetCategory: categories,
+      })
+      .from(aliasRules)
+      .leftJoin(products, eq(aliasRules.targetProductId, products.id))
+      .leftJoin(categories, eq(aliasRules.targetCategoryId, categories.id))
+      .where(eq(aliasRules.id, id))
+      .get();
+
+    if (!row) {
+      return null;
+    }
+
+    return {
+      id: row.rule.id,
+      ruleType: row.rule.ruleType as AliasRuleType,
+      matchScope: row.rule.matchScope as AliasRuleMatchScope,
+      matchKey: row.rule.matchKey,
+      sourceLabel: row.rule.sourceLabel,
+      sourceProductId: row.rule.sourceProductId,
+      targetProductId: row.rule.targetProductId,
+      targetProductName: row.targetProduct?.name ?? null,
+      targetCategoryId: row.rule.targetCategoryId,
+      targetCategoryName: row.targetCategory?.name ?? null,
+      createdAt: row.rule.createdAt,
+      updatedAt: row.rule.updatedAt,
+    };
+  }
+
+  getPersistedRules(): PersistedAliasRuleRecord[] {
+    const rows = this.db.db
+      .select()
+      .from(aliasRules)
+      .orderBy(desc(aliasRules.updatedAt), desc(aliasRules.id))
+      .all();
+
+    return rows.map((row) => ({
+      id: row.id,
+      ruleType: row.ruleType as AliasRuleType,
+      matchScope: row.matchScope as AliasRuleMatchScope,
+      matchKey: row.matchKey,
+      extraMatchKeys: parseExtraKeys(row.extraMatchKeysJson),
+      sourceLabel: row.sourceLabel,
+      sourceProductId: row.sourceProductId,
+      targetProductId: row.targetProductId,
+      targetCategoryId: row.targetCategoryId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    }));
+  }
+
+  mergeProducts(req: MergeProductsRequest): AliasRuleMutationResponse {
+    const sourceProductId =
+      typeof req.sourceProductId === "string" ? req.sourceProductId.trim() : "";
+    const targetProductId =
+      typeof req.targetProductId === "string" ? req.targetProductId.trim() : "";
+
+    if (!sourceProductId || !targetProductId) {
+      throw new AliasRuleValidationError(
+        "Både sourceProductId og targetProductId skal angives.",
+      );
+    }
+
+    if (sourceProductId === targetProductId) {
+      throw new AliasRuleValidationError(
+        "Et produkt kan ikke sammensmeltes med sig selv.",
+      );
+    }
+
+    const nowIso = this.clock().toISOString();
+
+    const txResult = this.db.sqlite.transaction(() => {
+      const sourceProduct = this.db.db
+        .select()
+        .from(products)
+        .where(eq(products.id, sourceProductId))
+        .get();
+
+      if (!sourceProduct) {
+        throw new AliasRuleNotFoundError(
+          `Produktet '${sourceProductId}' blev ikke fundet.`,
+        );
+      }
+
+      const targetProduct = this.db.db
+        .select()
+        .from(products)
+        .where(eq(products.id, targetProductId))
+        .get();
+
+      if (!targetProduct) {
+        throw new AliasRuleNotFoundError(
+          `Målproduktet '${targetProductId}' blev ikke fundet.`,
+        );
+      }
+
+      const sourceOffers = this.db.db
+        .select({ id: offers.id, title: offers.title })
+        .from(offers)
+        .where(eq(offers.productId, sourceProduct.id))
+        .all();
+
+      const extraKeysSet = new Set<string>();
+      for (const offer of sourceOffers) {
+        const normalizedTitle = normalizeAliasTitle(offer.title);
+        if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
+          extraKeysSet.add(normalizedTitle);
+        }
+        const computedKey = computeOfferNormalizedKey(offer.title).normalizedKey;
+        if (computedKey && computedKey !== sourceProduct.normalizedKey) {
+          extraKeysSet.add(computedKey);
+        }
+      }
+
+      // Re-link all existing Offers (active, upcoming, and expired historical) to target Product
+      const updateResult = this.db.db
+        .update(offers)
+        .set({
+          productId: targetProduct.id,
+          categoryId: targetProduct.categoryId,
+          brand: targetProduct.brand,
+        })
+        .where(eq(offers.productId, sourceProduct.id))
+        .run();
+
+      // Re-point any existing Alias Rules that targeted sourceProduct so transitive merges stay valid
+      this.db.db
+        .update(aliasRules)
+        .set({
+          targetProductId: targetProduct.id,
+          updatedAt: nowIso,
+        })
+        .where(eq(aliasRules.targetProductId, sourceProduct.id))
+        .run();
+
+      // Upsert permanent Alias Rule for sourceProduct.normalizedKey -> targetProduct.id
+      const extraMatchKeysJson = JSON.stringify([...extraKeysSet]);
+      const inserted = this.db.db
+        .insert(aliasRules)
+        .values({
+          ruleType: "product_merge",
+          matchScope: "product_key",
+          matchKey: sourceProduct.normalizedKey,
+          extraMatchKeysJson,
+          sourceLabel: sourceProduct.name,
+          sourceProductId: sourceProduct.id,
+          targetProductId: targetProduct.id,
+          targetCategoryId: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .onConflictDoUpdate({
+          target: [aliasRules.matchScope, aliasRules.matchKey],
+          set: {
+            ruleType: "product_merge",
+            extraMatchKeysJson,
+            sourceLabel: sourceProduct.name,
+            sourceProductId: sourceProduct.id,
+            targetProductId: targetProduct.id,
+            targetCategoryId: null,
+            updatedAt: nowIso,
+          },
+        })
+        .returning({ id: aliasRules.id })
+        .get();
+
+      // Remove merged source Product row now that all Offers & rules have been moved
+      this.db.db
+        .delete(products)
+        .where(eq(products.id, sourceProduct.id))
+        .run();
+
+      // Bump target Product updatedAt
+      this.db.db
+        .update(products)
+        .set({ updatedAt: nowIso })
+        .where(eq(products.id, targetProduct.id))
+        .run();
+
+      return {
+        ruleId: inserted.id,
+        affectedOfferCount: updateResult.changes,
+        targetProductId: targetProduct.id,
+        targetCategoryId: targetProduct.categoryId,
+      };
+    })();
+
+    const rule = this.getRuleById(txResult.ruleId);
+    if (!rule) {
+      throw new Error("Kunne ikke indlæse den gemte aliasregel.");
+    }
+
+    return {
+      rule,
+      affectedOfferCount: txResult.affectedOfferCount,
+      targetProductId: txResult.targetProductId,
+      targetCategoryId: txResult.targetCategoryId,
+    };
+  }
+
+  reassign(req: ReassignAliasRuleRequest): AliasRuleMutationResponse {
+    const offerId =
+      typeof req.offerId === "string" ? req.offerId.trim() : "";
+    const productId =
+      typeof req.productId === "string" ? req.productId.trim() : "";
+    const targetProductId =
+      typeof req.targetProductId === "string" ? req.targetProductId.trim() : "";
+    const targetCategoryId =
+      typeof req.targetCategoryId === "string"
+        ? req.targetCategoryId.trim()
+        : "";
+
+    if (!offerId && !productId) {
+      throw new AliasRuleValidationError(
+        "Enten offerId eller productId skal angives.",
+      );
+    }
+
+    if (!targetProductId && !targetCategoryId) {
+      throw new AliasRuleValidationError(
+        "Enten targetProductId eller targetCategoryId skal angives.",
+      );
+    }
+
+    // Reassigning a Product to another canonical Product delegates to mergeProducts
+    if (!offerId && productId && targetProductId) {
+      if (productId === targetProductId && !targetCategoryId) {
+        throw new AliasRuleValidationError(
+          "Et produkt kan ikke flyttes til sig selv.",
+        );
+      }
+      if (productId !== targetProductId) {
+        const merged = this.mergeProducts({
+          sourceProductId: productId,
+          targetProductId,
+        });
+        if (targetCategoryId) {
+          return this.reassign({
+            productId: targetProductId,
+            targetCategoryId,
+          });
+        }
+        return merged;
+      }
+    }
+
+    const nowIso = this.clock().toISOString();
+
+    const txResult = this.db.sqlite.transaction(() => {
+      if (targetCategoryId) {
+        const categoryRow = this.db.db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(eq(categories.id, targetCategoryId))
+          .get();
+        if (!categoryRow) {
+          throw new AliasRuleNotFoundError(
+            `Kategorien '${targetCategoryId}' blev ikke fundet.`,
+          );
+        }
+      }
+
+      const targetProduct = targetProductId
+        ? this.db.db
+            .select()
+            .from(products)
+            .where(eq(products.id, targetProductId))
+            .get()
+        : undefined;
+
+      if (targetProductId && !targetProduct) {
+        throw new AliasRuleNotFoundError(
+          `Målproduktet '${targetProductId}' blev ikke fundet.`,
+        );
+      }
+
+      // Branch A: Product-level Category reassignment
+      if (!offerId && productId) {
+        const sourceProduct = this.db.db
+          .select()
+          .from(products)
+          .where(eq(products.id, productId))
+          .get();
+
+        if (!sourceProduct) {
+          throw new AliasRuleNotFoundError(
+            `Produktet '${productId}' blev ikke fundet.`,
+          );
+        }
+
+        this.db.db
+          .update(products)
+          .set({
+            categoryId: targetCategoryId,
+            updatedAt: nowIso,
+          })
+          .where(eq(products.id, sourceProduct.id))
+          .run();
+
+        const updatedOffers = this.db.db
+          .update(offers)
+          .set({ categoryId: targetCategoryId })
+          .where(eq(offers.productId, sourceProduct.id))
+          .run();
+
+        const inserted = this.db.db
+          .insert(aliasRules)
+          .values({
+            ruleType: "category_reassignment",
+            matchScope: "product_key",
+            matchKey: sourceProduct.normalizedKey,
+            extraMatchKeysJson: "[]",
+            sourceLabel: sourceProduct.name,
+            sourceProductId: sourceProduct.id,
+            targetProductId: sourceProduct.id,
+            targetCategoryId,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .onConflictDoUpdate({
+            target: [aliasRules.matchScope, aliasRules.matchKey],
+            set: {
+              ruleType: "category_reassignment",
+              extraMatchKeysJson: "[]",
+              sourceLabel: sourceProduct.name,
+              sourceProductId: sourceProduct.id,
+              targetProductId: sourceProduct.id,
+              targetCategoryId,
+              updatedAt: nowIso,
+            },
+          })
+          .returning({ id: aliasRules.id })
+          .get();
+
+        return {
+          ruleId: inserted.id,
+          affectedOfferCount: updatedOffers.changes,
+          targetProductId: sourceProduct.id,
+          targetCategoryId,
+        };
+      }
+
+      // Branch B: Offer-level reassignment (to canonical Product and/or Category)
+      const sourceOffer = this.db.db
+        .select()
+        .from(offers)
+        .where(eq(offers.id, offerId))
+        .get();
+
+      if (!sourceOffer) {
+        throw new AliasRuleNotFoundError(
+          `Tilbuddet '${offerId}' blev ikke fundet.`,
+        );
+      }
+
+      const normalizedTitle = normalizeAliasTitle(sourceOffer.title);
+      const allOffers = this.db.db
+        .select({
+          id: offers.id,
+          title: offers.title,
+          productId: offers.productId,
+        })
+        .from(offers)
+        .all();
+
+      const matchingOffers = allOffers.filter(
+        (row) =>
+          row.id === sourceOffer.id ||
+          normalizeAliasTitle(row.title) === normalizedTitle,
+      );
+      const matchingOfferIds = matchingOffers.map((row) => row.id);
+      const previousProductIds = new Set(
+        matchingOffers
+          .map((row) => row.productId)
+          .filter((id): id is string => id !== null),
+      );
+
+      if (targetProduct) {
+        const resolvedCategoryId = targetCategoryId || targetProduct.categoryId;
+        const updateResult = this.db.db
+          .update(offers)
+          .set({
+            productId: targetProduct.id,
+            categoryId: resolvedCategoryId,
+            brand: targetProduct.brand,
+          })
+          .where(inArray(offers.id, matchingOfferIds))
+          .run();
+
+        const inserted = this.db.db
+          .insert(aliasRules)
+          .values({
+            ruleType: "offer_product_reassignment",
+            matchScope: "title",
+            matchKey: normalizedTitle,
+            extraMatchKeysJson: "[]",
+            sourceLabel: sourceOffer.title,
+            sourceProductId: sourceOffer.productId,
+            targetProductId: targetProduct.id,
+            targetCategoryId: targetCategoryId || null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .onConflictDoUpdate({
+            target: [aliasRules.matchScope, aliasRules.matchKey],
+            set: {
+              ruleType: "offer_product_reassignment",
+              extraMatchKeysJson: "[]",
+              sourceLabel: sourceOffer.title,
+              sourceProductId: sourceOffer.productId,
+              targetProductId: targetProduct.id,
+              targetCategoryId: targetCategoryId || null,
+              updatedAt: nowIso,
+            },
+          })
+          .returning({ id: aliasRules.id })
+          .get();
+
+        // Remove orphaned Products that no longer have any Offers or targeting Alias Rules
+        for (const oldProductId of previousProductIds) {
+          if (oldProductId === targetProduct.id) {
+            continue;
+          }
+          const remainingOffer = this.db.db
+            .select({ id: offers.id })
+            .from(offers)
+            .where(eq(offers.productId, oldProductId))
+            .get();
+          const targetingRule = this.db.db
+            .select({ id: aliasRules.id })
+            .from(aliasRules)
+            .where(eq(aliasRules.targetProductId, oldProductId))
+            .get();
+          if (!remainingOffer && !targetingRule) {
+            this.db.db
+              .delete(products)
+              .where(eq(products.id, oldProductId))
+              .run();
+          }
+        }
+
+        return {
+          ruleId: inserted.id,
+          affectedOfferCount: updateResult.changes,
+          targetProductId: targetProduct.id,
+          targetCategoryId: resolvedCategoryId,
+        };
+      }
+
+      // Offer-level Category reassignment only
+      const updateResult = this.db.db
+        .update(offers)
+        .set({ categoryId: targetCategoryId })
+        .where(inArray(offers.id, matchingOfferIds))
+        .run();
+
+      // Keep Product.categoryId aligned if all Offers on that Product now belong to targetCategoryId
+      for (const prevProductId of previousProductIds) {
+        const productOffers = this.db.db
+          .select({ categoryId: offers.categoryId })
+          .from(offers)
+          .where(eq(offers.productId, prevProductId))
+          .all();
+        if (
+          productOffers.length > 0 &&
+          productOffers.every((o) => o.categoryId === targetCategoryId)
+        ) {
+          this.db.db
+            .update(products)
+            .set({ categoryId: targetCategoryId, updatedAt: nowIso })
+            .where(eq(products.id, prevProductId))
+            .run();
+        }
+      }
+
+      const inserted = this.db.db
+        .insert(aliasRules)
+        .values({
+          ruleType: "category_reassignment",
+          matchScope: "title",
+          matchKey: normalizedTitle,
+          extraMatchKeysJson: "[]",
+          sourceLabel: sourceOffer.title,
+          sourceProductId: sourceOffer.productId,
+          targetProductId: null,
+          targetCategoryId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .onConflictDoUpdate({
+          target: [aliasRules.matchScope, aliasRules.matchKey],
+          set: {
+            ruleType: "category_reassignment",
+            extraMatchKeysJson: "[]",
+            sourceLabel: sourceOffer.title,
+            sourceProductId: sourceOffer.productId,
+            targetProductId: null,
+            targetCategoryId,
+            updatedAt: nowIso,
+          },
+        })
+        .returning({ id: aliasRules.id })
+        .get();
+
+      return {
+        ruleId: inserted.id,
+        affectedOfferCount: updateResult.changes,
+        targetProductId: sourceOffer.productId,
+        targetCategoryId,
+      };
+    })();
+
+    const rule = this.getRuleById(txResult.ruleId);
+    if (!rule) {
+      throw new Error("Kunne ikke indlæse den gemte aliasregel.");
+    }
+
+    return {
+      rule,
+      affectedOfferCount: txResult.affectedOfferCount,
+      targetProductId: txResult.targetProductId,
+      targetCategoryId: txResult.targetCategoryId,
+    };
+  }
+
+  deleteRule(id: number): DeleteAliasRuleResponse {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new AliasRuleValidationError("Ugyldigt regel-id.");
+    }
+
+    const result = this.db.db
+      .delete(aliasRules)
+      .where(eq(aliasRules.id, id))
+      .run();
+
+    if (result.changes === 0) {
+      throw new AliasRuleNotFoundError(
+        `Aliasreglen #${id} blev ikke fundet.`,
+      );
+    }
+
+    return { deleted: true, id };
+  }
+}
