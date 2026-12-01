@@ -5,6 +5,7 @@ import {
   formatUnitPrice,
   formatValidityWindow,
 } from "../format.js";
+import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 
 export interface ProductOfferCardProps {
@@ -43,6 +44,9 @@ export function ProductOfferCard({
   const showRawTitle =
     bestOffer.title.trim().toLowerCase() !==
     group.productName.trim().toLowerCase();
+
+  const nextWeekWarning =
+    group.nextWeekWarning ?? bestOffer.nextWeekWarning ?? null;
 
   return (
     <article className="offer-card">
@@ -111,6 +115,10 @@ export function ProductOfferCard({
             {formatValidityWindow(bestOffer.validFrom, bestOffer.validTo)}
           </span>
         </div>
+
+        {nextWeekWarning ? (
+          <NextWeekWarningBadge warning={nextWeekWarning} />
+        ) : null}
 
         {canOpenHistory ? (
           <div className="offer-card-actions">

@@ -14,6 +14,7 @@ import {
   PriceHistoryService,
 } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
+import { NextWeekWarningService } from "../warnings/next-week-warning-service.js";
 
 export interface QueryOffersParams {
   window?: string;
@@ -102,25 +103,32 @@ export class OffersService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
   private readonly priceHistoryService: PriceHistoryService;
+  private readonly nextWeekWarningService: NextWeekWarningService;
 
   constructor(options: {
     db: AppDatabase;
     clock: Clock;
     priceHistoryService?: PriceHistoryService;
+    nextWeekWarningService?: NextWeekWarningService;
   }) {
     this.db = options.db;
     this.clock = options.clock;
     this.priceHistoryService =
       options.priceHistoryService ??
       new PriceHistoryService({ db: options.db, clock: options.clock });
+    this.nextWeekWarningService =
+      options.nextWeekWarningService ??
+      new NextWeekWarningService({ db: options.db, clock: options.clock });
   }
 
   queryOffers(params: QueryOffersParams): OffersResponse {
-    const nowIso = this.clock().toISOString();
+    const now = this.clock();
+    const nowIso = now.toISOString();
     const offerWindow = parseWindow(params.window);
     const { mode: sortMode, explicit: sortExplicit } = parseSort(params.sort);
     const goodOffersOnly = params.goodOffersOnly === "true";
 
+    let activeChainIds: string[] | undefined;
     // Explicit empty chainIds="" means user deselected all chains -> return empty result
     if (params.chainIdsParam !== undefined) {
       const ids = params.chainIdsParam
@@ -140,6 +148,7 @@ export class OffersService {
           },
         };
       }
+      activeChainIds = ids;
     }
 
     const conditions = [];
@@ -155,14 +164,8 @@ export class OffersService {
       conditions.push(eq(offers.isNonFood, false));
     }
 
-    if (params.chainIdsParam !== undefined) {
-      const ids = params.chainIdsParam
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      if (ids.length > 0) {
-        conditions.push(inArray(offers.chainId, ids));
-      }
+    if (activeChainIds !== undefined && activeChainIds.length > 0) {
+      conditions.push(inArray(offers.chainId, activeChainIds));
     }
 
     if (params.categoryId && params.categoryId.trim().length > 0) {
@@ -250,14 +253,23 @@ export class OffersService {
       })),
     );
 
+    const warningsByOfferId = this.nextWeekWarningService.computeWarningsForOffers(
+      mappedRows.map((r) => r.dto),
+      {
+        activeChainIds,
+        includeNonFood: params.includeNonFood !== "false",
+        now,
+      },
+    );
+
     for (const row of mappedRows) {
       row.dto.priceVerdict = verdictsByOfferId.get(row.dto.id) ?? null;
+      row.dto.nextWeekWarning = warningsByOfferId.get(row.dto.id) ?? null;
     }
 
     const filteredRows = goodOffersOnly
       ? mappedRows.filter((row) => isGoodPriceVerdict(row.dto.priceVerdict))
       : mappedRows;
-
     // Group into canonical Product cards across active Chains
     const groupsByProductId = new Map<
       string,
@@ -310,6 +322,7 @@ export class OffersService {
         offerCount: sortedItems.length,
         chainCount: distinctChains.size,
         priceVerdict: bestOffer.priceVerdict ?? null,
+        nextWeekWarning: bestOffer.nextWeekWarning ?? null,
       });
     }
 

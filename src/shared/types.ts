@@ -72,6 +72,30 @@ export interface ProductPriceHistoryResponse {
   points: ProductPriceHistoryPointDto[];
 }
 
+export type NextWeekWarningKind = "product" | "category";
+
+export interface NextWeekWarningDto {
+  kind: NextWeekWarningKind;
+  upcomingOfferId: string;
+  upcomingTitle: string;
+  upcomingProductId: string | null;
+  upcomingProductName: string | null;
+  upcomingBrand: string | null;
+  upcomingChainId: string;
+  upcomingChainName: string;
+  upcomingChainColor: string;
+  upcomingValidFrom: string;
+  upcomingValidTo: string;
+  upcomingTotalPrice: number;
+  upcomingUnitPriceMin: number;
+  upcomingUnitPriceMax: number | null;
+  upcomingStandardUnit: StandardUnit;
+  upcomingPackSizeDisplay: string | null;
+  upcomingMinBuyQuantity: number;
+  savingsPerUnit: number;
+  savingsPercent: number;
+}
+
 export type TripPlanPriorityMode =
   | "max_coverage_then_lowest_total"
   | "lowest_total_then_max_coverage"
@@ -122,6 +146,7 @@ export interface OfferDto {
   minBuyQuantity: number;
   packSizeDisplay: string | null;
   priceVerdict?: PriceVerdictDto | null;
+  nextWeekWarning?: NextWeekWarningDto | null;
 }
 
 export interface ProductOfferGroupDto {
@@ -136,6 +161,7 @@ export interface ProductOfferGroupDto {
   offerCount: number;
   chainCount: number;
   priceVerdict?: PriceVerdictDto | null;
+  nextWeekWarning?: NextWeekWarningDto | null;
 }
 
 export interface OffersResponse {
