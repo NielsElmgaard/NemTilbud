@@ -1,0 +1,166 @@
+import { useState } from "react";
+import type { ProductOfferGroupDto } from "../../shared/types.js";
+import {
+  formatDanishPrice,
+  formatUnitPrice,
+  formatValidityWindow,
+} from "../format.js";
+
+export interface ProductOfferCardProps {
+  group: ProductOfferGroupDto;
+}
+
+export function ProductOfferCard({ group }: ProductOfferCardProps) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const { bestOffer, alternativeOffers } = group;
+
+  const formattedUnitPrice = formatUnitPrice(
+    bestOffer.unitPriceMin,
+    bestOffer.unitPriceMax,
+    bestOffer.standardUnit,
+  );
+
+  const altCount = alternativeOffers.length;
+  const expandLabel =
+    altCount === 1
+      ? isExpanded
+        ? "Skjul 1 andet tilbud"
+        : "Vis 1 andet tilbud"
+      : isExpanded
+        ? `Skjul ${altCount} andre tilbud`
+        : `Vis ${altCount} andre tilbud`;
+
+  const showRawTitle =
+    bestOffer.title.trim().toLowerCase() !==
+    group.productName.trim().toLowerCase();
+
+  return (
+    <article className="offer-card">
+      <div className="offer-image-wrap">
+        <div className="offer-badges">
+          <span
+            className="chain-badge"
+            style={{ backgroundColor: bestOffer.chainColor }}
+          >
+            {bestOffer.chainName}
+          </span>
+          {bestOffer.minBuyQuantity > 1 ? (
+            <span className="multibuy-badge">
+              Min. {bestOffer.minBuyQuantity} stk.
+            </span>
+          ) : null}
+          {bestOffer.isNonFood ? (
+            <span className="nonfood-badge">Nonfood</span>
+          ) : null}
+          {bestOffer.isUpcoming ? (
+            <span className="upcoming-badge">Kommende</span>
+          ) : null}
+        </div>
+        {bestOffer.imageUrl ? (
+          <img
+            className="offer-image"
+            src={bestOffer.imageUrl}
+            alt={bestOffer.title}
+            loading="lazy"
+          />
+        ) : (
+          <span className="offer-image-placeholder">Intet billede</span>
+        )}
+      </div>
+
+      <div className="offer-body">
+        <div className="offer-meta-row">
+          <span className="category-pill">{group.categoryName}</span>
+          {bestOffer.packSizeDisplay ? (
+            <span className="pack-size">{bestOffer.packSizeDisplay}</span>
+          ) : null}
+        </div>
+
+        <h3 className="offer-title">{group.productName}</h3>
+
+        {showRawTitle ? (
+          <p className="offer-raw-title">{bestOffer.title}</p>
+        ) : null}
+
+        {bestOffer.description ? (
+          <p className="offer-description">{bestOffer.description}</p>
+        ) : null}
+
+        <div className="offer-pricing">
+          <div className="offer-price-block">
+            <span className="offer-price">
+              {formatDanishPrice(bestOffer.totalPrice)}
+            </span>
+            {formattedUnitPrice ? (
+              <span className="unit-price-pill">{formattedUnitPrice}</span>
+            ) : null}
+          </div>
+          <span className="offer-validity">
+            {formatValidityWindow(bestOffer.validFrom, bestOffer.validTo)}
+          </span>
+        </div>
+
+        {altCount > 0 ? (
+          <div className="alternatives-section">
+            <button
+              type="button"
+              className="alternatives-toggle"
+              aria-expanded={isExpanded}
+              onClick={() => setIsExpanded((prev) => !prev)}
+            >
+              <span>{expandLabel}</span>
+              <span aria-hidden="true">{isExpanded ? "▲" : "▼"}</span>
+            </button>
+
+            {isExpanded ? (
+              <ul className="alternatives-list">
+                {alternativeOffers.map((alt) => {
+                  const altUnitPrice = formatUnitPrice(
+                    alt.unitPriceMin,
+                    alt.unitPriceMax,
+                    alt.standardUnit,
+                  );
+                  return (
+                    <li key={alt.id} className="alternative-item">
+                      <div className="alternative-top">
+                        <span
+                          className="chain-badge chain-badge-sm"
+                          style={{ backgroundColor: alt.chainColor }}
+                        >
+                          {alt.chainName}
+                        </span>
+                        <span className="alternative-price">
+                          {formatDanishPrice(alt.totalPrice)}
+                        </span>
+                      </div>
+                      <div className="alternative-details">
+                        {altUnitPrice ? (
+                          <span className="alternative-unit-price">
+                            {altUnitPrice}
+                          </span>
+                        ) : null}
+                        {alt.packSizeDisplay ? (
+                          <span className="alternative-pack">
+                            {alt.packSizeDisplay}
+                          </span>
+                        ) : null}
+                        {alt.minBuyQuantity > 1 ? (
+                          <span className="multibuy-badge multibuy-badge-sm">
+                            Min. {alt.minBuyQuantity} stk.
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="alternative-validity">
+                        {formatValidityWindow(alt.validFrom, alt.validTo)}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
+}

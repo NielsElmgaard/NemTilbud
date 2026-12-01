@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS categories (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized_key TEXT NOT NULL UNIQUE,
+  brand TEXT,
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS circulars (
   id TEXT PRIMARY KEY,
   chain_id TEXT NOT NULL REFERENCES chains(id),
@@ -68,6 +78,14 @@ CREATE TABLE IF NOT EXISTS offers (
   published_at TEXT,
   circular_page INTEGER,
   is_non_food INTEGER NOT NULL DEFAULT 0,
+  product_id TEXT REFERENCES products(id),
+  category_id TEXT REFERENCES categories(id),
+  brand TEXT,
+  unit_price_min REAL,
+  unit_price_max REAL,
+  standard_unit TEXT,
+  min_buy_quantity INTEGER NOT NULL DEFAULT 1,
+  pack_size_display TEXT,
   raw_quantity_json TEXT,
   raw_snapshot TEXT NOT NULL,
   first_synced_at TEXT NOT NULL,
@@ -79,6 +97,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS offers_chain_circular_external_id_idx
 
 CREATE INDEX IF NOT EXISTS offers_validity_idx
   ON offers(valid_from, valid_to);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  default_chain_ids_json TEXT NOT NULL,
+  include_non_food INTEGER NOT NULL DEFAULT 0,
+  trip_plan_priority_mode TEXT NOT NULL DEFAULT 'max_coverage_then_lowest_total',
+  trip_plan_max_chains INTEGER NOT NULL DEFAULT 2,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS sync_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -102,6 +129,41 @@ CREATE TABLE IF NOT EXISTS sync_chain_results (
 );
 `;
 
+interface ColumnMigration {
+  name: string;
+  definition: string;
+}
+
+const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "product_id", definition: "TEXT REFERENCES products(id)" },
+  { name: "category_id", definition: "TEXT REFERENCES categories(id)" },
+  { name: "brand", definition: "TEXT" },
+  { name: "unit_price_min", definition: "REAL" },
+  { name: "unit_price_max", definition: "REAL" },
+  { name: "standard_unit", definition: "TEXT" },
+  { name: "min_buy_quantity", definition: "INTEGER NOT NULL DEFAULT 1" },
+  { name: "pack_size_display", definition: "TEXT" },
+];
+
+function ensureColumns(
+  sqlite: Database.Database,
+  tableName: string,
+  migrations: readonly ColumnMigration[],
+): void {
+  const existing = sqlite
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>;
+  const existingNames = new Set(existing.map((col) => col.name));
+
+  for (const col of migrations) {
+    if (!existingNames.has(col.name)) {
+      sqlite.exec(
+        `ALTER TABLE ${tableName} ADD COLUMN ${col.name} ${col.definition};`,
+      );
+    }
+  }
+}
+
 export function createDatabase(dbPath: string): AppDatabase {
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -113,6 +175,11 @@ export function createDatabase(dbPath: string): AppDatabase {
     sqlite.pragma("journal_mode = WAL");
   }
   sqlite.exec(INIT_SQL);
+  ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
+    CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
+  `);
 
   const db = drizzle(sqlite, { schema });
   const nowIso = new Date().toISOString();
@@ -144,6 +211,18 @@ export function createDatabase(dbPath: string): AppDatabase {
       .onConflictDoNothing()
       .run();
   }
+
+  db.insert(schema.appSettings)
+    .values({
+      id: 1,
+      defaultChainIdsJson: JSON.stringify(INITIAL_CHAINS.map((c) => c.id)),
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: nowIso,
+    })
+    .onConflictDoNothing()
+    .run();
 
   return {
     db,

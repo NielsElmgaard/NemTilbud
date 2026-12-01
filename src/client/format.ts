@@ -1,3 +1,5 @@
+import type { StandardUnit } from "../shared/types.js";
+
 const DANISH_TIME_ZONE = "Europe/Copenhagen";
 
 export function formatDanishPrice(price: number): string {
@@ -7,6 +9,31 @@ export function formatDanishPrice(price: number): string {
     maximumFractionDigits: 2,
   });
   return `${formatted} kr.`;
+}
+
+function formatDanishDecimal(value: number): string {
+  return value.toLocaleString("da-DK", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function formatUnitPrice(
+  unitPriceMin: number | null | undefined,
+  unitPriceMax: number | null | undefined,
+  standardUnit: StandardUnit | null | undefined,
+): string | null {
+  if (unitPriceMin == null || standardUnit == null) {
+    return null;
+  }
+  const unitLabel = `kr/${standardUnit}`;
+  if (
+    unitPriceMax != null &&
+    Math.abs(unitPriceMax - unitPriceMin) >= 0.01
+  ) {
+    return `${formatDanishDecimal(unitPriceMin)}–${formatDanishDecimal(unitPriceMax)} ${unitLabel}`;
+  }
+  return `${formatDanishDecimal(unitPriceMin)} ${unitLabel}`;
 }
 
 export function formatValidityWindow(validFrom: string, validTo: string): string {

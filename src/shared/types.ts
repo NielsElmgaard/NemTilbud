@@ -1,3 +1,14 @@
+export type StandardUnit = "kg" | "l" | "stk";
+
+export type OfferSortMode = "category" | "unit_price" | "total_price";
+
+export type OfferWindow = "current" | "upcoming" | "all";
+
+export type TripPlanPriorityMode =
+  | "max_coverage_then_lowest_total"
+  | "lowest_total_then_max_coverage"
+  | "full_coverage_only";
+
 export interface ChainDto {
   id: string;
   name: string;
@@ -32,6 +43,55 @@ export interface OfferDto {
   isNonFood: boolean;
   isUpcoming: boolean;
   isExpired: boolean;
+  productId: string | null;
+  productName: string | null;
+  brand: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit | null;
+  minBuyQuantity: number;
+  packSizeDisplay: string | null;
+}
+
+export interface ProductOfferGroupDto {
+  productId: string;
+  productName: string;
+  brand: string | null;
+  categoryId: string;
+  categoryName: string;
+  categorySortOrder: number;
+  bestOffer: OfferDto;
+  alternativeOffers: OfferDto[];
+  offerCount: number;
+  chainCount: number;
+}
+
+export interface OffersResponse {
+  groups: ProductOfferGroupDto[];
+  offers: OfferDto[];
+  meta: {
+    window: OfferWindow;
+    sort: OfferSortMode;
+    totalGroups: number;
+    totalOffers: number;
+  };
+}
+
+export interface AppSettingsDto {
+  defaultChainIds: string[];
+  includeNonFood: boolean;
+  tripPlanPriorityMode: TripPlanPriorityMode;
+  tripPlanMaxChains: number;
+  updatedAt: string;
+}
+
+export interface UpdateAppSettingsRequest {
+  defaultChainIds?: string[];
+  includeNonFood?: boolean;
+  tripPlanPriorityMode?: TripPlanPriorityMode;
+  tripPlanMaxChains?: number;
 }
 
 export interface ChainSyncStatusDto {

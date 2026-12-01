@@ -30,6 +30,16 @@ const sampleOffers: OfferDto[] = [
     isNonFood: false,
     isUpcoming: false,
     isExpired: false,
+    productId: "prod:rema-1000-dansk-ovnklar-flaeskesteg",
+    productName: "REMA 1000 Dansk ovnklar flæskesteg",
+    brand: "REMA 1000",
+    categoryId: "koed-og-fjerkrae",
+    categoryName: "Kød & fjerkræ",
+    unitPriceMin: 13.9,
+    unitPriceMax: 13.9,
+    standardUnit: "kg",
+    minBuyQuantity: 1,
+    packSizeDisplay: "0,5 kg",
   },
 ];
 
@@ -143,6 +153,8 @@ describe("NemTilbud Danish UI seam", () => {
                 chainName: "Lidl",
                 chainColor: "#0347A1",
                 title: "HENRIETTELUND Skrabeæg",
+                productId: "prod:henriettelund-skrabeaeg",
+                productName: "HENRIETTELUND Skrabeæg",
                 totalPrice: 10,
               },
             ]
