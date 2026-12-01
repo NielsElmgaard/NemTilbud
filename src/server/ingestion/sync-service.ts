@@ -5,6 +5,8 @@ import type {
   SyncRunResponse,
   SyncStatusResponse,
 } from "../../shared/types.js";
+import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
+import { AliasRulesService } from "../alias-rules/alias-rules-service.js";
 import type { AppDatabase } from "../db/client.js";
 import {
   categories,
@@ -43,7 +45,14 @@ export class SyncService {
     this.db = options.db;
     this.dataSource = options.dataSource;
     this.clock = options.clock;
-    this.classifier = options.classifier ?? new DeterministicOfferClassifier();
+    const aliasRulesService = new AliasRulesService({
+      db: options.db,
+      clock: options.clock,
+    });
+    this.classifier = new AliasRuleOfferClassifier({
+      loadRules: () => aliasRulesService.getPersistedRules(),
+      baseClassifier: options.classifier ?? new DeterministicOfferClassifier(),
+    });
   }
 
   async runSync(trigger: SyncTrigger = "manual"): Promise<SyncRunResponse> {

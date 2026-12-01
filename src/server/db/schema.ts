@@ -153,3 +153,30 @@ export const syncChainResults = sqliteTable("sync_chain_results", {
   errorMessage: text("error_message"),
   syncedAt: text("synced_at").notNull(),
 });
+
+export const aliasRules = sqliteTable(
+  "alias_rules",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    ruleType: text("rule_type").notNull(),
+    matchScope: text("match_scope").notNull(),
+    matchKey: text("match_key").notNull(),
+    extraMatchKeysJson: text("extra_match_keys_json").notNull().default("[]"),
+    sourceLabel: text("source_label").notNull(),
+    sourceProductId: text("source_product_id"),
+    targetProductId: text("target_product_id").references(() => products.id, {
+      onDelete: "cascade",
+    }),
+    targetCategoryId: text("target_category_id").references(
+      () => categories.id,
+    ),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("alias_rules_scope_key_idx").on(
+      table.matchScope,
+      table.matchKey,
+    ),
+  ],
+);

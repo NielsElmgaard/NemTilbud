@@ -127,6 +127,23 @@ CREATE TABLE IF NOT EXISTS sync_chain_results (
   error_message TEXT,
   synced_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS alias_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_type TEXT NOT NULL,
+  match_scope TEXT NOT NULL,
+  match_key TEXT NOT NULL,
+  extra_match_keys_json TEXT NOT NULL DEFAULT '[]',
+  source_label TEXT NOT NULL,
+  source_product_id TEXT,
+  target_product_id TEXT REFERENCES products(id) ON DELETE CASCADE,
+  target_category_id TEXT REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS alias_rules_scope_key_idx
+  ON alias_rules(match_scope, match_key);
 `;
 
 interface ColumnMigration {
