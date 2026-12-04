@@ -184,6 +184,17 @@ const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   { name: "pack_size_display", definition: "TEXT" },
 ];
 
+const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "trip_plan_priority_mode",
+    definition: "TEXT NOT NULL DEFAULT 'max_coverage_then_lowest_total'",
+  },
+  {
+    name: "trip_plan_max_chains",
+    definition: "INTEGER NOT NULL DEFAULT 2",
+  },
+];
+
 function ensureColumns(
   sqlite: Database.Database,
   tableName: string,
@@ -215,6 +226,7 @@ export function createDatabase(dbPath: string): AppDatabase {
   }
   sqlite.exec(INIT_SQL);
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);

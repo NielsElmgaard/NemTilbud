@@ -9,9 +9,11 @@ import type {
   OfferDto,
   OfferSortMode,
   OffersResponse,
+  OptimizeTripPlanResponse,
   ProductOfferGroupDto,
   ShoppingListResponse,
   SyncStatusResponse,
+  TripPlanPriorityMode,
 } from "../shared/types.js";
 import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import { ChainFilterBar } from "./components/ChainFilterBar.js";
@@ -22,13 +24,14 @@ import { ProductOfferCard } from "./components/ProductOfferCard.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
+import { TripPlanView } from "./components/TripPlanView.js";
 import { formatSyncTimestamp } from "./format.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
 }
 
-type AppViewTab = "offers" | "shopping-list";
+type AppViewTab = "offers" | "shopping-list" | "trip-plan";
 
 const EMPTY_SHOPPING_LIST: ShoppingListResponse = {
   entries: [],
@@ -68,6 +71,10 @@ export function App({ fetchImpl }: AppProps) {
   const [defaultChainIds, setDefaultChainIds] = useState<string[]>([]);
   const [defaultIncludeNonFood, setDefaultIncludeNonFood] =
     useState<boolean>(false);
+  const [defaultTripPlanPriorityMode, setDefaultTripPlanPriorityMode] =
+    useState<TripPlanPriorityMode>("max_coverage_then_lowest_total");
+  const [defaultTripPlanMaxChains, setDefaultTripPlanMaxChains] =
+    useState<number>(2);
 
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
   const [activeWindow, setActiveWindow] = useState<ViewWindow>("current");
@@ -82,6 +89,19 @@ export function App({ fetchImpl }: AppProps) {
     useState<ShoppingListResponse>(EMPTY_SHOPPING_LIST);
   const [addingOfferId, setAddingOfferId] = useState<string | null>(null);
   const [isUpdatingShoppingList, setIsUpdatingShoppingList] =
+    useState<boolean>(false);
+
+  const [tripPlanEligibleChainIds, setTripPlanEligibleChainIds] = useState<
+    string[] | null
+  >(null);
+  const [tripPlanMaxChains, setTripPlanMaxChains] = useState<number>(2);
+  const [tripPlanPriorityMode, setTripPlanPriorityMode] =
+    useState<TripPlanPriorityMode>("max_coverage_then_lowest_total");
+  const [tripPlan, setTripPlan] = useState<OptimizeTripPlanResponse | null>(
+    null,
+  );
+  const [isLoadingTripPlan, setIsLoadingTripPlan] = useState<boolean>(false);
+  const [isSavingTripPlanDefaults, setIsSavingTripPlanDefaults] =
     useState<boolean>(false);
 
   const [groups, setGroups] = useState<ProductOfferGroupDto[]>([]);
@@ -304,6 +324,11 @@ export function App({ fetchImpl }: AppProps) {
             ? loadedChains.map((c) => c.id)
             : null;
         const initialIncludeNonFood = loadedSettings?.includeNonFood ?? false;
+        const initialTripPlanPriorityMode: TripPlanPriorityMode =
+          loadedSettings?.tripPlanPriorityMode ??
+          "max_coverage_then_lowest_total";
+        const initialTripPlanMaxChains =
+          loadedSettings?.tripPlanMaxChains ?? 2;
 
         if (!cancelled) {
           setSyncStatus(statusData);
@@ -311,8 +336,13 @@ export function App({ fetchImpl }: AppProps) {
           setCategories(loadedCategories);
           setDefaultChainIds(initialChainIds ?? []);
           setDefaultIncludeNonFood(initialIncludeNonFood);
+          setDefaultTripPlanPriorityMode(initialTripPlanPriorityMode);
+          setDefaultTripPlanMaxChains(initialTripPlanMaxChains);
           setActiveChainIds(initialChainIds);
           setIncludeNonFood(initialIncludeNonFood);
+          setTripPlanEligibleChainIds(initialChainIds);
+          setTripPlanPriorityMode(initialTripPlanPriorityMode);
+          setTripPlanMaxChains(initialTripPlanMaxChains);
         }
 
         const initialOfferParams = {
@@ -430,6 +460,73 @@ export function App({ fetchImpl }: AppProps) {
     fetchShoppingList,
   ]);
 
+  const fetchTripPlan = useCallback(
+    async (params: {
+      eligibleChainIds: string[] | null;
+      maxChains: number;
+      priorityMode: TripPlanPriorityMode;
+      includeNonFood: boolean;
+    }) => {
+      setIsLoadingTripPlan(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher("/api/trip-plan/optimize", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ...(params.eligibleChainIds && params.eligibleChainIds.length > 0
+              ? { eligibleChainIds: params.eligibleChainIds }
+              : {}),
+            maxChains: params.maxChains,
+            priorityMode: params.priorityMode,
+            includeNonFood: params.includeNonFood,
+          }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ?? `Kunne ikke beregne indkøbsplan (${res.status})`,
+          );
+        }
+        const data = (await res.json()) as OptimizeTripPlanResponse;
+        setTripPlan(data);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke beregne indkøbsplan.",
+        );
+      } finally {
+        setIsLoadingTripPlan(false);
+      }
+    },
+    [fetcher],
+  );
+
+  // Optimize Trip Plan whenever the Indkøbsplan tab is active and inputs change
+  useEffect(() => {
+    if (!isInitialized || activeTab !== "trip-plan") {
+      return;
+    }
+    void fetchTripPlan({
+      eligibleChainIds: tripPlanEligibleChainIds,
+      maxChains: tripPlanMaxChains,
+      priorityMode: tripPlanPriorityMode,
+      includeNonFood,
+    });
+  }, [
+    isInitialized,
+    activeTab,
+    tripPlanEligibleChainIds,
+    tripPlanMaxChains,
+    tripPlanPriorityMode,
+    includeNonFood,
+    shoppingList,
+    fetchTripPlan,
+  ]);
+
   const handleManualRefresh = () => {
     void triggerSync("manual", {
       window: activeWindow,
@@ -455,9 +552,58 @@ export function App({ fetchImpl }: AppProps) {
     setActiveChainIds([...defaultChainIds]);
   };
 
+  const handleToggleTripPlanChain = (chainId: string) => {
+    setTripPlanEligibleChainIds((prev) => {
+      const current = prev ?? chains.map((c) => c.id);
+      if (current.includes(chainId)) {
+        if (current.length <= 1) {
+          return current;
+        }
+        return current.filter((id) => id !== chainId);
+      }
+      return [...current, chainId];
+    });
+  };
+
+  const handleSaveTripPlanDefaults = async () => {
+    setIsSavingTripPlanDefaults(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/settings", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          tripPlanPriorityMode,
+          tripPlanMaxChains,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke gemme indstillinger (${res.status})`,
+        );
+      }
+      const saved = (await res.json()) as AppSettingsDto;
+      setDefaultTripPlanPriorityMode(saved.tripPlanPriorityMode);
+      setDefaultTripPlanMaxChains(saved.tripPlanMaxChains);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Kunne ikke gemme standarder for indkøbsplan.",
+      );
+    } finally {
+      setIsSavingTripPlanDefaults(false);
+    }
+  };
+
   const handleSaveSettings = async (next: {
     defaultChainIds: string[];
     includeNonFood: boolean;
+    tripPlanPriorityMode: TripPlanPriorityMode;
+    tripPlanMaxChains: number;
   }) => {
     setIsSavingSettings(true);
     setErrorMessage(null);
@@ -478,8 +624,13 @@ export function App({ fetchImpl }: AppProps) {
       const saved = (await res.json()) as AppSettingsDto;
       setDefaultChainIds(saved.defaultChainIds);
       setDefaultIncludeNonFood(saved.includeNonFood);
+      setDefaultTripPlanPriorityMode(saved.tripPlanPriorityMode);
+      setDefaultTripPlanMaxChains(saved.tripPlanMaxChains);
       setActiveChainIds(saved.defaultChainIds);
       setIncludeNonFood(saved.includeNonFood);
+      setTripPlanEligibleChainIds(saved.defaultChainIds);
+      setTripPlanPriorityMode(saved.tripPlanPriorityMode);
+      setTripPlanMaxChains(saved.tripPlanMaxChains);
       setIsSettingsOpen(false);
     } catch (err) {
       setErrorMessage(
@@ -994,6 +1145,8 @@ export function App({ fetchImpl }: AppProps) {
           chains={chains}
           defaultChainIds={defaultChainIds}
           defaultIncludeNonFood={defaultIncludeNonFood}
+          defaultTripPlanPriorityMode={defaultTripPlanPriorityMode}
+          defaultTripPlanMaxChains={defaultTripPlanMaxChains}
           isSaving={isSavingSettings}
           onSave={handleSaveSettings}
           onClose={() => setIsSettingsOpen(false)}
@@ -1038,6 +1191,15 @@ export function App({ fetchImpl }: AppProps) {
             </span>
           ) : null}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "trip-plan"}
+          className={`app-tab ${activeTab === "trip-plan" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("trip-plan")}
+        >
+          Indkøbsplan
+        </button>
       </nav>
 
       <main>
@@ -1051,6 +1213,30 @@ export function App({ fetchImpl }: AppProps) {
             onToggleChecked={handleToggleShoppingListChecked}
             onDeleteEntry={handleDeleteShoppingListEntry}
             onClearEntries={handleClearShoppingList}
+          />
+        ) : activeTab === "trip-plan" ? (
+          <TripPlanView
+            chains={chains}
+            eligibleChainIds={
+              tripPlanEligibleChainIds ?? chains.map((c) => c.id)
+            }
+            maxChains={tripPlanMaxChains}
+            priorityMode={tripPlanPriorityMode}
+            plan={tripPlan}
+            isLoading={isLoadingTripPlan}
+            isSavingDefaults={isSavingTripPlanDefaults}
+            onToggleEligibleChain={handleToggleTripPlanChain}
+            onMaxChainsChange={setTripPlanMaxChains}
+            onPriorityModeChange={setTripPlanPriorityMode}
+            onRefreshPlan={() =>
+              void fetchTripPlan({
+                eligibleChainIds: tripPlanEligibleChainIds,
+                maxChains: tripPlanMaxChains,
+                priorityMode: tripPlanPriorityMode,
+                includeNonFood,
+              })
+            }
+            onSaveDefaults={handleSaveTripPlanDefaults}
           />
         ) : (
           <>
