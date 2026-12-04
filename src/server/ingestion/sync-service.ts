@@ -23,6 +23,7 @@ import {
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
+import { WatchEvaluator } from "../watches/watch-evaluator.js";
 import type { CircularDataSource, Clock } from "./circular-data-source.js";
 
 export const STALE_THRESHOLD_HOURS = 12;
@@ -35,12 +36,14 @@ export class SyncService {
   private readonly dataSource: CircularDataSource;
   private readonly clock: Clock;
   private readonly classifier: OfferClassifier;
+  private readonly watchEvaluator: WatchEvaluator;
 
   constructor(options: {
     db: AppDatabase;
     dataSource: CircularDataSource;
     clock: Clock;
     classifier?: OfferClassifier;
+    watchEvaluator?: WatchEvaluator;
   }) {
     this.db = options.db;
     this.dataSource = options.dataSource;
@@ -53,6 +56,12 @@ export class SyncService {
       loadRules: () => aliasRulesService.getPersistedRules(),
       baseClassifier: options.classifier ?? new DeterministicOfferClassifier(),
     });
+    this.watchEvaluator =
+      options.watchEvaluator ??
+      new WatchEvaluator({
+        db: options.db,
+        clock: options.clock,
+      });
   }
 
   async runSync(trigger: SyncTrigger = "manual"): Promise<SyncRunResponse> {
@@ -99,6 +108,7 @@ export class SyncService {
     let successCount = 0;
     let failureCount = 0;
     const chainResults: SyncChainResultDto[] = [];
+    const ingestedOfferIds = new Set<string>();
 
     for (const chain of allChains) {
       const chainSyncTime = this.clock().toISOString();
@@ -116,6 +126,7 @@ export class SyncService {
           );
 
           const newlyCreatedProducts: ExistingProductCandidate[] = [];
+          const circularOfferIds: string[] = [];
 
           this.db.sqlite.transaction(() => {
             this.db.db
@@ -271,10 +282,15 @@ export class SyncService {
                   },
                 })
                 .run();
+
+              circularOfferIds.push(offerId);
             }
           })();
 
           existingProducts.push(...newlyCreatedProducts);
+          for (const id of circularOfferIds) {
+            ingestedOfferIds.add(id);
+          }
 
           chainOffersCount += fetchedOffers.length;
         }
@@ -333,6 +349,10 @@ export class SyncService {
           syncedAt: chainSyncTime,
         });
       }
+    }
+
+    if (ingestedOfferIds.size > 0) {
+      this.watchEvaluator.evaluateOffers([...ingestedOfferIds]);
     }
 
     const finishedAt = this.clock().toISOString();
