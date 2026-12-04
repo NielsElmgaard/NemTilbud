@@ -4,7 +4,11 @@ import type {
   ShoppingListEntryDto,
   ShoppingListSummaryDto,
 } from "../../shared/types.js";
-import { formatDanishPrice, formatUnitPrice } from "../format.js";
+import {
+  formatDanishPrice,
+  formatUnitPrice,
+  getChainBadgeStyle,
+} from "../format.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 
 export interface ShoppingListViewProps {
@@ -90,7 +94,7 @@ function ShoppingListItemRow({
               <>
                 <span
                   className="chain-badge chain-badge-sm"
-                  style={{ backgroundColor: offer.chainColor }}
+                  style={getChainBadgeStyle(offer.chainColor)}
                 >
                   {offer.chainName}
                 </span>

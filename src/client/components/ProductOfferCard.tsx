@@ -8,6 +8,7 @@ import {
   formatDanishPrice,
   formatUnitPrice,
   formatValidityWindow,
+  getChainBadgeStyle,
 } from "../format.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import {
@@ -97,7 +98,7 @@ export function ProductOfferCard({
         <div className="offer-badges">
           <span
             className="chain-badge"
-            style={{ backgroundColor: bestOffer.chainColor }}
+            style={getChainBadgeStyle(bestOffer.chainColor)}
           >
             {bestOffer.chainName}
           </span>
@@ -231,7 +232,7 @@ export function ProductOfferCard({
                       <div className="alternative-top">
                         <span
                           className="chain-badge chain-badge-sm"
-                          style={{ backgroundColor: alt.chainColor }}
+                          style={getChainBadgeStyle(alt.chainColor)}
                         >
                           {alt.chainName}
                         </span>

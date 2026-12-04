@@ -211,21 +211,69 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 18px;
-  margin-bottom: 16px;
+  padding: 10px 16px;
+  margin-bottom: 14px;
   box-shadow: var(--shadow);
+}
+
+.sync-panel.is-expanded {
+  padding: 14px 18px;
 }
 
 .sync-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.sync-panel.is-expanded .sync-panel-header {
   margin-bottom: 10px;
+}
+
+.sync-panel-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sync-panel-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sync-panel-dots .chain-dot {
+  margin-right: 0;
+}
+
+.sync-panel-meta-inline {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.sync-panel-toggle {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sync-panel-toggle:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
 }
 
 .sync-panel-title {
   margin: 0;
-  font-size: 0.92rem;
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -1124,6 +1172,10 @@ body {
   fill: var(--primary);
   font-size: 11px;
   font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }
 
 .chart-trend-line {

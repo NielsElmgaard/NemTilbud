@@ -5,6 +5,7 @@ import {
   formatUnitPrice,
   formatValidityWindow,
   formatWatchCondition,
+  getChainBadgeStyle,
 } from "../format.js";
 
 export interface WatchMatchesViewProps {
@@ -129,7 +130,7 @@ export function WatchMatchesView({
                   <div className="watch-match-offer-row">
                     <span
                       className="chain-badge"
-                      style={{ backgroundColor: offer.chainColor }}
+                      style={getChainBadgeStyle(offer.chainColor)}
                     >
                       {offer.chainName}
                     </span>

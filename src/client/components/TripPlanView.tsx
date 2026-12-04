@@ -5,7 +5,11 @@ import type {
   TripPlanOptionDto,
   TripPlanPriorityMode,
 } from "../../shared/types.js";
-import { formatDanishPrice, formatUnitPrice } from "../format.js";
+import {
+  formatDanishPrice,
+  formatUnitPrice,
+  getChainBadgeStyle,
+} from "../format.js";
 
 export const TRIP_PLAN_PRIORITY_LABELS: Record<TripPlanPriorityMode, string> = {
   max_coverage_then_lowest_total:
@@ -53,7 +57,7 @@ function TripPlanChainGroups({ option }: { option: TripPlanOptionDto }) {
             <div className="trip-plan-chain-title">
               <span
                 className="chain-badge"
-                style={{ backgroundColor: group.chainColor }}
+                style={getChainBadgeStyle(group.chainColor)}
               >
                 {group.chainName}
               </span>
@@ -412,7 +416,7 @@ export function TripPlanView({
                             <span
                               key={chain.chainId}
                               className="chain-badge chain-badge-sm"
-                              style={{ backgroundColor: chain.chainColor }}
+                              style={getChainBadgeStyle(chain.chainColor)}
                             >
                               {chain.chainName}
                             </span>

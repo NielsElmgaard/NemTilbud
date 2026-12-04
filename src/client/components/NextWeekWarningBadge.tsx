@@ -4,6 +4,7 @@ import {
   formatDanishDate,
   formatDanishPrice,
   formatUnitPrice,
+  getChainBadgeStyle,
 } from "../format.js";
 
 export interface NextWeekWarningBadgeProps {
@@ -76,7 +77,7 @@ export function NextWeekWarningBadge({ warning }: NextWeekWarningBadgeProps) {
           <div className="next-week-warning-row">
             <span
               className="chain-badge chain-badge-sm"
-              style={{ backgroundColor: warning.upcomingChainColor }}
+              style={getChainBadgeStyle(warning.upcomingChainColor)}
             >
               {warning.upcomingChainName}
             </span>

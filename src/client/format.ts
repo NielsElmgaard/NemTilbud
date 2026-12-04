@@ -110,3 +110,34 @@ export function formatWatchCondition(
   }
   return anyLabel;
 }
+
+function getRelativeLuminance(hexColor: string): number | null {
+  const normalized = hexColor.trim().replace(/^#/, "");
+  const fullHex =
+    normalized.length === 3
+      ? normalized
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : normalized;
+  if (!/^[0-9a-fA-F]{6}$/.test(fullHex)) {
+    return null;
+  }
+  const channels = [0, 2, 4].map((offset) => {
+    const srgb = parseInt(fullHex.slice(offset, offset + 2), 16) / 255;
+    return srgb <= 0.03928
+      ? srgb / 12.92
+      : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  });
+  const [r = 0, g = 0, b = 0] = channels;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function getChainBadgeStyle(backgroundColor: string): {
+  backgroundColor: string;
+  color: string;
+} {
+  const luminance = getRelativeLuminance(backgroundColor);
+  const color = luminance !== null && luminance > 0.36 ? "#111827" : "#ffffff";
+  return { backgroundColor, color };
+}

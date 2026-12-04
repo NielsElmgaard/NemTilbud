@@ -4,6 +4,7 @@ import {
   formatDanishPrice,
   formatShortDate,
   formatUnitPrice,
+  getChainBadgeStyle,
 } from "../format.js";
 import { PriceHistoryChart } from "./PriceHistoryChart.js";
 
@@ -187,7 +188,7 @@ export function ProductHistoryModal({
                     >
                       <span
                         className="chain-badge chain-badge-sm"
-                        style={{ backgroundColor: point.chainColor }}
+                        style={getChainBadgeStyle(point.chainColor)}
                       >
                         {point.chainName}
                       </span>

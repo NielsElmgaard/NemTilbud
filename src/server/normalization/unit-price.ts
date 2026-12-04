@@ -546,7 +546,17 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
 
   let multipackCandidate: ParsedUnitPriceCandidate | null = null;
   if (multipack) {
-    const effectiveCount = Math.max(minBuyQuantity, 1);
+    // When upstream piecesMin (or "N for X kr") equals the "N x size" count in text
+    // without explicitly specifying packs ("N pk./pakker/kasser/rammer for ..."),
+    // "N x size" already describes the N multi-buy units — do not double-multiply.
+    const explicitMultipackMultiBuy =
+      /\b\d{1,2}\s*(?:pk\.?|pakker?|kasser?|rammer?)\s+for\b/i.test(combinedText);
+    const effectiveCount =
+      minBuyQuantity > 1 &&
+      minBuyQuantity === multipack.count &&
+      !explicitMultipackMultiBuy
+        ? 1
+        : Math.max(minBuyQuantity, 1);
     const totalMinBase =
       effectiveCount * multipack.count * multipack.sizeMin * multipack.spec.factor;
     const totalMaxBase =

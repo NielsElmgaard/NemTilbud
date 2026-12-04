@@ -8,6 +8,7 @@ import {
   formatShortDate,
   formatUnitPrice,
   formatValidityWindow,
+  getChainBadgeStyle,
 } from "../format.js";
 
 export interface PriceHistoryChartProps {
@@ -18,7 +19,7 @@ export interface PriceHistoryChartProps {
 const CHART_WIDTH = 640;
 const CHART_HEIGHT = 240;
 const PAD_LEFT = 64;
-const PAD_RIGHT = 24;
+const PAD_RIGHT = 32;
 const PAD_TOP = 24;
 const PAD_BOTTOM = 40;
 const PLOT_WIDTH = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
@@ -92,20 +93,43 @@ export function PriceHistoryChart({
       };
     });
 
-    const xTickIndices =
-      chartPoints.length === 1
-        ? [0]
-        : chartPoints.length === 2
-          ? [0, 1]
-          : [0, Math.floor((chartPoints.length - 1) / 2), chartPoints.length - 1];
+    const xTicks: Array<{ x: number; label: string }> = [];
+    if (plotted.length === 1) {
+      const only = plotted[0]!;
+      xTicks.push({ x: only.x, label: formatShortDate(only.point.validFrom) });
+    } else if (plotted.length >= 2) {
+      const first = plotted[0]!;
+      const last = plotted[plotted.length - 1]!;
+      xTicks.push({ x: first.x, label: formatShortDate(first.point.validFrom) });
 
-    const xTicks = Array.from(new Set(xTickIndices)).map((idx) => {
-      const item = plotted[idx]!;
-      return {
-        x: item.x,
-        label: formatShortDate(item.point.validFrom),
-      };
-    });
+      if (plotted.length >= 3) {
+        const midX = (first.x + last.x) / 2;
+        let bestMid = plotted[Math.floor((plotted.length - 1) / 2)]!;
+        let bestDist = Math.abs(bestMid.x - midX);
+        for (let i = 1; i < plotted.length - 1; i += 1) {
+          const candidate = plotted[i]!;
+          const dist = Math.abs(candidate.x - midX);
+          if (dist < bestDist) {
+            bestMid = candidate;
+            bestDist = dist;
+          }
+        }
+        const MIN_TICK_GAP = 105;
+        if (
+          bestMid.x - first.x >= MIN_TICK_GAP &&
+          last.x - bestMid.x >= MIN_TICK_GAP
+        ) {
+          xTicks.push({
+            x: bestMid.x,
+            label: formatShortDate(bestMid.point.validFrom),
+          });
+        }
+      }
+
+      if (last.x - first.x >= 60) {
+        xTicks.push({ x: last.x, label: formatShortDate(last.point.validFrom) });
+      }
+    }
 
     const medianY =
       summary.medianUnitPrice !== null ? yFor(summary.medianUnitPrice) : null;
@@ -178,42 +202,37 @@ export function PriceHistoryChart({
 
         {/* Rolling 12-month median dashed reference line */}
         {layout.medianY !== null && summary.medianUnitPrice !== null ? (
-          <g>
-            <line
-              x1={PAD_LEFT}
-              x2={CHART_WIDTH - PAD_RIGHT}
-              y1={layout.medianY}
-              y2={layout.medianY}
-              className="chart-median-line"
-            />
-            <text
-              x={CHART_WIDTH - PAD_RIGHT}
-              y={Math.max(PAD_TOP - 4, layout.medianY - 5)}
-              textAnchor="end"
-              className="chart-median-label"
-            >
-              Median:{" "}
-              {formatUnitPrice(
-                summary.medianUnitPrice,
-                summary.medianUnitPrice,
-                summary.standardUnit,
-              )}
-            </text>
-          </g>
+          <line
+            x1={PAD_LEFT}
+            x2={CHART_WIDTH - PAD_RIGHT}
+            y1={layout.medianY}
+            y2={layout.medianY}
+            className="chart-median-line"
+          />
         ) : null}
 
         {/* X axis date ticks */}
-        {layout.xTicks.map((tick, idx) => (
-          <text
-            key={idx}
-            x={tick.x}
-            y={CHART_HEIGHT - 12}
-            textAnchor="middle"
-            className="chart-axis-label"
-          >
-            {tick.label}
-          </text>
-        ))}
+        {layout.xTicks.map((tick, idx) => {
+          const anchor =
+            layout.xTicks.length === 1
+              ? "middle"
+              : idx === 0
+                ? "start"
+                : idx === layout.xTicks.length - 1
+                  ? "end"
+                  : "middle";
+          return (
+            <text
+              key={idx}
+              x={tick.x}
+              y={CHART_HEIGHT - 12}
+              textAnchor={anchor}
+              className="chart-axis-label"
+            >
+              {tick.label}
+            </text>
+          );
+        })}
 
         {/* Connected trend line */}
         {layout.plotted.length > 1 ? (
@@ -222,6 +241,23 @@ export function PriceHistoryChart({
             points={polylinePoints}
             className="chart-trend-line"
           />
+        ) : null}
+
+        {/* Median label rendered above trend line with white stroke halo for contrast */}
+        {layout.medianY !== null && summary.medianUnitPrice !== null ? (
+          <text
+            x={CHART_WIDTH - PAD_RIGHT}
+            y={Math.max(PAD_TOP - 4, layout.medianY - 6)}
+            textAnchor="end"
+            className="chart-median-label"
+          >
+            Median:{" "}
+            {formatUnitPrice(
+              summary.medianUnitPrice,
+              summary.medianUnitPrice,
+              summary.standardUnit,
+            )}
+          </text>
         ) : null}
 
         {/* Interactive point markers */}
@@ -275,7 +311,7 @@ export function PriceHistoryChart({
           <div className="tooltip-top">
             <span
               className="chain-badge chain-badge-sm"
-              style={{ backgroundColor: activeItem.point.chainColor }}
+              style={getChainBadgeStyle(activeItem.point.chainColor)}
             >
               {activeItem.point.chainName}
             </span>

@@ -1108,4 +1108,122 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     db.close();
   });
+
+  it("does not double-multiply Unit Price when multipack 'N x size' matches multi-buy piecesMin", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-w49-multibuy",
+              chainExternalId: "rema-1000",
+              label: "Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 2,
+              rawSnapshot: {},
+            },
+          ],
+        },
+        {
+          "rema-w49-multibuy": [
+            {
+              source: "fake",
+              externalId: "cola-2x15l",
+              circularExternalId: "rema-w49-multibuy",
+              chainExternalId: "rema-1000",
+              title: "Coca-Cola Original",
+              description: "2 x 1,5 liter. Frit valg.",
+              totalPrice: 30,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "l",
+                siUnitSymbol: "l",
+                siFactor: 1,
+                sizeFrom: 1.5,
+                sizeTo: 1.5,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: 2,
+                piecesMax: 2,
+              },
+              rawSnapshot: {},
+            },
+            {
+              source: "fake",
+              externalId: "pepsi-2-for-6pack",
+              circularExternalId: "rema-w49-multibuy",
+              chainExternalId: "rema-1000",
+              title: "Pepsi Max",
+              description: "2 for 50 kr. 6 x 33 cl",
+              totalPrice: 50,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "cl",
+                siUnitSymbol: "l",
+                siFactor: 0.01,
+                sizeFrom: 33,
+                sizeTo: 33,
+                piecesFrom: 6,
+                piecesTo: 6,
+                piecesMin: 2,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+          ],
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+    const res = await app.request("/api/offers");
+    const body = (await res.json()) as {
+      offers: Array<{
+        externalId: string;
+        unitPriceMin: number | null;
+        unitPriceMax: number | null;
+        standardUnit: string | null;
+        minBuyQuantity: number;
+      }>;
+    };
+
+    const cola = body.offers.find((o) => o.externalId === "cola-2x15l");
+    expect(cola).toMatchObject({
+      unitPriceMin: 10,
+      unitPriceMax: 10,
+      standardUnit: "l",
+      minBuyQuantity: 2,
+    });
+
+    const pepsi = body.offers.find((o) => o.externalId === "pepsi-2-for-6pack");
+    expect(pepsi).toMatchObject({
+      unitPriceMin: 12.63,
+      unitPriceMax: 12.63,
+      standardUnit: "l",
+      minBuyQuantity: 2,
+    });
+
+    db.close();
+  });
 });
