@@ -6,6 +6,7 @@ import type {
   CategoryDto,
   ChainDto,
   ClearShoppingListScope,
+  CreateWatchRequest,
   OfferDto,
   OfferSortMode,
   OffersResponse,
@@ -14,6 +15,10 @@ import type {
   ShoppingListResponse,
   SyncStatusResponse,
   TripPlanPriorityMode,
+  UpdateWatchRequest,
+  WatchDto,
+  WatchesResponse,
+  WatchMatchesResponse,
 } from "../shared/types.js";
 import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import { ChainFilterBar } from "./components/ChainFilterBar.js";
@@ -25,13 +30,24 @@ import { SettingsModal } from "./components/SettingsModal.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
 import { TripPlanView } from "./components/TripPlanView.js";
+import {
+  WatchesPanel,
+  type WatchProductOption,
+} from "./components/WatchesPanel.js";
+import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { formatSyncTimestamp } from "./format.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
 }
 
-type AppViewTab = "offers" | "shopping-list" | "trip-plan";
+type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
+
+const EMPTY_WATCH_MATCHES: WatchMatchesResponse = {
+  matches: [],
+  unreadCount: 0,
+  totalCount: 0,
+};
 
 const EMPTY_SHOPPING_LIST: ShoppingListResponse = {
   entries: [],
@@ -103,6 +119,14 @@ export function App({ fetchImpl }: AppProps) {
   const [isLoadingTripPlan, setIsLoadingTripPlan] = useState<boolean>(false);
   const [isSavingTripPlanDefaults, setIsSavingTripPlanDefaults] =
     useState<boolean>(false);
+
+  const [watches, setWatches] = useState<WatchDto[]>([]);
+  const [watchMatches, setWatchMatches] =
+    useState<WatchMatchesResponse>(EMPTY_WATCH_MATCHES);
+  const [isUpdatingWatches, setIsUpdatingWatches] = useState<boolean>(false);
+  const [convertingMatchId, setConvertingMatchId] = useState<number | null>(
+    null,
+  );
 
   const [groups, setGroups] = useState<ProductOfferGroupDto[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
@@ -226,6 +250,40 @@ export function App({ fetchImpl }: AppProps) {
     return statusData;
   }, [fetcher]);
 
+  const fetchWatches = useCallback(
+    async (options?: { ignoreNotFound?: boolean }) => {
+      const res = await fetcher("/api/watches");
+      if (!res.ok) {
+        if (options?.ignoreNotFound && res.status === 404) {
+          return;
+        }
+        throw new Error(`Kunne ikke hente overvågninger (${res.status})`);
+      }
+      const data = (await res.json()) as WatchesResponse;
+      setWatches(data.watches ?? []);
+    },
+    [fetcher],
+  );
+
+  const fetchWatchMatches = useCallback(
+    async (options?: { ignoreNotFound?: boolean }) => {
+      const res = await fetcher("/api/watch-matches");
+      if (!res.ok) {
+        if (options?.ignoreNotFound && res.status === 404) {
+          return;
+        }
+        throw new Error(`Kunne ikke hente nye fund (${res.status})`);
+      }
+      const data = (await res.json()) as WatchMatchesResponse;
+      setWatchMatches({
+        matches: data.matches ?? [],
+        unreadCount: data.unreadCount ?? 0,
+        totalCount: data.totalCount ?? 0,
+      });
+    },
+    [fetcher],
+  );
+
   const triggerSync = useCallback(
     async (
       trigger: "manual" | "auto",
@@ -262,6 +320,7 @@ export function App({ fetchImpl }: AppProps) {
             },
             { ignoreNotFound: true },
           ),
+          fetchWatchMatches({ ignoreNotFound: true }),
         ]);
       } catch (err) {
         setErrorMessage(
@@ -273,7 +332,13 @@ export function App({ fetchImpl }: AppProps) {
         setIsSyncing(false);
       }
     },
-    [fetcher, fetchOffers, fetchShoppingList, fetchSyncStatus],
+    [
+      fetcher,
+      fetchOffers,
+      fetchShoppingList,
+      fetchSyncStatus,
+      fetchWatchMatches,
+    ],
   );
 
   // Initial bootstrap: sync status, chains, categories, settings
@@ -364,6 +429,8 @@ export function App({ fetchImpl }: AppProps) {
             },
             { ignoreNotFound: true },
           ),
+          fetchWatches({ ignoreNotFound: true }),
+          fetchWatchMatches({ ignoreNotFound: true }),
         ]);
 
         if (
@@ -400,7 +467,14 @@ export function App({ fetchImpl }: AppProps) {
     return () => {
       cancelled = true;
     };
-  }, [fetcher, fetchOffers, fetchShoppingList, triggerSync]);
+  }, [
+    fetcher,
+    fetchOffers,
+    fetchShoppingList,
+    fetchWatches,
+    fetchWatchMatches,
+    triggerSync,
+  ]);
 
   // Refetch offers whenever filters/sort/chains change after initial bootstrap
   useEffect(() => {
@@ -845,6 +919,191 @@ export function App({ fetchImpl }: AppProps) {
     [activeChainIds, fetcher, fetchShoppingList, includeNonFood],
   );
 
+  const handleCreateWatch = useCallback(
+    async (payload: CreateWatchRequest): Promise<boolean> => {
+      setIsUpdatingWatches(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher("/api/watches", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ?? `Kunne ikke oprette overvågning (${res.status})`,
+          );
+        }
+        await fetchWatches();
+        return true;
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke oprette overvågning.",
+        );
+        return false;
+      } finally {
+        setIsUpdatingWatches(false);
+      }
+    },
+    [fetcher, fetchWatches],
+  );
+
+  const handleUpdateWatch = useCallback(
+    async (id: number, payload: UpdateWatchRequest): Promise<boolean> => {
+      setIsUpdatingWatches(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher(`/api/watches/${id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ?? `Kunne ikke opdatere overvågning (${res.status})`,
+          );
+        }
+        await fetchWatches();
+        return true;
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke opdatere overvågning.",
+        );
+        return false;
+      } finally {
+        setIsUpdatingWatches(false);
+      }
+    },
+    [fetcher, fetchWatches],
+  );
+
+  const handleToggleWatchActive = useCallback(
+    (watch: WatchDto) => {
+      void handleUpdateWatch(watch.id, { isActive: !watch.isActive });
+    },
+    [handleUpdateWatch],
+  );
+
+  const handleDeleteWatch = useCallback(
+    async (id: number) => {
+      setIsUpdatingWatches(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher(`/api/watches/${id}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          throw new Error(`Kunne ikke slette overvågning (${res.status})`);
+        }
+        await Promise.all([fetchWatches(), fetchWatchMatches()]);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke slette overvågning.",
+        );
+      } finally {
+        setIsUpdatingWatches(false);
+      }
+    },
+    [fetcher, fetchWatches, fetchWatchMatches],
+  );
+
+  const handleMarkWatchMatchSeen = useCallback(
+    async (matchId: number) => {
+      setIsUpdatingWatches(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher(`/api/watch-matches/${matchId}/seen`, {
+          method: "PATCH",
+        });
+        if (!res.ok) {
+          throw new Error(`Kunne ikke markere fund som set (${res.status})`);
+        }
+        await fetchWatchMatches();
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke markere fund som set.",
+        );
+      } finally {
+        setIsUpdatingWatches(false);
+      }
+    },
+    [fetcher, fetchWatchMatches],
+  );
+
+  const handleMarkAllWatchMatchesSeen = useCallback(async () => {
+    setIsUpdatingWatches(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/watch-matches/mark-all-seen", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        throw new Error(`Kunne ikke markere alle som set (${res.status})`);
+      }
+      await fetchWatchMatches();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Kunne ikke markere alle fund som set.",
+      );
+    } finally {
+      setIsUpdatingWatches(false);
+    }
+  }, [fetcher, fetchWatchMatches]);
+
+  const handleAddWatchMatchToShoppingList = useCallback(
+    async (matchId: number) => {
+      setConvertingMatchId(matchId);
+      setErrorMessage(null);
+      try {
+        const query = buildShoppingListQuery(activeChainIds, includeNonFood);
+        const res = await fetcher(
+          `/api/watch-matches/${matchId}/to-shopping-list${query}`,
+          { method: "POST" },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `Kunne ikke tilføje fund til indkøbsliste (${res.status})`,
+          );
+        }
+        await fetchShoppingList({
+          chainIds: activeChainIds,
+          includeNonFood,
+        });
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke tilføje fund til indkøbsliste.",
+        );
+      } finally {
+        setConvertingMatchId(null);
+      }
+    },
+    [
+      activeChainIds,
+      buildShoppingListQuery,
+      fetcher,
+      fetchShoppingList,
+      includeNonFood,
+    ],
+  );
+
   const shoppingListQuantitiesByOfferId = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of shoppingList.entries) {
@@ -1056,6 +1315,16 @@ export function App({ fetchImpl }: AppProps) {
     [groups],
   );
 
+  const watchProductOptions: WatchProductOption[] = useMemo(
+    () =>
+      groups.map((group) => ({
+        productId: group.productId,
+        productName: group.productName,
+        brand: group.brand,
+      })),
+    [groups],
+  );
+
   const groupedByCategory = useMemo(() => {
     if (sortMode !== "category" || selectedCategoryId) {
       return null;
@@ -1178,6 +1447,22 @@ export function App({ fetchImpl }: AppProps) {
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === "watch-matches"}
+          className={`app-tab ${
+            activeTab === "watch-matches" ? "is-active" : ""
+          }`}
+          onClick={() => setActiveTab("watch-matches")}
+        >
+          <span>Nye fund</span>
+          {watchMatches.unreadCount > 0 ? (
+            <span className="app-tab-badge app-tab-badge--unread">
+              {watchMatches.unreadCount}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === "shopping-list"}
           className={`app-tab ${
             activeTab === "shopping-list" ? "is-active" : ""
@@ -1203,7 +1488,33 @@ export function App({ fetchImpl }: AppProps) {
       </nav>
 
       <main>
-        {activeTab === "shopping-list" ? (
+        {activeTab === "watch-matches" ? (
+          <div className="watches-tab-layout">
+            <WatchMatchesView
+              matches={watchMatches.matches}
+              unreadCount={watchMatches.unreadCount}
+              isBusy={isUpdatingWatches}
+              convertingMatchId={convertingMatchId}
+              shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+              onMarkSeen={(matchId) => void handleMarkWatchMatchSeen(matchId)}
+              onMarkAllSeen={() => void handleMarkAllWatchMatchesSeen()}
+              onAddMatchToShoppingList={(matchId) =>
+                void handleAddWatchMatchToShoppingList(matchId)
+              }
+            />
+            <WatchesPanel
+              watches={watches}
+              chains={chains}
+              categories={categories}
+              products={watchProductOptions}
+              isBusy={isUpdatingWatches}
+              onCreateWatch={handleCreateWatch}
+              onUpdateWatch={handleUpdateWatch}
+              onToggleWatchActive={handleToggleWatchActive}
+              onDeleteWatch={(id) => void handleDeleteWatch(id)}
+            />
+          </div>
+        ) : activeTab === "shopping-list" ? (
           <ShoppingListView
             entries={shoppingList.entries}
             summary={shoppingList.summary}

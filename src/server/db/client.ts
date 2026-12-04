@@ -166,6 +166,43 @@ CREATE INDEX IF NOT EXISTS shopping_list_entries_offer_idx
 
 CREATE INDEX IF NOT EXISTS shopping_list_entries_product_idx
   ON shopping_list_entries(product_id);
+
+CREATE TABLE IF NOT EXISTS watches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  target_category_id TEXT REFERENCES categories(id),
+  target_query TEXT,
+  condition_type TEXT NOT NULL,
+  threshold_value REAL,
+  threshold_unit TEXT,
+  chain_ids_json TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS watches_active_idx
+  ON watches(is_active);
+
+CREATE TABLE IF NOT EXISTS watch_matches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  watch_id INTEGER NOT NULL REFERENCES watches(id) ON DELETE CASCADE,
+  offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+  is_seen INTEGER NOT NULL DEFAULT 0,
+  seen_at TEXT,
+  matched_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS watch_matches_watch_offer_idx
+  ON watch_matches(watch_id, offer_id);
+
+CREATE INDEX IF NOT EXISTS watch_matches_seen_idx
+  ON watch_matches(is_seen);
+
+CREATE INDEX IF NOT EXISTS watch_matches_matched_at_idx
+  ON watch_matches(matched_at);
 `;
 
 interface ColumnMigration {

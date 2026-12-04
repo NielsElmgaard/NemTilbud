@@ -195,3 +195,43 @@ export const shoppingListEntries = sqliteTable("shopping_list_entries", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const watches = sqliteTable("watches", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  targetType: text("target_type").notNull(),
+  targetProductId: text("target_product_id").references(() => products.id, {
+    onDelete: "set null",
+  }),
+  targetCategoryId: text("target_category_id").references(() => categories.id),
+  targetQuery: text("target_query"),
+  conditionType: text("condition_type").notNull(),
+  thresholdValue: real("threshold_value"),
+  thresholdUnit: text("threshold_unit"),
+  chainIdsJson: text("chain_ids_json"),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const watchMatches = sqliteTable(
+  "watch_matches",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    watchId: integer("watch_id")
+      .notNull()
+      .references(() => watches.id, { onDelete: "cascade" }),
+    offerId: text("offer_id")
+      .notNull()
+      .references(() => offers.id, { onDelete: "cascade" }),
+    isSeen: integer("is_seen", { mode: "boolean" }).notNull().default(false),
+    seenAt: text("seen_at"),
+    matchedAt: text("matched_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("watch_matches_watch_offer_idx").on(
+      table.watchId,
+      table.offerId,
+    ),
+  ],
+);
