@@ -1,0 +1,716 @@
+import fs from "node:fs";
+import path from "node:path";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { asc, desc, eq, isNotNull } from "drizzle-orm";
+import { Hono } from "hono";
+import type {
+  CreateShoppingListEntryRequest,
+  CreateWatchRequest,
+  MergeProductsRequest,
+  OfferSortMode,
+  OfferWindow,
+  OptimizeTripPlanRequest,
+  ProductSummaryDto,
+  ReassignAliasRuleRequest,
+  StandardUnit,
+  UpdateAppSettingsRequest,
+  UpdateShoppingListEntryRequest,
+  UpdateWatchRequest,
+} from "../shared/types.js";
+import {
+  AliasRuleNotFoundError,
+  AliasRulesService,
+  AliasRuleValidationError,
+} from "./alias-rules/alias-rules-service.js";
+import type { AppDatabase } from "./db/client.js";
+import { categories, chains, offers, products } from "./db/schema.js";
+import type {
+  CircularDataSource,
+  Clock,
+} from "./ingestion/circular-data-source.js";
+import {
+  createConfiguredSyncService,
+  type SyncTrigger,
+} from "./ingestion/sync-service.js";
+import { PriceHistoryService } from "./history/price-history-service.js";
+import type { OfferClassifier } from "./matching/offer-classifier.js";
+import { OffersService, type QueryOffersParams } from "./offers/offers-service.js";
+import {
+  SettingsService,
+  SettingsValidationError,
+} from "./settings/settings-service.js";
+import {
+  ShoppingListNotFoundError,
+  ShoppingListService,
+  ShoppingListValidationError,
+  type ShoppingListWarningContext,
+} from "./shopping-list/shopping-list-service.js";
+import {
+  TripPlanService,
+  TripPlanValidationError,
+} from "./trip-plan/trip-plan-service.js";
+import { NextWeekWarningService } from "./warnings/next-week-warning-service.js";
+import {
+  WatchEventBus,
+  type WatchMatchedListener,
+} from "./watches/watch-events.js";
+import {
+  WatchNotFoundError,
+  WatchService,
+  WatchValidationError,
+} from "./watches/watch-service.js";
+
+function parseWarningContextQuery(
+  chainIdsParam: string | undefined,
+  includeNonFoodParam: string | undefined,
+): ShoppingListWarningContext {
+  const context: ShoppingListWarningContext = {};
+  if (chainIdsParam !== undefined) {
+    context.activeChainIds = chainIdsParam
+      .split(",")
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0);
+  }
+  if (includeNonFoodParam === "true") {
+    context.includeNonFood = true;
+  } else if (includeNonFoodParam === "false") {
+    context.includeNonFood = false;
+  }
+  return context;
+}
+
+function parsePositiveIntId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) {
+    return null;
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    return null;
+  }
+  return parsed;
+}
+
+function parseOfferWindow(raw: string | undefined): OfferWindow {
+  if (raw === "upcoming" || raw === "all" || raw === "current") {
+    return raw;
+  }
+  return "current";
+}
+
+function parseOfferSort(raw: string | undefined): {
+  mode: OfferSortMode;
+  explicit: boolean;
+} {
+  if (
+    raw === "category" ||
+    raw === "price_verdict" ||
+    raw === "unit_price" ||
+    raw === "total_price"
+  ) {
+    return { mode: raw, explicit: true };
+  }
+  return { mode: "category", explicit: false };
+}
+
+function parseOffersQuery(query: (name: string) => string | undefined): QueryOffersParams {
+  const sort = parseOfferSort(query("sort"));
+  const chainIdsParam = query("chainIds");
+  const chainIds =
+    chainIdsParam !== undefined
+      ? chainIdsParam
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0)
+      : undefined;
+
+  return {
+    window: parseOfferWindow(query("window")),
+    chainIds,
+    categoryId: query("categoryId")?.trim() || undefined,
+    q: query("q") ?? undefined,
+    includeNonFood: query("includeNonFood") !== "false",
+    goodOffersOnly: query("goodOffersOnly") === "true",
+    sort: sort.mode,
+    sortExplicit: sort.explicit,
+  };
+}
+
+export interface CreateAppOptions {
+  db: AppDatabase;
+  dataSource: CircularDataSource;
+  clock?: Clock;
+  classifier?: OfferClassifier;
+  watchEventBus?: WatchEventBus;
+  onWatchMatched?: WatchMatchedListener;
+  staticDir?: string;
+}
+
+export function createApp(options: CreateAppOptions): Hono {
+  const { db, dataSource, classifier } = options;
+  const clock: Clock = options.clock ?? (() => new Date());
+  const settingsService = new SettingsService({ db, clock });
+  const syncService = createConfiguredSyncService({
+    db,
+    dataSource,
+    clock,
+    classifier,
+    settingsService,
+    watchEventBus: options.watchEventBus,
+    onWatchMatched: options.onWatchMatched,
+  });
+  const nextWeekWarningService = new NextWeekWarningService({ db, clock });
+  const priceHistoryService = new PriceHistoryService({ db, clock });
+  const offersService = new OffersService({
+    db,
+    clock,
+    priceHistoryService,
+    nextWeekWarningService,
+  });
+  const aliasRulesService = new AliasRulesService({ db, clock });
+  const shoppingListService = new ShoppingListService({
+    db,
+    clock,
+    settingsService,
+    nextWeekWarningService,
+  });
+  const watchService = new WatchService({ db, clock });
+  const tripPlanService = new TripPlanService({
+    db,
+    clock,
+    settingsService,
+    shoppingListService,
+  });
+
+  const app = new Hono();
+
+  app.get("/api/health", (c) => c.json({ ok: true }));
+
+  app.get("/api/settings", (c) => {
+    return c.json(settingsService.getSettings());
+  });
+
+  app.patch("/api/settings", async (c) => {
+    let body: UpdateAppSettingsRequest;
+    try {
+      body = (await c.req.json()) as UpdateAppSettingsRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const updated = settingsService.updateSettings(body);
+      return c.json(updated);
+    } catch (error) {
+      if (error instanceof SettingsValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/chains", (c) => {
+    const rows = db.db
+      .select()
+      .from(chains)
+      .orderBy(asc(chains.sortOrder))
+      .all();
+
+    return c.json({
+      chains: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        externalId: row.externalId,
+        color: row.color,
+        logoUrl: row.logoUrl,
+        isActiveByDefault: row.isActiveByDefault,
+      })),
+    });
+  });
+
+  app.get("/api/categories", (c) => {
+    const rows = db.db
+      .select()
+      .from(categories)
+      .orderBy(asc(categories.sortOrder))
+      .all();
+
+    return c.json({
+      categories: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        sortOrder: row.sortOrder,
+      })),
+    });
+  });
+
+  app.post("/api/sync", async (c) => {
+    let trigger: SyncTrigger = "manual";
+    try {
+      const body = (await c.req.json()) as { trigger?: SyncTrigger };
+      if (
+        body?.trigger === "manual" ||
+        body?.trigger === "auto" ||
+        body?.trigger === "cli"
+      ) {
+        trigger = body.trigger;
+      }
+    } catch {
+      // Optional JSON body
+    }
+
+    const result = await syncService.runSync(trigger);
+    return c.json(result);
+  });
+
+  app.get("/api/sync/status", (c) => {
+    return c.json(syncService.getSyncStatus());
+  });
+
+  app.get("/api/offers", (c) => {
+    const result = offersService.queryOffers(
+      parseOffersQuery((name) => c.req.query(name)),
+    );
+
+    return c.json(result);
+  });
+
+  app.get("/api/products", (c) => {
+    const productRows = db.db
+      .select({
+        id: products.id,
+        name: products.name,
+        brand: products.brand,
+        categoryId: products.categoryId,
+        categoryName: categories.name,
+      })
+      .from(products)
+      .leftJoin(categories, eq(products.categoryId, categories.id))
+      .orderBy(asc(products.name))
+      .all();
+
+    const unitRows = db.db
+      .select({
+        productId: offers.productId,
+        standardUnit: offers.standardUnit,
+      })
+      .from(offers)
+      .where(isNotNull(offers.standardUnit))
+      .orderBy(desc(offers.validTo))
+      .all();
+
+    const standardUnitByProductId = new Map<string, StandardUnit>();
+    for (const row of unitRows) {
+      if (
+        row.productId &&
+        row.standardUnit &&
+        !standardUnitByProductId.has(row.productId)
+      ) {
+        standardUnitByProductId.set(
+          row.productId,
+          row.standardUnit as StandardUnit,
+        );
+      }
+    }
+
+    const result: ProductSummaryDto[] = productRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      brand: row.brand,
+      categoryId: row.categoryId,
+      categoryName: row.categoryName ?? row.categoryId,
+      standardUnit: standardUnitByProductId.get(row.id) ?? null,
+    }));
+
+    return c.json({ products: result });
+  });
+
+  app.get("/api/products/:id/history", (c) => {
+    const productId = c.req.param("id");
+    const history = priceHistoryService.getProductHistory(productId);
+    if (!history) {
+      return c.json({ error: "Produkt ikke fundet" }, 404);
+    }
+    return c.json(history);
+  });
+
+  app.get("/api/alias-rules", (c) => {
+    return c.json({ rules: aliasRulesService.listRules() });
+  });
+
+  app.post("/api/alias-rules/merge-products", async (c) => {
+    let body: MergeProductsRequest;
+    try {
+      body = (await c.req.json()) as MergeProductsRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const result = aliasRulesService.mergeProducts(body);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/alias-rules/reassign", async (c) => {
+    let body: ReassignAliasRuleRequest;
+    try {
+      body = (await c.req.json()) as ReassignAliasRuleRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const result = aliasRulesService.reassign(body);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/alias-rules/:id", (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt regel-id." }, 400);
+    }
+
+    try {
+      const result = aliasRulesService.deleteRule(id);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/shopping-list", (c) => {
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+    return c.json(shoppingListService.listEntries(context));
+  });
+
+  app.post("/api/shopping-list", async (c) => {
+    let body: CreateShoppingListEntryRequest;
+    try {
+      body = (await c.req.json()) as CreateShoppingListEntryRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      const { entry, created } = shoppingListService.createEntry(body, context);
+      return c.json(entry, created ? 201 : 200);
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/shopping-list/:id", async (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    let body: UpdateShoppingListEntryRequest;
+    try {
+      body = (await c.req.json()) as UpdateShoppingListEntryRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      const updated = shoppingListService.updateEntry(id, body, context);
+      return c.json(updated);
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/shopping-list/:id", (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    try {
+      shoppingListService.deleteEntry(id);
+      return c.json({ deleted: true, id });
+    } catch (error) {
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/shopping-list", (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== "checked" && scope !== "all") {
+      return c.json(
+        { error: "scope skal være 'checked' eller 'all'" },
+        400,
+      );
+    }
+
+    const result = shoppingListService.clearEntries(scope);
+    return c.json(result);
+  });
+
+  app.get("/api/watches", (c) => {
+    return c.json(watchService.listWatches());
+  });
+
+  app.post("/api/watches", async (c) => {
+    let body: CreateWatchRequest;
+    try {
+      body = (await c.req.json()) as CreateWatchRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const created = watchService.createWatch(body);
+      return c.json(created, 201);
+    } catch (error) {
+      if (error instanceof WatchValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof WatchNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/watches/:id", async (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    let body: UpdateWatchRequest;
+    try {
+      body = (await c.req.json()) as UpdateWatchRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const updated = watchService.updateWatch(id, body);
+      return c.json(updated);
+    } catch (error) {
+      if (error instanceof WatchValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof WatchNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/watches/:id", (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    try {
+      return c.json(watchService.deleteWatch(id));
+    } catch (error) {
+      if (error instanceof WatchNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/watch-matches", (c) => {
+    const unreadOnlyParam = c.req.query("unreadOnly");
+    const watchIdParam = c.req.query("watchId");
+    let watchId: number | undefined;
+    if (watchIdParam !== undefined && watchIdParam !== "") {
+      const parsed = parsePositiveIntId(watchIdParam);
+      if (parsed === null) {
+        return c.json({ error: "Ugyldigt watchId" }, 400);
+      }
+      watchId = parsed;
+    }
+
+    return c.json(
+      watchService.listWatchMatches({
+        unreadOnly: unreadOnlyParam === "true",
+        watchId,
+      }),
+    );
+  });
+
+  app.post("/api/watch-matches/mark-all-seen", (c) => {
+    return c.json(watchService.markAllWatchMatchesSeen());
+  });
+
+  app.patch("/api/watch-matches/:id/seen", async (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    let seen = true;
+    const rawBody = await c.req.text();
+    if (rawBody.trim().length > 0) {
+      try {
+        const parsed = JSON.parse(rawBody) as { seen?: unknown };
+        if (parsed && typeof parsed === "object" && "seen" in parsed) {
+          if (typeof parsed.seen !== "boolean") {
+            return c.json({ error: "seen skal være en boolean" }, 400);
+          }
+          seen = parsed.seen;
+        }
+      } catch {
+        return c.json({ error: "Ugyldigt JSON-format" }, 400);
+      }
+    }
+
+    try {
+      const updated = watchService.markWatchMatchSeen(id, seen);
+      return c.json(updated);
+    } catch (error) {
+      if (error instanceof WatchValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof WatchNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/watch-matches/:id/to-shopping-list", async (c) => {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
+      return c.json({ error: "Ugyldigt id" }, 400);
+    }
+
+    const match = watchService.getWatchMatchById(id);
+    if (!match) {
+      return c.json({ error: `Fund ikke fundet: ${id}` }, 404);
+    }
+
+    let quantity: number | undefined;
+    const rawBody = await c.req.text();
+    if (rawBody.trim().length > 0) {
+      try {
+        const parsed = JSON.parse(rawBody) as { quantity?: number };
+        quantity = parsed.quantity;
+      } catch {
+        return c.json({ error: "Ugyldigt JSON-format" }, 400);
+      }
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      const { entry, created } = shoppingListService.addOfferEntry(
+        {
+          selectedOfferId: match.offerId,
+          quantity,
+        },
+        context,
+      );
+      return c.json({ entry, created, match }, created ? 201 : 200);
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/trip-plan/optimize", async (c) => {
+    let body: OptimizeTripPlanRequest = {};
+    const rawText = await c.req.text();
+    if (rawText.trim().length > 0) {
+      try {
+        body = JSON.parse(rawText) as OptimizeTripPlanRequest;
+      } catch {
+        return c.json({ error: "Ugyldigt JSON-format" }, 400);
+      }
+    }
+
+    try {
+      const result = tripPlanService.optimize(body);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof TripPlanValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
+  });
+  if (options.staticDir && fs.existsSync(options.staticDir)) {
+    const resolvedStaticDir = path.resolve(options.staticDir);
+    const relativeRoot = path.relative(process.cwd(), resolvedStaticDir) || ".";
+    const indexHtmlPath = path.join(resolvedStaticDir, "index.html");
+
+    app.use("/*", serveStatic({ root: relativeRoot }));
+
+    if (fs.existsSync(indexHtmlPath)) {
+      app.get("*", (c) => {
+        if (c.req.path.startsWith("/api/")) {
+          return c.json({ error: "Not found" }, 404);
+        }
+        return c.html(fs.readFileSync(indexHtmlPath, "utf8"));
+      });
+    }
+  }
+
+  return app;
+}

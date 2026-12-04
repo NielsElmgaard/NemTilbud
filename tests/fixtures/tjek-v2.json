@@ -1,0 +1,226 @@
+{
+  "catalogsByDealerId": {
+    "11deC": [
+      {
+        "id": "RgqFXMK4",
+        "dealer_id": "11deC",
+        "label": "Uge 49",
+        "run_from": "2026-11-28T23:00:00+0000",
+        "run_till": "2026-12-05T22:59:59+0000",
+        "publish": "2026-11-25T11:00:00+0000",
+        "offer_count": 131,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      },
+      {
+        "id": "1aPocKLp",
+        "dealer_id": "11deC",
+        "label": "Meget Mere Inspiration til Jul & Nytår",
+        "run_from": "2026-11-28T23:00:00+0000",
+        "run_till": "2026-12-31T22:59:59+0000",
+        "publish": "2026-11-29T07:00:00+0000",
+        "offer_count": 0,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      },
+      {
+        "id": "PFU8XFjz",
+        "dealer_id": "11deC",
+        "label": "Meget mere sæson - november",
+        "run_from": "2026-10-31T23:00:00+0000",
+        "run_till": "2026-11-30T22:59:59+0000",
+        "publish": "2026-11-01T07:00:00+0000",
+        "offer_count": 0,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      }
+    ],
+    "9ba51": [
+      {
+        "id": "C9AnLlYi",
+        "dealer_id": "9ba51",
+        "label": "Netto uge 49",
+        "run_from": "2026-11-27T23:00:00+0000",
+        "run_till": "2026-12-04T22:59:59+0000",
+        "publish": "2026-11-25T06:00:00+0000",
+        "offer_count": 217,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      },
+      {
+        "id": "LhRR3Hq1",
+        "dealer_id": "9ba51",
+        "label": "Netto uge 49 Nonfood",
+        "run_from": "2026-11-27T23:00:00+0000",
+        "run_till": "2026-12-04T22:59:59+0000",
+        "publish": "2026-11-26T08:00:00+0000",
+        "offer_count": 54,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      }
+    ],
+    "71c90": [
+      {
+        "id": "rychyFmb",
+        "dealer_id": "71c90",
+        "label": "Lidl avis (uge 49)",
+        "run_from": "2026-11-28T23:00:00+0000",
+        "run_till": "2026-12-05T22:59:59+0000",
+        "publish": "2026-11-25T02:00:00+0000",
+        "offer_count": 232,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      },
+      {
+        "id": "HhsuMb0s",
+        "dealer_id": "71c90",
+        "label": "Nyd smagen af jul til fast lav pris",
+        "run_from": "2026-10-25T23:00:00+0000",
+        "run_till": "2026-12-31T22:59:59+0000",
+        "publish": "2026-10-25T23:01:36+0000",
+        "offer_count": 20,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      },
+      {
+        "id": "XhtCy9f1",
+        "dealer_id": "71c90",
+        "label": "Julekatalog",
+        "run_from": "2026-10-13T22:00:00+0000",
+        "run_till": "2026-12-31T22:59:59+0000",
+        "publish": "2026-10-14T08:15:26+0000",
+        "offer_count": 54,
+        "all_stores": true,
+        "category_ids": ["groceries"]
+      }
+    ]
+  },
+  "offersSample": {
+    "remaCurrent": {
+      "id": "tbdyvO61-K3HlOoYncHzr",
+      "ern": "ern:offer:tbdyvO61-K3HlOoYncHzr",
+      "heading": "REMA 1000 Dansk ovnklar flæskesteg",
+      "description": "PR. ½ KG\nVed køb af flere end 2 stk. pr. dag er prisen 3995 pr. ½ kg\nPartivare. 13.90 pr. kg",
+      "catalog_page": 1,
+      "pricing": {
+        "price": 6.95,
+        "pre_price": null,
+        "currency": "DKK"
+      },
+      "quantity": {
+        "unit": {
+          "symbol": "kg",
+          "si": {
+            "symbol": "kg",
+            "factor": 1
+          }
+        },
+        "size": {
+          "from": 0.5,
+          "to": 0.5
+        },
+        "pieces": {
+          "from": 1,
+          "to": 1,
+          "min": null,
+          "max": 2
+        }
+      },
+      "images": {
+        "thumb": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FRgqFXMK4%2Fp-replacement-bmBDAKMw-1.webp&w=300",
+        "view": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FRgqFXMK4%2Fp-replacement-bmBDAKMw-1.webp&w=600",
+        "zoom": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FRgqFXMK4%2Fp-replacement-bmBDAKMw-1.webp&w=1000"
+      },
+      "run_from": "2026-11-28T23:00:00+0000",
+      "run_till": "2026-12-05T22:59:59+0000",
+      "publish": "2026-11-25T11:00:00+0000",
+      "dealer_id": "11deC",
+      "catalog_id": "RgqFXMK4",
+      "category_ids": []
+    },
+    "remaMidWeekUpcoming": {
+      "id": "Lxf6nbJI6rNWBupxhAxzY",
+      "ern": "ern:offer:Lxf6nbJI6rNWBupxhAxzY",
+      "heading": "Kærgården",
+      "description": "200 g\n50.00 pr. kg\nVed køb af flere end 6 stk. pr. variant pr. dag er prisen op til 24.95 pr. stk.",
+      "catalog_page": 27,
+      "pricing": {
+        "price": 10,
+        "pre_price": null,
+        "currency": "DKK"
+      },
+      "quantity": {
+        "unit": {
+          "symbol": "g",
+          "si": {
+            "symbol": "kg",
+            "factor": 0.001
+          }
+        },
+        "size": {
+          "from": 200,
+          "to": 200
+        },
+        "pieces": {
+          "from": 1,
+          "to": 1,
+          "min": null,
+          "max": 6
+        }
+      },
+      "images": {
+        "thumb": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FRgqFXMK4%2Fp-replacement-bmBDAKMw-27.webp&w=300",
+        "view": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FRgqFXMK4%2Fp-replacement-bmBDAKMw-27.webp&w=600",
+        "zoom": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FRgqFXMK4%2Fp-replacement-bmBDAKMw-27.webp&w=1000"
+      },
+      "run_from": "2026-12-02T23:00:00+0000",
+      "run_till": "2026-12-05T22:59:59+0000",
+      "publish": "2026-11-25T11:00:00+0000",
+      "dealer_id": "11deC",
+      "catalog_id": "RgqFXMK4",
+      "category_ids": []
+    },
+    "multipack365": {
+      "id": "wIllhedsNJ1a4pGAfnAy6",
+      "ern": "ern:offer:wIllhedsNJ1a4pGAfnAy6",
+      "heading": "Faxe Kondi eller Pepsi Max",
+      "description": "Sælges i hele forpakninger\nMaks. 6 pakker pr. kunde\n24 x 33 cl. Literpris 8,21 + pant. 1 pakke.",
+      "catalog_page": 1,
+      "pricing": {
+        "price": 65,
+        "pre_price": null,
+        "currency": "DKK"
+      },
+      "quantity": {
+        "unit": {
+          "symbol": "cl",
+          "si": {
+            "symbol": "l",
+            "factor": 0.01
+          }
+        },
+        "size": {
+          "from": 33,
+          "to": 33
+        },
+        "pieces": {
+          "from": 1,
+          "to": 1,
+          "min": null,
+          "max": 6
+        }
+      },
+      "images": {
+        "thumb": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FZDfrJNRO%2Fp-replacement-uCOacnO_-1.webp&w=300",
+        "view": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FZDfrJNRO%2Fp-replacement-uCOacnO_-1.webp&w=600",
+        "zoom": "https://image-transformer-api.tjek.com/?u=s3%3A%2F%2Fsgn-prd-assets%2Fuploads%2FZDfrJNRO%2Fp-replacement-uCOacnO_-1.webp&w=1000"
+      },
+      "run_from": "2026-11-25T23:00:00+0000",
+      "run_till": "2026-12-02T22:59:59+0000",
+      "publish": "2026-11-23T23:01:00+0000",
+      "dealer_id": "DWZE1w",
+      "catalog_id": "ZDfrJNRO",
+      "category_ids": []
+    }
+  }
+}

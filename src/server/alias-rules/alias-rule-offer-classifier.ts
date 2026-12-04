@@ -1,0 +1,260 @@
+import type {
+  ExistingProductCandidate,
+  OfferClassificationInput,
+  OfferClassificationResult,
+  OfferClassifier,
+} from "../matching/offer-classifier.js";
+import {
+  computeOfferNormalizedKey,
+  DeterministicOfferClassifier,
+} from "../matching/offer-classifier.js";
+import {
+  normalizeAliasTitle,
+  type PersistedAliasRuleRecord,
+} from "./alias-rules-service.js";
+
+function findExistingProduct(
+  existingProducts: readonly ExistingProductCandidate[],
+  productId: string | null,
+): ExistingProductCandidate | undefined {
+  if (!productId) {
+    return undefined;
+  }
+  return existingProducts.find((p) => p.id === productId);
+}
+
+function resolveCategoryAliasRule(
+  rules: readonly PersistedAliasRuleRecord[],
+  normalizedTitle: string,
+  productNormalizedKey: string,
+  explicitCategoryId: string | null,
+  fallbackCategoryId: string,
+  validCategoryIds: Set<string>,
+): string {
+  if (explicitCategoryId && validCategoryIds.has(explicitCategoryId)) {
+    return explicitCategoryId;
+  }
+
+  const titleCatRule = rules.find(
+    (r) =>
+      r.ruleType === "category_reassignment" &&
+      r.matchScope === "title" &&
+      r.matchKey === normalizedTitle &&
+      r.targetCategoryId !== null &&
+      validCategoryIds.has(r.targetCategoryId),
+  );
+  if (titleCatRule?.targetCategoryId) {
+    return titleCatRule.targetCategoryId;
+  }
+
+  const keyCatRule = rules.find(
+    (r) =>
+      r.ruleType === "category_reassignment" &&
+      r.matchScope === "product_key" &&
+      r.matchKey === productNormalizedKey &&
+      r.targetCategoryId !== null &&
+      validCategoryIds.has(r.targetCategoryId),
+  );
+  if (keyCatRule?.targetCategoryId) {
+    return keyCatRule.targetCategoryId;
+  }
+
+  return fallbackCategoryId;
+}
+
+/**
+ * Decorator around OfferClassifier (ADR-0001) ensuring persisted Alias Rules
+ * always execute with highest precedence before deterministic/fuzzy matching.
+ */
+export class AliasRuleOfferClassifier implements OfferClassifier {
+  private readonly loadRules: () => PersistedAliasRuleRecord[];
+  private readonly baseClassifier: OfferClassifier;
+
+  constructor(options: {
+    loadRules: () => PersistedAliasRuleRecord[];
+    baseClassifier?: OfferClassifier;
+  }) {
+    this.loadRules = options.loadRules;
+    this.baseClassifier =
+      options.baseClassifier ?? new DeterministicOfferClassifier();
+  }
+
+  classify(input: OfferClassificationInput): OfferClassificationResult {
+    const rules = this.loadRules();
+    if (rules.length === 0) {
+      return this.baseClassifier.classify(input);
+    }
+
+    const validCategoryIds = new Set(input.categories.map((c) => c.id));
+    const normalizedTitle = normalizeAliasTitle(input.title);
+    const { normalizedKey: computedKey } = computeOfferNormalizedKey(
+      input.title,
+    );
+
+    // 1. Exact raw-title reassignment to a canonical Product (highest specificity)
+    const titleProductRule = rules.find(
+      (r) =>
+        r.ruleType === "offer_product_reassignment" &&
+        r.matchScope === "title" &&
+        r.matchKey === normalizedTitle &&
+        r.targetProductId !== null,
+    );
+    if (titleProductRule) {
+      const target = findExistingProduct(
+        input.existingProducts,
+        titleProductRule.targetProductId,
+      );
+      if (target) {
+        const categoryId = resolveCategoryAliasRule(
+          rules,
+          normalizedTitle,
+          target.normalizedKey,
+          titleProductRule.targetCategoryId,
+          target.categoryId,
+          validCategoryIds,
+        );
+        return {
+          productId: target.id,
+          productName: target.name,
+          normalizedKey: target.normalizedKey,
+          brand: target.brand,
+          categoryId,
+          matchedExistingProduct: true,
+        };
+      }
+    }
+
+    // 2. Persisted Product merge rule (by normalized product key or captured source offer keys/titles)
+    const mergeRule = rules.find(
+      (r) =>
+        r.ruleType === "product_merge" &&
+        r.targetProductId !== null &&
+        (r.matchKey === computedKey ||
+          r.matchKey === normalizedTitle ||
+          r.extraMatchKeys.includes(computedKey) ||
+          r.extraMatchKeys.includes(normalizedTitle)),
+    );
+    if (mergeRule) {
+      const target = findExistingProduct(
+        input.existingProducts,
+        mergeRule.targetProductId,
+      );
+      if (target) {
+        const categoryId = resolveCategoryAliasRule(
+          rules,
+          normalizedTitle,
+          target.normalizedKey,
+          mergeRule.targetCategoryId,
+          target.categoryId,
+          validCategoryIds,
+        );
+        return {
+          productId: target.id,
+          productName: target.name,
+          normalizedKey: target.normalizedKey,
+          brand: target.brand,
+          categoryId,
+          matchedExistingProduct: true,
+        };
+      }
+    }
+
+    // 3. Title-scoped or product-key-scoped Category reassignment rule
+    const titleCategoryRule = rules.find(
+      (r) =>
+        r.ruleType === "category_reassignment" &&
+        r.matchScope === "title" &&
+        r.matchKey === normalizedTitle &&
+        r.targetCategoryId !== null &&
+        validCategoryIds.has(r.targetCategoryId),
+    );
+    if (titleCategoryRule?.targetCategoryId) {
+      const base = this.baseClassifier.classify(input);
+      return {
+        ...base,
+        categoryId: titleCategoryRule.targetCategoryId,
+      };
+    }
+
+    const keyCategoryRule = rules.find(
+      (r) =>
+        r.ruleType === "category_reassignment" &&
+        r.matchScope === "product_key" &&
+        r.matchKey === computedKey &&
+        r.targetCategoryId !== null &&
+        validCategoryIds.has(r.targetCategoryId),
+    );
+    if (keyCategoryRule?.targetCategoryId) {
+      const target = findExistingProduct(
+        input.existingProducts,
+        keyCategoryRule.targetProductId,
+      );
+      if (target) {
+        return {
+          productId: target.id,
+          productName: target.name,
+          normalizedKey: target.normalizedKey,
+          brand: target.brand,
+          categoryId: keyCategoryRule.targetCategoryId,
+          matchedExistingProduct: true,
+        };
+      }
+      const base = this.baseClassifier.classify(input);
+      return {
+        ...base,
+        categoryId: keyCategoryRule.targetCategoryId,
+      };
+    }
+
+    // 4. Fall back to deterministic / custom base classifier, then verify base normalizedKey against rules
+    const baseResult = this.baseClassifier.classify(input);
+
+    const postMergeRule = rules.find(
+      (r) =>
+        r.ruleType === "product_merge" &&
+        r.targetProductId !== null &&
+        (r.matchKey === baseResult.normalizedKey ||
+          r.extraMatchKeys.includes(baseResult.normalizedKey)),
+    );
+    if (postMergeRule) {
+      const target = findExistingProduct(
+        input.existingProducts,
+        postMergeRule.targetProductId,
+      );
+      if (target) {
+        return {
+          productId: target.id,
+          productName: target.name,
+          normalizedKey: target.normalizedKey,
+          brand: target.brand,
+          categoryId: resolveCategoryAliasRule(
+            rules,
+            normalizedTitle,
+            target.normalizedKey,
+            postMergeRule.targetCategoryId,
+            target.categoryId,
+            validCategoryIds,
+          ),
+          matchedExistingProduct: true,
+        };
+      }
+    }
+
+    const postCategoryId = resolveCategoryAliasRule(
+      rules,
+      normalizedTitle,
+      baseResult.normalizedKey,
+      null,
+      baseResult.categoryId,
+      validCategoryIds,
+    );
+    if (postCategoryId !== baseResult.categoryId) {
+      return {
+        ...baseResult,
+        categoryId: postCategoryId,
+      };
+    }
+
+    return baseResult;
+  }
+}

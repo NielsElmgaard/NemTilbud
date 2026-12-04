@@ -1,0 +1,628 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/client/App.js";
+import type {
+  AppSettingsDto,
+  CategoryDto,
+  ChainDto,
+  ClearShoppingListResponse,
+  CreateShoppingListEntryRequest,
+  NextWeekWarningDto,
+  OfferDto,
+  OffersResponse,
+  ProductOfferGroupDto,
+  ShoppingListEntryDto,
+  ShoppingListResponse,
+  SyncStatusResponse,
+  UpdateShoppingListEntryRequest,
+} from "../../src/shared/types.js";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const chainsFixture: ChainDto[] = [
+  {
+    id: "rema-1000",
+    name: "REMA 1000",
+    externalId: "rema-1000",
+    color: "#014693",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+  {
+    id: "netto",
+    name: "Netto",
+    externalId: "netto",
+    color: "#E5B800",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+  {
+    id: "lidl",
+    name: "Lidl",
+    externalId: "lidl",
+    color: "#0347A1",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+];
+
+const categoriesFixture: CategoryDto[] = [
+  {
+    id: "smoer-og-blandingsprodukter",
+    name: "Smør & blandingsprodukter",
+    sortOrder: 7,
+  },
+  { id: "kaffe-og-te", name: "Kaffe & te", sortOrder: 11 },
+  { id: "pasta-ris-og-korn", name: "Pasta, ris & korn", sortOrder: 13 },
+];
+
+const syncStatusFixture: SyncStatusResponse = {
+  lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+  isStale: false,
+  staleThresholdHours: 12,
+  chains: chainsFixture.map((c) => ({
+    chainId: c.id,
+    chainName: c.name,
+    chainColor: c.color,
+    lastSyncAt: "2026-11-30T10:00:00.000Z",
+    lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+    lastStatus: "success",
+    lastError: null,
+    circularsCount: 1,
+    offersCount: 4,
+  })),
+};
+
+const settingsFixture: AppSettingsDto = {
+  defaultChainIds: ["rema-1000", "netto", "lidl"],
+  includeNonFood: false,
+  tripPlanPriorityMode: "max_coverage_then_lowest_total",
+  tripPlanMaxChains: 2,
+  updatedAt: "2026-11-30T10:00:00.000Z",
+};
+
+const exactProductWarning: NextWeekWarningDto = {
+  kind: "product",
+  upcomingOfferId: "netto:w50:lurpak",
+  upcomingTitle: "LURPAK Smør 250 g",
+  upcomingProductId: "prod:lurpak-smoer",
+  upcomingProductName: "Lurpak Smør",
+  upcomingBrand: "Lurpak",
+  upcomingChainId: "netto",
+  upcomingChainName: "Netto",
+  upcomingChainColor: "#E5B800",
+  upcomingValidFrom: "2026-12-05T23:00:00.000Z",
+  upcomingValidTo: "2026-12-12T22:59:59.000Z",
+  upcomingTotalPrice: 11,
+  upcomingUnitPriceMin: 44,
+  upcomingUnitPriceMax: 44,
+  upcomingStandardUnit: "kg",
+  upcomingPackSizeDisplay: "250 g",
+  upcomingMinBuyQuantity: 1,
+  savingsPerUnit: 16,
+  savingsPercent: 26.7,
+};
+
+const softCategoryWarning: NextWeekWarningDto = {
+  kind: "category",
+  upcomingOfferId: "lidl:w50:gevalia",
+  upcomingTitle: "Gevalia mellemristet kaffe",
+  upcomingProductId: "prod:gevalia-kaffe",
+  upcomingProductName: "Gevalia Mellemristet Kaffe",
+  upcomingBrand: "Gevalia",
+  upcomingChainId: "lidl",
+  upcomingChainName: "Lidl",
+  upcomingChainColor: "#0347A1",
+  upcomingValidFrom: "2026-12-02T23:00:00.000Z",
+  upcomingValidTo: "2026-12-05T22:59:59.000Z",
+  upcomingTotalPrice: 30,
+  upcomingUnitPriceMin: 75,
+  upcomingUnitPriceMax: 75,
+  upcomingStandardUnit: "kg",
+  upcomingPackSizeDisplay: "400 g",
+  upcomingMinBuyQuantity: 1,
+  savingsPerUnit: 25,
+  savingsPercent: 25,
+};
+
+function makeOffer(
+  overrides: Partial<OfferDto> &
+    Pick<OfferDto, "id" | "chainId" | "chainName" | "title" | "totalPrice">,
+): OfferDto {
+  return {
+    chainColor: "#014693",
+    circularId: "fake:w49",
+    circularLabel: "Uge 49",
+    externalId: overrides.id,
+    description: null,
+    prePrice: null,
+    currency: "DKK",
+    imageUrl: null,
+    validFrom: "2026-11-28T23:00:00.000Z",
+    validTo: "2026-12-05T22:59:59.000Z",
+    isNonFood: false,
+    isUpcoming: false,
+    isExpired: false,
+    productId: "prod:generic",
+    productName: overrides.title,
+    brand: null,
+    categoryId: "smoer-og-blandingsprodukter",
+    categoryName: "Smør & blandingsprodukter",
+    unitPriceMin: null,
+    unitPriceMax: null,
+    standardUnit: null,
+    minBuyQuantity: 1,
+    packSizeDisplay: null,
+    nextWeekWarning: null,
+    ...overrides,
+  };
+}
+
+const nettoLurpak = makeOffer({
+  id: "netto:w49:lurpak",
+  chainId: "netto",
+  chainName: "Netto",
+  chainColor: "#E5B800",
+  title: "LURPAK Smør 250 g",
+  totalPrice: 13.5,
+  productId: "prod:lurpak-smoer",
+  productName: "Lurpak Smør",
+  brand: "Lurpak",
+  categoryId: "smoer-og-blandingsprodukter",
+  categoryName: "Smør & blandingsprodukter",
+  unitPriceMin: 54,
+  unitPriceMax: 54,
+  standardUnit: "kg",
+  packSizeDisplay: "250 g",
+  nextWeekWarning: exactProductWarning,
+});
+
+const remaLurpak = makeOffer({
+  id: "rema:w49:lurpak",
+  chainId: "rema-1000",
+  chainName: "REMA 1000",
+  chainColor: "#014693",
+  title: "Lurpak smør",
+  totalPrice: 12,
+  productId: "prod:lurpak-smoer",
+  productName: "Lurpak Smør",
+  brand: "Lurpak",
+  categoryId: "smoer-og-blandingsprodukter",
+  categoryName: "Smør & blandingsprodukter",
+  unitPriceMin: 60,
+  unitPriceMax: 60,
+  standardUnit: "kg",
+  packSizeDisplay: "200 g",
+  nextWeekWarning: exactProductWarning,
+});
+
+const remaMerrild = makeOffer({
+  id: "rema:w49:merrild",
+  chainId: "rema-1000",
+  chainName: "REMA 1000",
+  chainColor: "#014693",
+  title: "Merrild Mellemristet Kaffe",
+  totalPrice: 40,
+  productId: "prod:merrild-kaffe",
+  productName: "Merrild Mellemristet Kaffe",
+  brand: "Merrild",
+  categoryId: "kaffe-og-te",
+  categoryName: "Kaffe & te",
+  unitPriceMin: 100,
+  unitPriceMax: 100,
+  standardUnit: "kg",
+  packSizeDisplay: "400 g",
+  nextWeekWarning: softCategoryWarning,
+});
+
+const lidlPasta = makeOffer({
+  id: "lidl:w49:pasta",
+  chainId: "lidl",
+  chainName: "Lidl",
+  chainColor: "#0347A1",
+  title: "Barilla Pasta",
+  totalPrice: 30,
+  productId: "prod:barilla-pasta",
+  productName: "Barilla Pasta",
+  brand: "Barilla",
+  categoryId: "pasta-ris-og-korn",
+  categoryName: "Pasta, ris & korn",
+  unitPriceMin: 20,
+  unitPriceMax: 20,
+  standardUnit: "kg",
+  minBuyQuantity: 3,
+  packSizeDisplay: "3 x 500 g",
+  nextWeekWarning: null,
+});
+
+const allOffersFixture = [nettoLurpak, remaLurpak, remaMerrild, lidlPasta];
+
+const groupsFixture: ProductOfferGroupDto[] = [
+  {
+    productId: "prod:lurpak-smoer",
+    productName: "Lurpak Smør",
+    brand: "Lurpak",
+    categoryId: "smoer-og-blandingsprodukter",
+    categoryName: "Smør & blandingsprodukter",
+    categorySortOrder: 7,
+    bestOffer: nettoLurpak,
+    alternativeOffers: [remaLurpak],
+    offerCount: 2,
+    chainCount: 2,
+    nextWeekWarning: exactProductWarning,
+  },
+  {
+    productId: "prod:merrild-kaffe",
+    productName: "Merrild Mellemristet Kaffe",
+    brand: "Merrild",
+    categoryId: "kaffe-og-te",
+    categoryName: "Kaffe & te",
+    categorySortOrder: 11,
+    bestOffer: remaMerrild,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+    nextWeekWarning: softCategoryWarning,
+  },
+  {
+    productId: "prod:barilla-pasta",
+    productName: "Barilla Pasta",
+    brand: "Barilla",
+    categoryId: "pasta-ris-og-korn",
+    categoryName: "Pasta, ris & korn",
+    categorySortOrder: 13,
+    bestOffer: lidlPasta,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+    nextWeekWarning: null,
+  },
+];
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function createStatefulStubFetch() {
+  let nextId = 1;
+  let entries: ShoppingListEntryDto[] = [];
+
+  function buildListResponse(): ShoppingListResponse {
+    const sorted = [...entries].sort((a, b) => {
+      if (a.checked !== b.checked) {
+        return a.checked ? 1 : -1;
+      }
+      return a.id - b.id;
+    });
+    return {
+      entries: sorted,
+      summary: {
+        totalEntries: sorted.length,
+        uncheckedEntries: sorted.filter((e) => !e.checked).length,
+        checkedEntries: sorted.filter((e) => e.checked).length,
+        offerEntries: sorted.filter((e) => e.kind === "offer").length,
+        freeTextEntries: sorted.filter((e) => e.kind === "free_text").length,
+        warningCount: sorted.filter((e) => e.nextWeekWarning !== null).length,
+      },
+    };
+  }
+
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl = typeof input === "string" ? input : input.toString();
+    const url = new URL(rawUrl, "http://localhost");
+    const method = (init?.method ?? "GET").toUpperCase();
+
+    if (url.pathname === "/api/chains") {
+      return jsonResponse({ chains: chainsFixture });
+    }
+    if (url.pathname === "/api/categories") {
+      return jsonResponse({ categories: categoriesFixture });
+    }
+    if (url.pathname === "/api/settings") {
+      return jsonResponse(settingsFixture);
+    }
+    if (url.pathname === "/api/sync/status") {
+      return jsonResponse(syncStatusFixture);
+    }
+    if (url.pathname === "/api/offers") {
+      const response: OffersResponse = {
+        groups: groupsFixture,
+        offers: allOffersFixture,
+        meta: {
+          window: "current",
+          sort: "category",
+          totalGroups: groupsFixture.length,
+          totalOffers: allOffersFixture.length,
+        },
+      };
+      return jsonResponse(response);
+    }
+
+    if (url.pathname === "/api/shopping-list" && method === "GET") {
+      return jsonResponse(buildListResponse());
+    }
+
+    if (url.pathname === "/api/shopping-list" && method === "POST") {
+      const body = JSON.parse(
+        String(init?.body ?? "{}"),
+      ) as CreateShoppingListEntryRequest;
+      const nowIso = "2026-11-30T10:05:00.000Z";
+
+      if (body.kind === "offer") {
+        const offer = allOffersFixture.find((o) => o.id === body.selectedOfferId);
+        if (!offer) {
+          return jsonResponse({ error: "Not found" }, 404);
+        }
+        const existing = entries.find(
+          (e) =>
+            e.kind === "offer" &&
+            !e.checked &&
+            e.selectedOfferId === offer.id,
+        );
+        if (existing) {
+          existing.quantity += body.quantity ?? 1;
+          existing.updatedAt = nowIso;
+          return jsonResponse(existing, 200);
+        }
+        const created: ShoppingListEntryDto = {
+          id: nextId++,
+          kind: "offer",
+          label: offer.title,
+          quantity: body.quantity ?? 1,
+          checked: false,
+          selectedOfferId: offer.id,
+          productId: offer.productId,
+          productName: offer.productName,
+          brand: offer.brand,
+          categoryId: offer.categoryId,
+          categoryName: offer.categoryName,
+          selectedOffer: {
+            id: offer.id,
+            chainId: offer.chainId,
+            chainName: offer.chainName,
+            chainColor: offer.chainColor,
+            title: offer.title,
+            description: offer.description,
+            totalPrice: offer.totalPrice,
+            currency: offer.currency,
+            validFrom: offer.validFrom,
+            validTo: offer.validTo,
+            isNonFood: offer.isNonFood,
+            isUpcoming: offer.isUpcoming,
+            isExpired: offer.isExpired,
+            unitPriceMin: offer.unitPriceMin,
+            unitPriceMax: offer.unitPriceMax,
+            standardUnit: offer.standardUnit,
+            minBuyQuantity: offer.minBuyQuantity,
+            packSizeDisplay: offer.packSizeDisplay,
+          },
+          nextWeekWarning: offer.nextWeekWarning ?? null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        entries.push(created);
+        return jsonResponse(created, 201);
+      }
+
+      const created: ShoppingListEntryDto = {
+        id: nextId++,
+        kind: "free_text",
+        label: body.label.trim(),
+        quantity: body.quantity ?? 1,
+        checked: false,
+        selectedOfferId: null,
+        productId: null,
+        productName: null,
+        brand: null,
+        categoryId: null,
+        categoryName: null,
+        selectedOffer: null,
+        nextWeekWarning: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      entries.push(created);
+      return jsonResponse(created, 201);
+    }
+
+    const itemMatch = /^\/api\/shopping-list\/(\d+)$/.exec(url.pathname);
+    if (itemMatch) {
+      const id = Number(itemMatch[1]);
+      const index = entries.findIndex((e) => e.id === id);
+      if (index === -1) {
+        return jsonResponse({ error: "Not found" }, 404);
+      }
+      if (method === "PATCH") {
+        const patch = JSON.parse(
+          String(init?.body ?? "{}"),
+        ) as UpdateShoppingListEntryRequest;
+        const current = entries[index]!;
+        const updated: ShoppingListEntryDto = {
+          ...current,
+          quantity: patch.quantity ?? current.quantity,
+          checked: patch.checked ?? current.checked,
+          label: patch.label ?? current.label,
+        };
+        entries[index] = updated;
+        return jsonResponse(updated);
+      }
+      if (method === "DELETE") {
+        entries.splice(index, 1);
+        return jsonResponse({ deleted: true, id });
+      }
+    }
+
+    if (url.pathname === "/api/shopping-list" && method === "DELETE") {
+      const scope = url.searchParams.get("scope");
+      const before = entries.length;
+      if (scope === "checked") {
+        entries = entries.filter((e) => !e.checked);
+        return jsonResponse({
+          deletedCount: before - entries.length,
+          scope: "checked",
+        } satisfies ClearShoppingListResponse);
+      }
+      if (scope === "all") {
+        entries = [];
+        return jsonResponse({
+          deletedCount: before,
+          scope: "all",
+        } satisfies ClearShoppingListResponse);
+      }
+      return jsonResponse({ error: "Invalid scope" }, 400);
+    }
+
+    return jsonResponse({ error: "Not found" }, 404);
+  }) as unknown as typeof fetch;
+
+  return { fetchImpl };
+}
+
+describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
+  it("adds clicked Offers (including competing Chain alternatives & multi-buy) and free-text entries, manages quantities/checked/delete/clear, and surfaces Next-Week Warnings", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = createStatefulStubFetch();
+
+    render(<App fetchImpl={fetchImpl} />);
+
+    // 1. Add competing REMA 1000 Lurpak alternative Offer (not Netto bestOffer) from unified view
+    const lurpakHeading = await screen.findByRole("heading", {
+      name: "Lurpak Smør",
+    });
+    const lurpakCard = lurpakHeading.closest("article")!;
+    await user.click(
+      within(lurpakCard).getByRole("button", { name: /1 andet tilbud/i }),
+    );
+    const altList = within(lurpakCard).getByRole("list");
+    await user.click(
+      within(altList).getByRole("button", { name: /tilføj.*indkøbsliste/i }),
+    );
+
+    // 2. Add Merrild coffee (which carries a soft Category Next-Week Warning)
+    const merrildCard = screen
+      .getByRole("heading", { name: "Merrild Mellemristet Kaffe" })
+      .closest("article")!;
+    await user.click(
+      within(merrildCard).getByRole("button", { name: /tilføj.*indkøbsliste/i }),
+    );
+
+    // 3. Add Barilla Pasta (multi-buy Min. 3 stk.)
+    const pastaCard = screen
+      .getByRole("heading", { name: "Barilla Pasta" })
+      .closest("article")!;
+    await user.click(
+      within(pastaCard).getByRole("button", { name: /tilføj.*indkøbsliste/i }),
+    );
+
+    // Switch to Shopping List tab (shows unchecked count badge "3")
+    const shoppingListTab = screen.getByRole("tab", {
+      name: /indkøbsliste/i,
+    });
+    await waitFor(() => {
+      expect(within(shoppingListTab).getByText("3")).toBeInTheDocument();
+    });
+    await user.click(shoppingListTab);
+
+    // Verify Shopping List heading and clicked REMA 1000 Offer details (NOT Netto!)
+    expect(
+      await screen.findByRole("heading", { name: /indkøbsliste/i }),
+    ).toBeInTheDocument();
+
+    const lurpakRow = screen.getByText("Lurpak smør").closest("li")!;
+    expect(within(lurpakRow).getByText("REMA 1000")).toBeInTheDocument();
+    expect(within(lurpakRow).getByText("12 kr.")).toBeInTheDocument();
+    expect(within(lurpakRow).getByText("60,00 kr/kg")).toBeInTheDocument();
+
+    // Exact-Product Next-Week Warning is surfaced directly on the Shopping List entry
+    const productWarningBtn = within(lurpakRow).getByRole("button", {
+      name: /vent.*billigere/i,
+    });
+    expect(productWarningBtn).toHaveAttribute("data-warning-kind", "product");
+    await user.click(productWarningBtn);
+    expect(within(lurpakRow).getByText("Netto")).toBeInTheDocument();
+    expect(within(lurpakRow).getByText(/44,00 kr\/kg/i)).toBeInTheDocument();
+
+    // Soft Category Next-Week Warning is surfaced directly on Merrild entry
+    const merrildRow = screen
+      .getByText("Merrild Mellemristet Kaffe")
+      .closest("li")!;
+    const categoryWarningBtn = within(merrildRow).getByRole("button", {
+      name: /billigere i kategorien/i,
+    });
+    expect(categoryWarningBtn).toHaveAttribute("data-warning-kind", "category");
+
+    // Multi-buy badge shown on Barilla Pasta entry
+    const pastaRow = screen.getByText("Barilla Pasta").closest("li")!;
+    expect(within(pastaRow).getByText("Lidl")).toBeInTheDocument();
+    expect(within(pastaRow).getByText("Min. 3 stk.")).toBeInTheDocument();
+
+    // 4. Add free-text non-offer entry ("bagepapir")
+    const freeTextInput = screen.getByLabelText(/tilføj fritekst/i);
+    await user.type(freeTextInput, "bagepapir");
+    await user.click(screen.getByRole("button", { name: /^tilføj$/i }));
+
+    expect(await screen.findByText("bagepapir")).toBeInTheDocument();
+    const bakingPaperRow = screen.getByText("bagepapir").closest("li")!;
+    expect(within(bakingPaperRow).getByText("Fritekst")).toBeInTheDocument();
+
+    // 5. Adjust quantity: increment Lurpak from 1 -> 2, decrement back to 1 (and disabled at 1)
+    const decreaseLurpak = within(lurpakRow).getByRole("button", {
+      name: /mindsk antal/i,
+    });
+    expect(decreaseLurpak).toBeDisabled();
+    const increaseLurpak = within(lurpakRow).getByRole("button", {
+      name: /øg antal/i,
+    });
+    await user.click(increaseLurpak);
+    await waitFor(() => {
+      expect(within(lurpakRow).getByText("2 stk.")).toBeInTheDocument();
+    });
+    expect(decreaseLurpak).toBeEnabled();
+    await user.click(decreaseLurpak);
+    await waitFor(() => {
+      expect(within(lurpakRow).getByText("1 stk.")).toBeInTheDocument();
+    });
+
+    // 6. Toggle checked state on "bagepapir", delete "Barilla Pasta", clear checked, then clear all
+    const bakingPaperCheckbox = within(bakingPaperRow).getByRole("checkbox");
+    await user.click(bakingPaperCheckbox);
+    await waitFor(() => {
+      expect(
+        within(screen.getByText("bagepapir").closest("li")!).getByRole(
+          "checkbox",
+        ),
+      ).toBeChecked();
+    });
+
+    await user.click(
+      within(pastaRow).getByRole("button", { name: /fjern/i }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("Barilla Pasta")).not.toBeInTheDocument();
+    });
+
+    // Clear checked -> removes "bagepapir", keeps Lurpak + Merrild
+    await user.click(screen.getByRole("button", { name: /ryd afkrydsede/i }));
+    await waitFor(() => {
+      expect(screen.queryByText("bagepapir")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Lurpak smør")).toBeInTheDocument();
+    expect(screen.getByText("Merrild Mellemristet Kaffe")).toBeInTheDocument();
+
+    // Clear all -> empties entire Shopping List
+    await user.click(screen.getByRole("button", { name: /ryd alle/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/din indkøbsliste er tom/i),
+      ).toBeInTheDocument();
+    });
+  });
+});

@@ -1,0 +1,598 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/client/App.js";
+import type {
+  AppSettingsDto,
+  CategoryDto,
+  ChainDto,
+  OfferDto,
+  OffersResponse,
+  PriceVerdictDto,
+  ProductOfferGroupDto,
+  ProductPriceHistoryResponse,
+  SyncStatusResponse,
+} from "../../src/shared/types.js";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const chainsFixture: ChainDto[] = [
+  {
+    id: "rema-1000",
+    name: "REMA 1000",
+    externalId: "rema-1000",
+    color: "#014693",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+  {
+    id: "netto",
+    name: "Netto",
+    externalId: "netto",
+    color: "#E5B800",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+  {
+    id: "lidl",
+    name: "Lidl",
+    externalId: "lidl",
+    color: "#0347A1",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+];
+
+const categoriesFixture: CategoryDto[] = [
+  { id: "broed-og-bagvaerk", name: "Brød & bagværk", sortOrder: 2 },
+  {
+    id: "smoer-og-blandingsprodukter",
+    name: "Smør & blandingsprodukter",
+    sortOrder: 7,
+  },
+  { id: "kaffe-og-te", name: "Kaffe & te", sortOrder: 11 },
+];
+
+const syncStatusFixture: SyncStatusResponse = {
+  lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+  isStale: false,
+  staleThresholdHours: 12,
+  chains: chainsFixture.map((c) => ({
+    chainId: c.id,
+    chainName: c.name,
+    chainColor: c.color,
+    lastSyncAt: "2026-11-30T10:00:00.000Z",
+    lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+    lastStatus: "success",
+    lastError: null,
+    circularsCount: 1,
+    offersCount: 5,
+  })),
+};
+
+const defaultSettings: AppSettingsDto = {
+  defaultChainIds: ["rema-1000", "netto", "lidl"],
+  includeNonFood: false,
+  tripPlanPriorityMode: "max_coverage_then_lowest_total",
+  tripPlanMaxChains: 2,
+  updatedAt: "2026-11-30T10:00:00.000Z",
+};
+
+function makeOffer(
+  overrides: Partial<OfferDto> &
+    Pick<OfferDto, "id" | "chainId" | "chainName" | "title" | "totalPrice">,
+): OfferDto {
+  return {
+    chainColor: "#014693",
+    circularId: "fake:w49",
+    circularLabel: "Uge 49",
+    externalId: overrides.id,
+    description: null,
+    prePrice: null,
+    currency: "DKK",
+    imageUrl: null,
+    validFrom: "2026-11-28T23:00:00.000Z",
+    validTo: "2026-12-05T22:59:59.000Z",
+    isNonFood: false,
+    isUpcoming: false,
+    isExpired: false,
+    productId: "prod:generic",
+    productName: overrides.title,
+    brand: null,
+    categoryId: "smoer-og-blandingsprodukter",
+    categoryName: "Smør & blandingsprodukter",
+    unitPriceMin: 50,
+    unitPriceMax: 50,
+    standardUnit: "kg",
+    minBuyQuantity: 1,
+    packSizeDisplay: "200 g",
+    priceVerdict: null,
+    ...overrides,
+  };
+}
+
+const greatVerdict: PriceVerdictDto = {
+  status: "great",
+  standardUnit: "kg",
+  currentUnitPrice: 50,
+  medianUnitPrice: 65,
+  minUnitPrice: 50,
+  maxUnitPrice: 80,
+  deltaAbsolute: -15,
+  deltaPercent: -23.1,
+  dataPointCount: 4,
+  minimumDataPoints: 3,
+};
+
+const highVerdict: PriceVerdictDto = {
+  status: "high",
+  standardUnit: "kg",
+  currentUnitPrice: 26,
+  medianUnitPrice: 22,
+  minUnitPrice: 18,
+  maxUnitPrice: 26,
+  deltaAbsolute: 4,
+  deltaPercent: 18.2,
+  dataPointCount: 3,
+  minimumDataPoints: 3,
+};
+
+const neutralVerdict: PriceVerdictDto = {
+  status: "insufficient_history",
+  standardUnit: "kg",
+  currentUnitPrice: 90,
+  medianUnitPrice: null,
+  minUnitPrice: null,
+  maxUnitPrice: null,
+  deltaAbsolute: null,
+  deltaPercent: null,
+  dataPointCount: 2,
+  minimumDataPoints: 3,
+};
+
+const lurpakOffer = makeOffer({
+  id: "rema-lurpak",
+  chainId: "rema-1000",
+  chainName: "REMA 1000",
+  chainColor: "#014693",
+  title: "Lurpak Smør",
+  totalPrice: 10,
+  productId: "prod:lurpak-smoer",
+  productName: "Lurpak Smør",
+  brand: "Lurpak",
+  categoryId: "smoer-og-blandingsprodukter",
+  categoryName: "Smør & blandingsprodukter",
+  unitPriceMin: 50,
+  unitPriceMax: 50,
+  standardUnit: "kg",
+  packSizeDisplay: "200 g",
+  priceVerdict: greatVerdict,
+});
+
+const kohbergOffer = makeOffer({
+  id: "netto-kohberg",
+  chainId: "netto",
+  chainName: "Netto",
+  chainColor: "#E5B800",
+  title: "Kohberg Rugbrød",
+  totalPrice: 13,
+  productId: "prod:kohberg-rugbroed",
+  productName: "Kohberg Rugbrød",
+  brand: "Kohberg",
+  categoryId: "broed-og-bagvaerk",
+  categoryName: "Brød & bagværk",
+  unitPriceMin: 26,
+  unitPriceMax: 26,
+  standardUnit: "kg",
+  packSizeDisplay: "500 g",
+  priceVerdict: highVerdict,
+});
+
+const merrildOffer = makeOffer({
+  id: "lidl-merrild",
+  chainId: "lidl",
+  chainName: "Lidl",
+  chainColor: "#0347A1",
+  title: "Merrild Kaffe",
+  totalPrice: 36,
+  productId: "prod:merrild-kaffe",
+  productName: "Merrild Kaffe",
+  brand: "Merrild",
+  categoryId: "kaffe-og-te",
+  categoryName: "Kaffe & te",
+  unitPriceMin: 90,
+  unitPriceMax: 90,
+  standardUnit: "kg",
+  packSizeDisplay: "400 g",
+  priceVerdict: neutralVerdict,
+});
+
+const allGroups: ProductOfferGroupDto[] = [
+  {
+    productId: "prod:kohberg-rugbroed",
+    productName: "Kohberg Rugbrød",
+    brand: "Kohberg",
+    categoryId: "broed-og-bagvaerk",
+    categoryName: "Brød & bagværk",
+    categorySortOrder: 2,
+    bestOffer: kohbergOffer,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+    priceVerdict: highVerdict,
+  },
+  {
+    productId: "prod:lurpak-smoer",
+    productName: "Lurpak Smør",
+    brand: "Lurpak",
+    categoryId: "smoer-og-blandingsprodukter",
+    categoryName: "Smør & blandingsprodukter",
+    categorySortOrder: 7,
+    bestOffer: lurpakOffer,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+    priceVerdict: greatVerdict,
+  },
+  {
+    productId: "prod:merrild-kaffe",
+    productName: "Merrild Kaffe",
+    brand: "Merrild",
+    categoryId: "kaffe-og-te",
+    categoryName: "Kaffe & te",
+    categorySortOrder: 11,
+    bestOffer: merrildOffer,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+    priceVerdict: neutralVerdict,
+  },
+];
+
+export const lurpakHistoryFixture: ProductPriceHistoryResponse = {
+  productId: "prod:lurpak-smoer",
+  productName: "Lurpak Smør",
+  brand: "Lurpak",
+  categoryId: "smoer-og-blandingsprodukter",
+  categoryName: "Smør & blandingsprodukter",
+  summary: {
+    standardUnit: "kg",
+    medianUnitPrice: 65,
+    minUnitPrice: 50,
+    maxUnitPrice: 80,
+    dataPointCount: 4,
+    minimumDataPoints: 3,
+    hasSufficientHistory: true,
+    windowStart: "2025-11-30T10:00:00.000Z",
+    windowEnd: "2026-11-30T10:00:00.000Z",
+  },
+  points: [
+    {
+      offerId: "o1",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      circularId: "c1",
+      circularLabel: "Uge 7",
+      title: "Lurpak Smør",
+      totalPrice: 12,
+      unitPrice: 60,
+      unitPriceMin: 60,
+      unitPriceMax: 60,
+      standardUnit: "kg",
+      packSizeDisplay: "200 g",
+      minBuyQuantity: 1,
+      validFrom: "2026-02-08T00:00:00.000Z",
+      validTo: "2026-02-15T23:59:59.000Z",
+      isUpcoming: false,
+      isExpired: true,
+      withinRolling12Months: true,
+    },
+    {
+      offerId: "o2",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      circularId: "c2",
+      circularLabel: "Uge 24",
+      title: "Lurpak Smør 250 g",
+      totalPrice: 20,
+      unitPrice: 80,
+      unitPriceMin: 80,
+      unitPriceMax: 80,
+      standardUnit: "kg",
+      packSizeDisplay: "250 g",
+      minBuyQuantity: 1,
+      validFrom: "2026-06-08T00:00:00.000Z",
+      validTo: "2026-06-15T23:59:59.000Z",
+      isUpcoming: false,
+      isExpired: true,
+      withinRolling12Months: true,
+    },
+    {
+      offerId: "o3",
+      chainId: "lidl",
+      chainName: "Lidl",
+      chainColor: "#0347A1",
+      circularId: "c3",
+      circularLabel: "Uge 36",
+      title: "Lurpak Smør",
+      totalPrice: 14,
+      unitPrice: 70,
+      unitPriceMin: 70,
+      unitPriceMax: 70,
+      standardUnit: "kg",
+      packSizeDisplay: "200 g",
+      minBuyQuantity: 1,
+      validFrom: "2026-09-06T00:00:00.000Z",
+      validTo: "2026-09-13T23:59:59.000Z",
+      isUpcoming: false,
+      isExpired: true,
+      withinRolling12Months: true,
+    },
+    {
+      offerId: "o4",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      circularId: "c4",
+      circularLabel: "Uge 49",
+      title: "Lurpak Smør",
+      totalPrice: 10,
+      unitPrice: 50,
+      unitPriceMin: 50,
+      unitPriceMax: 50,
+      standardUnit: "kg",
+      packSizeDisplay: "200 g",
+      minBuyQuantity: 1,
+      validFrom: "2026-11-28T00:00:00.000Z",
+      validTo: "2026-12-05T23:59:59.000Z",
+      isUpcoming: false,
+      isExpired: false,
+      withinRolling12Months: true,
+    },
+  ],
+};
+
+function jsonResponse(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () => {
+  it("renders Price Verdicts (delta vs median and neutral < 3 state), filters with 'Kun gode tilbud', and sorts by 'Bedste prisvurdering'", async () => {
+    const user = userEvent.setup();
+    const offerRequests: string[] = [];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(defaultSettings);
+      if (url.startsWith("/api/offers")) {
+        offerRequests.push(url);
+        const parsed = new URL(url, "http://localhost");
+        const goodOnly = parsed.searchParams.get("goodOffersOnly") === "true";
+        const sort = parsed.searchParams.get("sort") ?? "category";
+        let groups = goodOnly
+          ? allGroups.filter(
+              (g) =>
+                g.priceVerdict?.status === "great" ||
+                g.priceVerdict?.status === "good",
+            )
+          : [...allGroups];
+
+        if (sort === "price_verdict") {
+          groups = [...groups].sort((a, b) => {
+            const da = a.priceVerdict?.deltaPercent ?? Infinity;
+            const db = b.priceVerdict?.deltaPercent ?? Infinity;
+            return da - db;
+          });
+        }
+
+        const response: OffersResponse = {
+          groups,
+          offers: groups.map((g) => g.bestOffer),
+          meta: {
+            window: "current",
+            sort: sort as OffersResponse["meta"]["sort"],
+            goodOffersOnly: goodOnly,
+            totalGroups: groups.length,
+            totalOffers: groups.length,
+          },
+        };
+        return jsonResponse(response);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    // Cards display Price Verdict badges with +/- delta vs median & neutral insufficient-history state
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+    expect(screen.getByText(/-23,1%.*median/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+18,2%.*median/i)).toBeInTheDocument();
+    expect(screen.getByText(/For få prisdata/i)).toBeInTheDocument();
+
+    // Toggle "Kun gode tilbud"
+    const goodOffersToggle = screen.getByLabelText("Kun gode tilbud");
+    await user.click(goodOffersToggle);
+
+    await waitFor(() => {
+      expect(
+        offerRequests.some((u) => u.includes("goodOffersOnly=true")),
+      ).toBe(true);
+    });
+    expect(screen.getByText("Lurpak Smør")).toBeInTheDocument();
+    expect(screen.queryByText("Kohberg Rugbrød")).not.toBeInTheDocument();
+    expect(screen.queryByText("Merrild Kaffe")).not.toBeInTheDocument();
+
+    // Turn off "Kun gode tilbud" and sort by "Bedste prisvurdering"
+    await user.click(goodOffersToggle);
+    await user.selectOptions(
+      screen.getByLabelText("Sortér efter"),
+      "price_verdict",
+    );
+
+    await waitFor(() => {
+      expect(
+        offerRequests.some((u) => u.includes("sort=price_verdict")),
+      ).toBe(true);
+    });
+    expect(await screen.findByText("Merrild Kaffe")).toBeInTheDocument();
+  });
+
+  it("opens Product detail modal showing interactive SVG Price History chart, 12-month median/min/max callouts, and Chain/date point details", async () => {
+    const user = userEvent.setup();
+    const historyRequests: string[] = [];
+
+    const merrildHistoryFixture: ProductPriceHistoryResponse = {
+      productId: "prod:merrild-kaffe",
+      productName: "Merrild Kaffe",
+      brand: "Merrild",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+      summary: {
+        standardUnit: "kg",
+        medianUnitPrice: 90,
+        minUnitPrice: 85,
+        maxUnitPrice: 95,
+        dataPointCount: 2,
+        minimumDataPoints: 3,
+        hasSufficientHistory: false,
+        windowStart: "2025-11-30T10:00:00.000Z",
+        windowEnd: "2026-11-30T10:00:00.000Z",
+      },
+      points: [
+        {
+          offerId: "m1",
+          chainId: "lidl",
+          chainName: "Lidl",
+          chainColor: "#0347A1",
+          circularId: "c1",
+          circularLabel: "Uge 40",
+          title: "Merrild Kaffe",
+          totalPrice: 34,
+          unitPrice: 85,
+          unitPriceMin: 85,
+          unitPriceMax: 85,
+          standardUnit: "kg",
+          packSizeDisplay: "400 g",
+          minBuyQuantity: 1,
+          validFrom: "2026-10-01T00:00:00.000Z",
+          validTo: "2026-10-08T23:59:59.000Z",
+          isUpcoming: false,
+          isExpired: true,
+          withinRolling12Months: true,
+        },
+        {
+          offerId: "m2",
+          chainId: "rema-1000",
+          chainName: "REMA 1000",
+          chainColor: "#014693",
+          circularId: "c2",
+          circularLabel: "Uge 49",
+          title: "Merrild Kaffe",
+          totalPrice: 38,
+          unitPrice: 95,
+          unitPriceMin: 95,
+          unitPriceMax: 95,
+          standardUnit: "kg",
+          packSizeDisplay: "400 g",
+          minBuyQuantity: 1,
+          validFrom: "2026-11-28T00:00:00.000Z",
+          validTo: "2026-12-05T23:59:59.000Z",
+          isUpcoming: false,
+          isExpired: false,
+          withinRolling12Months: true,
+        },
+      ],
+    };
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(defaultSettings);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: allGroups,
+          offers: allGroups.map((g) => g.bestOffer),
+          meta: {
+            window: "current",
+            sort: "category",
+            goodOffersOnly: false,
+            totalGroups: allGroups.length,
+            totalOffers: allGroups.length,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.includes("/api/products/") && url.endsWith("/history")) {
+        historyRequests.push(url);
+        if (url.includes("lurpak")) {
+          return jsonResponse(lurpakHistoryFixture);
+        }
+        if (url.includes("merrild")) {
+          return jsonResponse(merrildHistoryFixture);
+        }
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+
+    // Open Product detail / Price History modal for Lurpak Smør
+    const historyBtn = screen.getByRole("button", {
+      name: /Prishistorik for Lurpak Smør/i,
+    });
+    await user.click(historyBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
+    expect(dialog).toBeInTheDocument();
+    expect(historyRequests).toHaveLength(1);
+
+    // 12-month median, lowest, and highest callouts rendered inside dialog
+    expect(await screen.findByText("12 mdr. median")).toBeInTheDocument();
+    expect(screen.getByText("65,00 kr/kg")).toBeInTheDocument();
+    expect(screen.getByText("Laveste (12 mdr.)")).toBeInTheDocument();
+    expect(screen.getAllByText("50,00 kr/kg").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Højeste (12 mdr.)")).toBeInTheDocument();
+    expect(screen.getAllByText("80,00 kr/kg").length).toBeGreaterThanOrEqual(1);
+
+    // Interactive SVG chart with focusable/clickable points
+    const nettoPoint = screen.getByRole("button", {
+      name: /Netto.*80,00 kr\/kg/i,
+    });
+    await user.hover(nettoPoint);
+    // Tooltip / active point detail shows Chain, Unit Price, total price
+    const tooltip = screen.getByTestId("price-history-tooltip");
+    expect(tooltip).toHaveTextContent("Netto");
+    expect(tooltip).toHaveTextContent("80,00 kr/kg");
+    expect(tooltip).toHaveTextContent("20 kr.");
+
+    // Close modal
+    await user.click(screen.getByRole("button", { name: "Luk" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Open modal for Merrild Kaffe (< 3 points) -> shows neutral insufficient-history notice
+    await user.click(
+      screen.getByRole("button", { name: /Prishistorik for Merrild Kaffe/i }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: /Merrild Kaffe/i }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/mindst 3.*målinger/i),
+    ).toBeInTheDocument();
+  });
+});

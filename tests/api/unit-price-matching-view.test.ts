@@ -1,0 +1,1229 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../../src/server/app.js";
+import { createDatabase } from "../../src/server/db/client.js";
+import type {
+  CircularDataSource,
+  ExternalCircular,
+  ExternalOffer,
+} from "../../src/server/ingestion/circular-data-source.js";
+import {
+  DeterministicOfferClassifier,
+  type OfferClassifier,
+} from "../../src/server/matching/offer-classifier.js";
+
+function createFakeDataSource(
+  circularsByChain: Record<string, ExternalCircular[]>,
+  offersByCircular: Record<string, ExternalOffer[]>,
+): CircularDataSource {
+  return {
+    sourceName: "fake",
+    async fetchCirculars(chainExternalIds: string[]) {
+      const result: ExternalCircular[] = [];
+      for (const chainExternalId of chainExternalIds) {
+        result.push(...(circularsByChain[chainExternalId] ?? []));
+      }
+      return result;
+    },
+    async fetchOffers(circularExternalId: string) {
+      return offersByCircular[circularExternalId] ?? [];
+    },
+  };
+}
+
+describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
+  it("persists default active Chains and non-food preference via GET/PATCH /api/settings", async () => {
+    const db = createDatabase(":memory:");
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource({}, {}),
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const initialRes = await app.request("/api/settings");
+    expect(initialRes.status).toBe(200);
+    const initialBody = (await initialRes.json()) as {
+      defaultChainIds: string[];
+      includeNonFood: boolean;
+      tripPlanPriorityMode: string;
+      tripPlanMaxChains: number;
+    };
+
+    expect(initialBody.defaultChainIds).toEqual([
+      "rema-1000",
+      "netto",
+      "lidl",
+      "meny",
+      "365discount",
+    ]);
+    expect(initialBody.includeNonFood).toBe(false);
+
+    const patchRes = await app.request("/api/settings", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        defaultChainIds: ["rema-1000", "netto"],
+        includeNonFood: true,
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patchedBody = (await patchRes.json()) as {
+      defaultChainIds: string[];
+      includeNonFood: boolean;
+    };
+    expect(patchedBody.defaultChainIds).toEqual(["rema-1000", "netto"]);
+    expect(patchedBody.includeNonFood).toBe(true);
+
+    // Verify persisted on subsequent GET
+    const persistedRes = await app.request("/api/settings");
+    expect(persistedRes.status).toBe(200);
+    const persistedBody = (await persistedRes.json()) as {
+      defaultChainIds: string[];
+      includeNonFood: boolean;
+    };
+    expect(persistedBody.defaultChainIds).toEqual(["rema-1000", "netto"]);
+    expect(persistedBody.includeNonFood).toBe(true);
+
+    // Rejects unknown chain IDs
+    const invalidRes = await app.request("/api/settings", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        defaultChainIds: ["unknown-chain"],
+      }),
+    });
+    expect(invalidRes.status).toBe(400);
+
+    // Rejects empty defaultChainIds
+    const emptyRes = await app.request("/api/settings", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        defaultChainIds: [],
+      }),
+    });
+    expect(emptyRes.status).toBe(400);
+
+    db.close();
+  });
+
+  it("idempotently upgrades an existing pre-#3 SQLite file database with new tables and offer columns", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemtilbud-upgrade-"));
+    const tmpPath = path.join(tmpDir, "legacy.db");
+    try {
+      const legacySqlite = new Database(tmpPath);
+    legacySqlite.exec(`
+      CREATE TABLE chains (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        external_id TEXT NOT NULL UNIQUE,
+        color TEXT NOT NULL,
+        logo_url TEXT,
+        is_active_by_default INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE circulars (
+        id TEXT PRIMARY KEY,
+        chain_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        external_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT NOT NULL,
+        published_at TEXT,
+        is_non_food INTEGER NOT NULL DEFAULT 0,
+        offer_count INTEGER NOT NULL DEFAULT 0,
+        raw_snapshot TEXT NOT NULL,
+        first_synced_at TEXT NOT NULL,
+        last_synced_at TEXT NOT NULL
+      );
+      CREATE TABLE offers (
+        id TEXT PRIMARY KEY,
+        chain_id TEXT NOT NULL,
+        circular_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        external_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        total_price REAL NOT NULL,
+        pre_price REAL,
+        currency TEXT NOT NULL DEFAULT 'DKK',
+        image_url TEXT,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT NOT NULL,
+        published_at TEXT,
+        circular_page INTEGER,
+        is_non_food INTEGER NOT NULL DEFAULT 0,
+        raw_quantity_json TEXT,
+        raw_snapshot TEXT NOT NULL,
+        first_synced_at TEXT NOT NULL,
+        last_synced_at TEXT NOT NULL
+      );
+    `);
+    legacySqlite.close();
+
+    const upgraded = createDatabase(tmpPath);
+    const columns = upgraded.sqlite
+      .prepare("PRAGMA table_info(offers)")
+      .all() as Array<{ name: string }>;
+    const columnNames = columns.map((col) => col.name);
+
+    expect(columnNames).toEqual(
+      expect.arrayContaining([
+        "product_id",
+        "category_id",
+        "brand",
+        "unit_price_min",
+        "unit_price_max",
+        "standard_unit",
+        "min_buy_quantity",
+        "pack_size_display",
+      ]),
+    );
+
+    const tables = upgraded.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as Array<{ name: string }>;
+    expect(tables.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["products", "app_settings"]),
+    );
+
+    upgraded.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("normalizes Unit Price across multipacks, explicit comparison prices, size ranges, multi-buy, purchase-limit noise, and missing sizes", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const circular: ExternalCircular = {
+      source: "fake",
+      externalId: "w49-unit-prices",
+      chainExternalId: "rema-1000",
+      label: "Uge 49",
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T11:00:00.000Z",
+      isNonFood: false,
+      offerCount: 9,
+      rawSnapshot: { id: "w49-unit-prices" },
+    };
+
+    const baseOffer = {
+      source: "fake",
+      circularExternalId: "w49-unit-prices",
+      chainExternalId: "rema-1000",
+      prePrice: null,
+      currency: "DKK",
+      imageUrl: null,
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T11:00:00.000Z",
+      circularPage: 1,
+    };
+
+    const offersFixture: ExternalOffer[] = [
+      {
+        ...baseOffer,
+        externalId: "multipack-explicit",
+        title: "Faxe Kondi eller Pepsi Max",
+        description:
+          "Sælges i hele forpakninger\nMaks. 6 pakker pr. kunde\n24 x 33 cl. Literpris 8,21 + pant. 1 pakke.",
+        totalPrice: 65,
+        rawQuantity: {
+          unitSymbol: "cl",
+          siUnitSymbol: "l",
+          siFactor: 0.01,
+          sizeFrom: 33,
+          sizeTo: 33,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: 6,
+        },
+        rawSnapshot: { id: "multipack-explicit" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multipack-no-explicit",
+        title: "Tuborg Classic",
+        description: "24 x 33 cl",
+        totalPrice: 89,
+        rawQuantity: {
+          unitSymbol: "cl",
+          siUnitSymbol: "l",
+          siFactor: 0.01,
+          sizeFrom: 33,
+          sizeTo: 33,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multipack-no-explicit" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multipack-compact",
+        title: "Zendium Tandpasta",
+        description: "2x50 ml\n290.00 pr. liter",
+        totalPrice: 29,
+        rawQuantity: {
+          unitSymbol: "ml",
+          siUnitSymbol: "l",
+          siFactor: 0.001,
+          sizeFrom: 50,
+          sizeTo: 50,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multipack-compact" },
+      },
+      {
+        ...baseOffer,
+        externalId: "half-kg-limit-noise",
+        title: "REMA 1000 Dansk ovnklar flæskesteg",
+        description:
+          "PR. ½ KG\nVed køb af flere end 2 stk. pr. dag er prisen 3995 pr. ½ kg\nPartivare. 13.90 pr. kg",
+        totalPrice: 6.95,
+        rawQuantity: {
+          unitSymbol: "kg",
+          siUnitSymbol: "kg",
+          siFactor: 1,
+          sizeFrom: 0.5,
+          sizeTo: 0.5,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: 2,
+        },
+        rawSnapshot: { id: "half-kg-limit-noise" },
+      },
+      {
+        ...baseOffer,
+        externalId: "kaergaarden-limit-noise",
+        title: "Kærgården",
+        description:
+          "200 g\n50.00 pr. kg\nVed køb af flere end 6 stk. pr. variant pr. dag er prisen op til 24.95 pr. stk.",
+        totalPrice: 10,
+        rawQuantity: {
+          unitSymbol: "g",
+          siUnitSymbol: "kg",
+          siFactor: 0.001,
+          sizeFrom: 200,
+          sizeTo: 200,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: 6,
+        },
+        rawSnapshot: { id: "kaergaarden-limit-noise" },
+      },
+      {
+        ...baseOffer,
+        externalId: "size-range",
+        title: "Kohberg Velsmag",
+        description: "380–600 g\nPr. kg max. 26,32",
+        totalPrice: 10,
+        rawQuantity: {
+          unitSymbol: "g",
+          siUnitSymbol: "kg",
+          siFactor: 0.001,
+          sizeFrom: 380,
+          sizeTo: 600,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "size-range" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multibuy-stk",
+        title: "Avocado",
+        description: "3 for 30 kr.",
+        totalPrice: 30,
+        rawQuantity: null,
+        rawSnapshot: { id: "multibuy-stk" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multibuy-weight",
+        title: "Arla Yoghurt",
+        description: "3 for 30 kr. 500 g",
+        totalPrice: 30,
+        rawQuantity: {
+          unitSymbol: "g",
+          siUnitSymbol: "kg",
+          siFactor: 0.001,
+          sizeFrom: 500,
+          sizeTo: 500,
+          piecesFrom: 3,
+          piecesTo: 3,
+          piecesMin: 3,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multibuy-weight" },
+      },
+      {
+        ...baseOffer,
+        externalId: "missing-size",
+        title: "Diverse julepynt",
+        description: "Flere varianter",
+        totalPrice: 25,
+        rawQuantity: null,
+        rawSnapshot: { id: "missing-size" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multipack-pieces-from",
+        title: "Coca-Cola 6-pak",
+        description: "33 cl dåser",
+        totalPrice: 30,
+        rawQuantity: {
+          unitSymbol: "cl",
+          siUnitSymbol: "l",
+          siFactor: 0.01,
+          sizeFrom: 33,
+          sizeTo: 33,
+          piecesFrom: 6,
+          piecesTo: 6,
+          piecesMin: null,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multipack-pieces-from" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multibuy-pieces-min",
+        title: "Arla Koldskål",
+        description: "1 l",
+        totalPrice: 24,
+        rawQuantity: {
+          unitSymbol: "l",
+          siUnitSymbol: "l",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: 2,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multibuy-pieces-min" },
+      },
+    ];
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        { "rema-1000": [circular] },
+        { "w49-unit-prices": offersFixture },
+      ),
+      clock: () => now,
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+
+    const offersRes = await app.request("/api/offers");
+    expect(offersRes.status).toBe(200);
+    const body = (await offersRes.json()) as {
+      offers: Array<{
+        externalId: string;
+        totalPrice: number;
+        unitPriceMin: number | null;
+        unitPriceMax: number | null;
+        standardUnit: string | null;
+        minBuyQuantity: number;
+        packSizeDisplay: string | null;
+      }>;
+    };
+
+    const byExtId = new Map(body.offers.map((o) => [o.externalId, o]));
+
+    expect(byExtId.get("multipack-explicit")).toMatchObject({
+      unitPriceMin: 8.21,
+      unitPriceMax: 8.21,
+      standardUnit: "l",
+      minBuyQuantity: 1,
+      packSizeDisplay: "24 x 33 cl",
+    });
+
+    expect(byExtId.get("multipack-no-explicit")).toMatchObject({
+      unitPriceMin: 11.24,
+      unitPriceMax: 11.24,
+      standardUnit: "l",
+      minBuyQuantity: 1,
+      packSizeDisplay: "24 x 33 cl",
+    });
+
+    expect(byExtId.get("multipack-compact")).toMatchObject({
+      unitPriceMin: 290,
+      unitPriceMax: 290,
+      standardUnit: "l",
+      minBuyQuantity: 1,
+      packSizeDisplay: "2 x 50 ml",
+    });
+
+    expect(byExtId.get("half-kg-limit-noise")).toMatchObject({
+      unitPriceMin: 13.9,
+      unitPriceMax: 13.9,
+      standardUnit: "kg",
+      minBuyQuantity: 1,
+    });
+
+    expect(byExtId.get("kaergaarden-limit-noise")).toMatchObject({
+      unitPriceMin: 50,
+      unitPriceMax: 50,
+      standardUnit: "kg",
+      minBuyQuantity: 1,
+      packSizeDisplay: "200 g",
+    });
+
+    expect(byExtId.get("size-range")).toMatchObject({
+      unitPriceMin: 16.67,
+      unitPriceMax: 26.32,
+      standardUnit: "kg",
+      minBuyQuantity: 1,
+      packSizeDisplay: "380–600 g",
+    });
+
+    expect(byExtId.get("multibuy-stk")).toMatchObject({
+      totalPrice: 30,
+      unitPriceMin: 10,
+      unitPriceMax: 10,
+      standardUnit: "stk",
+      minBuyQuantity: 3,
+    });
+
+    expect(byExtId.get("multibuy-weight")).toMatchObject({
+      totalPrice: 30,
+      unitPriceMin: 20,
+      unitPriceMax: 20,
+      standardUnit: "kg",
+      minBuyQuantity: 3,
+    });
+
+    expect(byExtId.get("missing-size")).toMatchObject({
+      totalPrice: 25,
+      unitPriceMin: null,
+      unitPriceMax: null,
+      standardUnit: null,
+      minBuyQuantity: 1,
+    });
+
+    expect(byExtId.get("multipack-pieces-from")).toMatchObject({
+      totalPrice: 30,
+      unitPriceMin: 15.15,
+      unitPriceMax: 15.15,
+      standardUnit: "l",
+      minBuyQuantity: 1,
+      packSizeDisplay: "6 x 33 cl",
+    });
+
+    expect(byExtId.get("multibuy-pieces-min")).toMatchObject({
+      totalPrice: 24,
+      unitPriceMin: 12,
+      unitPriceMax: 12,
+      standardUnit: "l",
+      minBuyQuantity: 2,
+    });
+
+    db.close();
+  });
+
+  it("deterministically matches Products across pack sizes and Chains, collapses to cheapest Unit Price, and supports filtering, time windows, and sorting", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const circularsByChain: Record<string, ExternalCircular[]> = {
+      "rema-1000": [
+        {
+          source: "fake",
+          externalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          label: "REMA Uge 49",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T11:00:00.000Z",
+          isNonFood: false,
+          offerCount: 3,
+          rawSnapshot: { id: "rema-w49" },
+        },
+        {
+          source: "fake",
+          externalId: "rema-w50",
+          chainExternalId: "rema-1000",
+          label: "REMA Uge 50",
+          validFrom: "2026-12-05T23:00:00.000Z",
+          validTo: "2026-12-12T22:59:59.000Z",
+          publishedAt: "2026-11-29T11:00:00.000Z",
+          isNonFood: false,
+          offerCount: 1,
+          rawSnapshot: { id: "rema-w50" },
+        },
+      ],
+      "netto": [
+        {
+          source: "fake",
+          externalId: "netto-w49",
+          chainExternalId: "netto",
+          label: "Netto Uge 49",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T11:00:00.000Z",
+          isNonFood: false,
+          offerCount: 2,
+          rawSnapshot: { id: "netto-w49" },
+        },
+        {
+          source: "fake",
+          externalId: "netto-w49-nonfood",
+          chainExternalId: "netto",
+          label: "Netto Uge 49 Nonfood",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T11:00:00.000Z",
+          isNonFood: true,
+          offerCount: 1,
+          rawSnapshot: { id: "netto-w49-nonfood" },
+        },
+      ],
+      "lidl": [
+        {
+          source: "fake",
+          externalId: "lidl-w49",
+          chainExternalId: "lidl",
+          label: "Lidl Uge 49",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T11:00:00.000Z",
+          isNonFood: false,
+          offerCount: 2,
+          rawSnapshot: { id: "lidl-w49" },
+        },
+      ],
+    };
+
+    const currentWindow = {
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T11:00:00.000Z",
+    };
+
+    const offersByCircular: Record<string, ExternalOffer[]> = {
+      "rema-w49": [
+        {
+          source: "fake",
+          externalId: "rema-lurpak",
+          circularExternalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          title: "Lurpak Smør",
+          description: "200 g",
+          totalPrice: 12,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 1,
+          rawQuantity: {
+            unitSymbol: "g",
+            siUnitSymbol: "kg",
+            siFactor: 0.001,
+            sizeFrom: 200,
+            sizeTo: 200,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "rema-lurpak" },
+        },
+        {
+          source: "fake",
+          externalId: "rema-eggs",
+          circularExternalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          title: "HENRIETTELUND Skrabeæg",
+          description: "10 stk. Stk. pris 1,80",
+          totalPrice: 18,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 4,
+          rawQuantity: {
+            unitSymbol: "pcs",
+            siUnitSymbol: "pcs",
+            siFactor: 1,
+            sizeFrom: 10,
+            sizeTo: 10,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "rema-eggs" },
+        },
+        {
+          source: "fake",
+          externalId: "rema-midweek-kaergaarden",
+          circularExternalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          title: "Kærgården",
+          description: "200 g. Gælder fra torsdag.",
+          totalPrice: 10,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          validFrom: "2026-12-03T00:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T11:00:00.000Z",
+          circularPage: 27,
+          rawQuantity: {
+            unitSymbol: "g",
+            siUnitSymbol: "kg",
+            siFactor: 0.001,
+            sizeFrom: 200,
+            sizeTo: 200,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "rema-midweek-kaergaarden" },
+        },
+      ],
+      "rema-w50": [
+        {
+          source: "fake",
+          externalId: "rema-w50-milk",
+          circularExternalId: "rema-w50",
+          chainExternalId: "rema-1000",
+          title: "Arla Letmælk",
+          description: "1 liter",
+          totalPrice: 9,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          validFrom: "2026-12-05T23:00:00.000Z",
+          validTo: "2026-12-12T22:59:59.000Z",
+          publishedAt: "2026-11-29T11:00:00.000Z",
+          circularPage: 2,
+          rawQuantity: {
+            unitSymbol: "l",
+            siUnitSymbol: "l",
+            siFactor: 1,
+            sizeFrom: 1,
+            sizeTo: 1,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "rema-w50-milk" },
+        },
+      ],
+      "netto-w49": [
+        {
+          source: "fake",
+          externalId: "netto-lurpak-250g",
+          circularExternalId: "netto-w49",
+          chainExternalId: "netto",
+          title: "LURPAK Smør 250 g",
+          description: "250 g. Pr. kg 54,00",
+          totalPrice: 13.5,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 1,
+          rawQuantity: {
+            unitSymbol: "g",
+            siUnitSymbol: "kg",
+            siFactor: 0.001,
+            sizeFrom: 250,
+            sizeTo: 250,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "netto-lurpak-250g" },
+        },
+        {
+          source: "fake",
+          externalId: "netto-kohberg",
+          circularExternalId: "netto-w49",
+          chainExternalId: "netto",
+          title: "Kohberg Velsmag Rugbrød",
+          description: "500 g. Sprødt kernebrød",
+          totalPrice: 10,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 5,
+          rawQuantity: {
+            unitSymbol: "g",
+            siUnitSymbol: "kg",
+            siFactor: 0.001,
+            sizeFrom: 500,
+            sizeTo: 500,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "netto-kohberg" },
+        },
+      ],
+      "netto-w49-nonfood": [
+        {
+          source: "fake",
+          externalId: "netto-nonfood-lys",
+          circularExternalId: "netto-w49-nonfood",
+          chainExternalId: "netto",
+          title: "Kronelys",
+          description: "Assorterede farver",
+          totalPrice: 25,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 3,
+          rawQuantity: null,
+          rawSnapshot: { id: "netto-nonfood-lys" },
+        },
+      ],
+      "lidl-w49": [
+        {
+          source: "fake",
+          externalId: "lidl-lurpak",
+          circularExternalId: "lidl-w49",
+          chainExternalId: "lidl",
+          title: "Lurpak smør",
+          description: "200 g",
+          totalPrice: 15,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 2,
+          rawQuantity: {
+            unitSymbol: "g",
+            siUnitSymbol: "kg",
+            siFactor: 0.001,
+            sizeFrom: 200,
+            sizeTo: 200,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "lidl-lurpak" },
+        },
+        {
+          source: "fake",
+          externalId: "lidl-bananer",
+          circularExternalId: "lidl-w49",
+          chainExternalId: "lidl",
+          title: "Økologiske Bananer",
+          description: "1 kg",
+          totalPrice: 14,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          ...currentWindow,
+          circularPage: 1,
+          rawQuantity: {
+            unitSymbol: "kg",
+            siUnitSymbol: "kg",
+            siFactor: 1,
+            sizeFrom: 1,
+            sizeTo: 1,
+            piecesFrom: 1,
+            piecesTo: 1,
+            piecesMin: null,
+            piecesMax: null,
+          },
+          rawSnapshot: { id: "lidl-bananer" },
+        },
+      ],
+    };
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(circularsByChain, offersByCircular),
+      clock: () => now,
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+
+    // 1. Cross-chain collapsing for Lurpak Smør across 200g & 250g packs (sorted by category by default)
+    const unifiedRes = await app.request(
+      "/api/offers?window=current&includeNonFood=false&sort=category",
+    );
+    expect(unifiedRes.status).toBe(200);
+    const unifiedBody = (await unifiedRes.json()) as {
+      groups: Array<{
+        productId: string;
+        productName: string;
+        brand: string | null;
+        categoryId: string;
+        categoryName: string;
+        offerCount: number;
+        chainCount: number;
+        bestOffer: {
+          chainId: string;
+          chainName: string;
+          totalPrice: number;
+          unitPriceMin: number | null;
+          packSizeDisplay: string | null;
+        };
+        alternativeOffers: Array<{
+          chainId: string;
+          chainName: string;
+          totalPrice: number;
+          unitPriceMin: number | null;
+        }>;
+      }>;
+    };
+
+    // 4 canonical food products in current window: Bananer (frugt-og-groent), Kohberg (broed), Lurpak (smoer), Skrabeæg (aeg)
+    expect(unifiedBody.groups).toHaveLength(4);
+    expect(unifiedBody.groups.map((g) => g.categoryId)).toEqual([
+      "frugt-og-groent",
+      "broed-og-bagvaerk",
+      "smoer-og-blandingsprodukter",
+      "skrabeaeg-og-aeg",
+    ]);
+
+    const lurpakGroup = unifiedBody.groups.find(
+      (g) => g.categoryId === "smoer-og-blandingsprodukter",
+    );
+    expect(lurpakGroup).toBeDefined();
+    expect(lurpakGroup?.brand).toBe("Lurpak");
+    expect(lurpakGroup?.offerCount).toBe(3);
+    expect(lurpakGroup?.chainCount).toBe(3);
+    // Cheapest Unit Price is Netto (54 kr/kg for 250g @ 13.50 kr) even though REMA totalPrice (12 kr) is lower!
+    expect(lurpakGroup?.bestOffer).toMatchObject({
+      chainId: "netto",
+      totalPrice: 13.5,
+      unitPriceMin: 54,
+      packSizeDisplay: "250 g",
+    });
+    expect(
+      lurpakGroup?.alternativeOffers.map((o) => ({
+        chainId: o.chainId,
+        unitPriceMin: o.unitPriceMin,
+      })),
+    ).toEqual([
+      { chainId: "rema-1000", unitPriceMin: 60 },
+      { chainId: "lidl", unitPriceMin: 75 },
+    ]);
+
+    // 2. Chain filtering dynamically recalculates bestOffer within active chains
+    const remaLidlRes = await app.request(
+      "/api/offers?window=current&includeNonFood=false&chainIds=rema-1000,lidl",
+    );
+    const remaLidlBody = (await remaLidlRes.json()) as typeof unifiedBody;
+    const remaLidlLurpak = remaLidlBody.groups.find(
+      (g) => g.categoryId === "smoer-og-blandingsprodukter",
+    );
+    expect(remaLidlLurpak?.bestOffer.chainId).toBe("rema-1000");
+    expect(remaLidlLurpak?.alternativeOffers.map((o) => o.chainId)).toEqual([
+      "lidl",
+    ]);
+
+    // Empty chainIds returns 0 groups
+    const emptyChainRes = await app.request("/api/offers?chainIds=");
+    const emptyChainBody = (await emptyChainRes.json()) as typeof unifiedBody;
+    expect(emptyChainBody.groups).toHaveLength(0);
+
+    // 3. Category filter
+    const eggsOnlyRes = await app.request(
+      "/api/offers?window=current&categoryId=skrabeaeg-og-aeg",
+    );
+    const eggsOnlyBody = (await eggsOnlyRes.json()) as typeof unifiedBody;
+    expect(eggsOnlyBody.groups).toHaveLength(1);
+    expect(eggsOnlyBody.groups[0]?.brand).toBe("Henriettelund");
+
+    // 4. Free-text search across Product, Brand, Category, and raw description
+    const searchByBrand = (await (
+      await app.request("/api/offers?window=current&q=henriettelund")
+    ).json()) as typeof unifiedBody;
+    expect(searchByBrand.groups).toHaveLength(1);
+    expect(searchByBrand.groups[0]?.categoryId).toBe("skrabeaeg-og-aeg");
+
+    const searchByDesc = (await (
+      await app.request("/api/offers?window=current&q=kernebrød")
+    ).json()) as typeof unifiedBody;
+    expect(searchByDesc.groups).toHaveLength(1);
+    expect(searchByDesc.groups[0]?.brand).toBe("Kohberg");
+
+    const searchByCategory = (await (
+      await app.request("/api/offers?window=current&q=smør")
+    ).json()) as typeof unifiedBody;
+    expect(searchByCategory.groups.map((g) => g.categoryId)).toEqual([
+      "smoer-og-blandingsprodukter",
+    ]);
+
+    // 5. Upcoming window includes BOTH next week's Circular AND future-starting mid-week Offer
+    const upcomingRes = await app.request(
+      "/api/offers?window=upcoming&includeNonFood=false",
+    );
+    const upcomingBody = (await upcomingRes.json()) as typeof unifiedBody;
+    expect(upcomingBody.groups.map((g) => g.categoryId).sort()).toEqual([
+      "maelk-og-mejeri",
+      "smoer-og-blandingsprodukter",
+    ]);
+
+    // 6. Non-food toggle includes Kronelys when includeNonFood=true
+    const withNonFoodRes = await app.request(
+      "/api/offers?window=current&includeNonFood=true&sort=unit_price",
+    );
+    const withNonFoodBody = (await withNonFoodRes.json()) as typeof unifiedBody;
+    expect(withNonFoodBody.groups).toHaveLength(5);
+    // Sorted by lowest Unit Price ascending, null unit price (Kronelys) last:
+    // Skrabeæg (1.80 kr/stk), Bananer (14 kr/kg), Kohberg (20 kr/kg), Lurpak (54 kr/kg), Kronelys (null)
+    expect(
+      withNonFoodBody.groups.map((g) => g.bestOffer.unitPriceMin),
+    ).toEqual([1.8, 14, 20, 54, null]);
+
+    // 7. Sort by lowest total price ascending:
+    // Kohberg (10), Lurpak (bestOffer 13.50), Bananer (14), Skrabeæg (18), Kronelys (25)
+    const byTotalPriceRes = await app.request(
+      "/api/offers?window=current&includeNonFood=true&sort=total_price",
+    );
+    const byTotalPriceBody = (await byTotalPriceRes.json()) as typeof unifiedBody;
+    expect(
+      byTotalPriceBody.groups.map((g) => g.bestOffer.totalPrice),
+    ).toEqual([10, 13.5, 14, 18, 25]);
+
+    db.close();
+  });
+
+  it("supports plugging a custom OfferClassifier ahead of deterministic matching without altering ingestion", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+    const fallback = new DeterministicOfferClassifier();
+
+    const customClassifier: OfferClassifier = {
+      classify(input) {
+        if (input.title.toLowerCase().includes("special smør")) {
+          return {
+            productId: "prod:alias-special-smoer",
+            productName: "Lurpak Smør",
+            normalizedKey: "alias-special-smoer",
+            brand: "Lurpak",
+            categoryId: "smoer-og-blandingsprodukter",
+            matchedExistingProduct: input.existingProducts.some(
+              (p) => p.id === "prod:alias-special-smoer",
+            ),
+          };
+        }
+        return fallback.classify(input);
+      },
+    };
+
+    const app = createApp({
+      db,
+      classifier: customClassifier,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-w49",
+              chainExternalId: "rema-1000",
+              label: "Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: {},
+            },
+          ],
+        },
+        {
+          "rema-w49": [
+            {
+              source: "fake",
+              externalId: "custom-1",
+              circularExternalId: "rema-w49",
+              chainExternalId: "rema-1000",
+              title: "Special Smør Tilbud",
+              description: "200 g",
+              totalPrice: 11,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: {},
+            },
+          ],
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+    const res = await app.request("/api/offers");
+    const body = (await res.json()) as {
+      groups: Array<{
+        productId: string;
+        productName: string;
+        categoryId: string;
+      }>;
+    };
+    expect(body.groups).toHaveLength(1);
+    expect(body.groups[0]).toMatchObject({
+      productId: "prod:alias-special-smoer",
+      productName: "Lurpak Smør",
+      categoryId: "smoer-og-blandingsprodukter",
+    });
+
+    db.close();
+  });
+
+  it("does not double-multiply Unit Price when multipack 'N x size' matches multi-buy piecesMin", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-w49-multibuy",
+              chainExternalId: "rema-1000",
+              label: "Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 2,
+              rawSnapshot: {},
+            },
+          ],
+        },
+        {
+          "rema-w49-multibuy": [
+            {
+              source: "fake",
+              externalId: "cola-2x15l",
+              circularExternalId: "rema-w49-multibuy",
+              chainExternalId: "rema-1000",
+              title: "Coca-Cola Original",
+              description: "2 x 1,5 liter. Frit valg.",
+              totalPrice: 30,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "l",
+                siUnitSymbol: "l",
+                siFactor: 1,
+                sizeFrom: 1.5,
+                sizeTo: 1.5,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: 2,
+                piecesMax: 2,
+              },
+              rawSnapshot: {},
+            },
+            {
+              source: "fake",
+              externalId: "pepsi-2-for-6pack",
+              circularExternalId: "rema-w49-multibuy",
+              chainExternalId: "rema-1000",
+              title: "Pepsi Max",
+              description: "2 for 50 kr. 6 x 33 cl",
+              totalPrice: 50,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "cl",
+                siUnitSymbol: "l",
+                siFactor: 0.01,
+                sizeFrom: 33,
+                sizeTo: 33,
+                piecesFrom: 6,
+                piecesTo: 6,
+                piecesMin: 2,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+          ],
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+    const res = await app.request("/api/offers");
+    const body = (await res.json()) as {
+      offers: Array<{
+        externalId: string;
+        unitPriceMin: number | null;
+        unitPriceMax: number | null;
+        standardUnit: string | null;
+        minBuyQuantity: number;
+      }>;
+    };
+
+    const cola = body.offers.find((o) => o.externalId === "cola-2x15l");
+    expect(cola).toMatchObject({
+      unitPriceMin: 10,
+      unitPriceMax: 10,
+      standardUnit: "l",
+      minBuyQuantity: 2,
+    });
+
+    const pepsi = body.offers.find((o) => o.externalId === "pepsi-2-for-6pack");
+    expect(pepsi).toMatchObject({
+      unitPriceMin: 12.63,
+      unitPriceMax: 12.63,
+      standardUnit: "l",
+      minBuyQuantity: 2,
+    });
+
+    db.close();
+  });
+});

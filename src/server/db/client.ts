@@ -1,0 +1,322 @@
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import * as schema from "./schema.js";
+import { INITIAL_CATEGORIES, INITIAL_CHAINS } from "./seed.js";
+
+export type DrizzleDb = BetterSQLite3Database<typeof schema>;
+
+export interface AppDatabase {
+  db: DrizzleDb;
+  sqlite: Database.Database;
+  close(): void;
+}
+
+const INIT_SQL = `
+CREATE TABLE IF NOT EXISTS chains (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  external_id TEXT NOT NULL UNIQUE,
+  color TEXT NOT NULL,
+  logo_url TEXT,
+  is_active_by_default INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized_key TEXT NOT NULL UNIQUE,
+  brand TEXT,
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS circulars (
+  id TEXT PRIMARY KEY,
+  chain_id TEXT NOT NULL REFERENCES chains(id),
+  source TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  valid_from TEXT NOT NULL,
+  valid_to TEXT NOT NULL,
+  published_at TEXT,
+  is_non_food INTEGER NOT NULL DEFAULT 0,
+  offer_count INTEGER NOT NULL DEFAULT 0,
+  raw_snapshot TEXT NOT NULL,
+  first_synced_at TEXT NOT NULL,
+  last_synced_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS circulars_source_external_id_idx
+  ON circulars(source, external_id);
+
+CREATE TABLE IF NOT EXISTS offers (
+  id TEXT PRIMARY KEY,
+  chain_id TEXT NOT NULL REFERENCES chains(id),
+  circular_id TEXT NOT NULL REFERENCES circulars(id),
+  source TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  total_price REAL NOT NULL,
+  pre_price REAL,
+  currency TEXT NOT NULL DEFAULT 'DKK',
+  image_url TEXT,
+  valid_from TEXT NOT NULL,
+  valid_to TEXT NOT NULL,
+  published_at TEXT,
+  circular_page INTEGER,
+  is_non_food INTEGER NOT NULL DEFAULT 0,
+  product_id TEXT REFERENCES products(id),
+  category_id TEXT REFERENCES categories(id),
+  brand TEXT,
+  unit_price_min REAL,
+  unit_price_max REAL,
+  standard_unit TEXT,
+  min_buy_quantity INTEGER NOT NULL DEFAULT 1,
+  pack_size_display TEXT,
+  raw_quantity_json TEXT,
+  raw_snapshot TEXT NOT NULL,
+  first_synced_at TEXT NOT NULL,
+  last_synced_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS offers_chain_circular_external_id_idx
+  ON offers(chain_id, circular_id, external_id);
+
+CREATE INDEX IF NOT EXISTS offers_validity_idx
+  ON offers(valid_from, valid_to);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  default_chain_ids_json TEXT NOT NULL,
+  include_non_food INTEGER NOT NULL DEFAULT 0,
+  trip_plan_priority_mode TEXT NOT NULL DEFAULT 'max_coverage_then_lowest_total',
+  trip_plan_max_chains INTEGER NOT NULL DEFAULT 2,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  status TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  total_circulars_ingested INTEGER NOT NULL DEFAULT 0,
+  total_offers_ingested INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sync_chain_results (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sync_run_id INTEGER NOT NULL REFERENCES sync_runs(id),
+  chain_id TEXT NOT NULL REFERENCES chains(id),
+  status TEXT NOT NULL,
+  circulars_count INTEGER NOT NULL DEFAULT 0,
+  offers_count INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  synced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alias_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_type TEXT NOT NULL,
+  match_scope TEXT NOT NULL,
+  match_key TEXT NOT NULL,
+  extra_match_keys_json TEXT NOT NULL DEFAULT '[]',
+  source_label TEXT NOT NULL,
+  source_product_id TEXT,
+  target_product_id TEXT REFERENCES products(id) ON DELETE CASCADE,
+  target_category_id TEXT REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS alias_rules_scope_key_idx
+  ON alias_rules(match_scope, match_key);
+
+CREATE TABLE IF NOT EXISTS shopping_list_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  checked INTEGER NOT NULL DEFAULT 0,
+  selected_offer_id TEXT REFERENCES offers(id),
+  product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  category_id TEXT REFERENCES categories(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS shopping_list_entries_checked_idx
+  ON shopping_list_entries(checked);
+
+CREATE INDEX IF NOT EXISTS shopping_list_entries_offer_idx
+  ON shopping_list_entries(selected_offer_id);
+
+CREATE INDEX IF NOT EXISTS shopping_list_entries_product_idx
+  ON shopping_list_entries(product_id);
+
+CREATE TABLE IF NOT EXISTS watches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  target_category_id TEXT REFERENCES categories(id),
+  target_query TEXT,
+  condition_type TEXT NOT NULL,
+  threshold_value REAL,
+  threshold_unit TEXT,
+  chain_ids_json TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS watches_active_idx
+  ON watches(is_active);
+
+CREATE TABLE IF NOT EXISTS watch_matches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  watch_id INTEGER NOT NULL REFERENCES watches(id) ON DELETE CASCADE,
+  offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+  is_seen INTEGER NOT NULL DEFAULT 0,
+  seen_at TEXT,
+  matched_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS watch_matches_watch_offer_idx
+  ON watch_matches(watch_id, offer_id);
+
+CREATE INDEX IF NOT EXISTS watch_matches_seen_idx
+  ON watch_matches(is_seen);
+
+CREATE INDEX IF NOT EXISTS watch_matches_matched_at_idx
+  ON watch_matches(matched_at);
+`;
+
+interface ColumnMigration {
+  name: string;
+  definition: string;
+}
+
+const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "product_id", definition: "TEXT REFERENCES products(id)" },
+  { name: "category_id", definition: "TEXT REFERENCES categories(id)" },
+  { name: "brand", definition: "TEXT" },
+  { name: "unit_price_min", definition: "REAL" },
+  { name: "unit_price_max", definition: "REAL" },
+  { name: "standard_unit", definition: "TEXT" },
+  { name: "min_buy_quantity", definition: "INTEGER NOT NULL DEFAULT 1" },
+  { name: "pack_size_display", definition: "TEXT" },
+];
+
+const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "trip_plan_priority_mode",
+    definition: "TEXT NOT NULL DEFAULT 'max_coverage_then_lowest_total'",
+  },
+  {
+    name: "trip_plan_max_chains",
+    definition: "INTEGER NOT NULL DEFAULT 2",
+  },
+];
+
+function ensureColumns(
+  sqlite: Database.Database,
+  tableName: string,
+  migrations: readonly ColumnMigration[],
+): void {
+  const existing = sqlite
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>;
+  const existingNames = new Set(existing.map((col) => col.name));
+
+  for (const col of migrations) {
+    if (!existingNames.has(col.name)) {
+      sqlite.exec(
+        `ALTER TABLE ${tableName} ADD COLUMN ${col.name} ${col.definition};`,
+      );
+    }
+  }
+}
+
+export function createDatabase(dbPath: string): AppDatabase {
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+
+  const sqlite = new Database(dbPath);
+  sqlite.pragma("foreign_keys = ON");
+  if (dbPath !== ":memory:") {
+    sqlite.pragma("journal_mode = WAL");
+  }
+  sqlite.exec(INIT_SQL);
+  ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
+    CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
+  `);
+
+  const db = drizzle(sqlite, { schema });
+  const nowIso = new Date().toISOString();
+
+  for (const chain of INITIAL_CHAINS) {
+    db.insert(schema.chains)
+      .values({
+        id: chain.id,
+        name: chain.name,
+        externalId: chain.externalId,
+        color: chain.color,
+        logoUrl: chain.logoUrl,
+        isActiveByDefault: true,
+        sortOrder: chain.sortOrder,
+        createdAt: nowIso,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  for (const category of INITIAL_CATEGORIES) {
+    db.insert(schema.categories)
+      .values({
+        id: category.id,
+        name: category.name,
+        sortOrder: category.sortOrder,
+        createdAt: nowIso,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  db.insert(schema.appSettings)
+    .values({
+      id: 1,
+      defaultChainIdsJson: JSON.stringify(INITIAL_CHAINS.map((c) => c.id)),
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: nowIso,
+    })
+    .onConflictDoNothing()
+    .run();
+
+  return {
+    db,
+    sqlite,
+    close() {
+      sqlite.close();
+    },
+  };
+}
