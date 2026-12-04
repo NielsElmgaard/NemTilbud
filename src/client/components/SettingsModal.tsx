@@ -1,14 +1,19 @@
 import { useState } from "react";
-import type { ChainDto } from "../../shared/types.js";
+import type { ChainDto, TripPlanPriorityMode } from "../../shared/types.js";
+import { TRIP_PLAN_PRIORITY_LABELS } from "./TripPlanView.js";
 
 export interface SettingsModalProps {
   chains: readonly ChainDto[];
   defaultChainIds: readonly string[];
   defaultIncludeNonFood: boolean;
+  defaultTripPlanPriorityMode: TripPlanPriorityMode;
+  defaultTripPlanMaxChains: number;
   isSaving: boolean;
   onSave: (next: {
     defaultChainIds: string[];
     includeNonFood: boolean;
+    tripPlanPriorityMode: TripPlanPriorityMode;
+    tripPlanMaxChains: number;
   }) => Promise<void>;
   onClose: () => void;
 }
@@ -17,6 +22,8 @@ export function SettingsModal({
   chains,
   defaultChainIds,
   defaultIncludeNonFood,
+  defaultTripPlanPriorityMode,
+  defaultTripPlanMaxChains,
   isSaving,
   onSave,
   onClose,
@@ -27,7 +34,17 @@ export function SettingsModal({
   const [draftIncludeNonFood, setDraftIncludeNonFood] = useState<boolean>(
     defaultIncludeNonFood,
   );
+  const [draftPriorityMode, setDraftPriorityMode] =
+    useState<TripPlanPriorityMode>(defaultTripPlanPriorityMode);
+  const [draftMaxChains, setDraftMaxChains] = useState<number>(
+    defaultTripPlanMaxChains,
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  const maxChainChoices = Array.from(
+    { length: Math.max(1, chains.length) },
+    (_, i) => i + 1,
+  );
 
   const toggleChain = (chainId: string) => {
     setValidationError(null);
@@ -47,6 +64,8 @@ export function SettingsModal({
     await onSave({
       defaultChainIds: draftChainIds,
       includeNonFood: draftIncludeNonFood,
+      tripPlanPriorityMode: draftPriorityMode,
+      tripPlanMaxChains: draftMaxChains,
     });
   };
 
@@ -105,6 +124,57 @@ export function SettingsModal({
             Vis nonfood-tilbud som standard
           </label>
         </div>
+
+        <fieldset className="settings-fieldset">
+          <legend className="settings-legend">Indkøbsplan</legend>
+          <div className="settings-trip-plan-grid">
+            <label className="settings-select-field">
+              <span className="settings-field-label">
+                Prioritet for indkøbsplan
+              </span>
+              <select
+                aria-label="Prioritet for indkøbsplan"
+                className="filter-select"
+                value={draftPriorityMode}
+                onChange={(event) =>
+                  setDraftPriorityMode(
+                    event.target.value as TripPlanPriorityMode,
+                  )
+                }
+              >
+                {(
+                  Object.keys(
+                    TRIP_PLAN_PRIORITY_LABELS,
+                  ) as TripPlanPriorityMode[]
+                ).map((mode) => (
+                  <option key={mode} value={mode}>
+                    {TRIP_PLAN_PRIORITY_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="settings-select-field">
+              <span className="settings-field-label">
+                Standard maks. antal kæder
+              </span>
+              <select
+                aria-label="Standard maks. antal kæder"
+                className="filter-select"
+                value={draftMaxChains}
+                onChange={(event) =>
+                  setDraftMaxChains(Number(event.target.value))
+                }
+              >
+                {maxChainChoices.map((count) => (
+                  <option key={count} value={count}>
+                    Højst {count} {count === 1 ? "kæde" : "kæder"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </fieldset>
 
         {validationError ? (
           <div role="alert" className="alert-banner">

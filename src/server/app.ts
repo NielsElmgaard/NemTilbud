@@ -7,6 +7,7 @@ import type {
   CreateShoppingListEntryRequest,
   CreateWatchRequest,
   MergeProductsRequest,
+  OptimizeTripPlanRequest,
   ReassignAliasRuleRequest,
   UpdateAppSettingsRequest,
   UpdateShoppingListEntryRequest,
@@ -37,6 +38,10 @@ import {
   ShoppingListValidationError,
   type ShoppingListWarningContext,
 } from "./shopping-list/shopping-list-service.js";
+import {
+  TripPlanService,
+  TripPlanValidationError,
+} from "./trip-plan/trip-plan-service.js";
 import { NextWeekWarningService } from "./warnings/next-week-warning-service.js";
 import {
   WatchEventBus,
@@ -126,6 +131,12 @@ export function createApp(options: CreateAppOptions): Hono {
     nextWeekWarningService,
   });
   const watchService = new WatchService({ db, clock });
+  const tripPlanService = new TripPlanService({
+    db,
+    clock,
+    settingsService,
+    shoppingListService,
+  });
 
   const app = new Hono();
 
@@ -572,6 +583,28 @@ export function createApp(options: CreateAppOptions): Hono {
       }
       if (error instanceof ShoppingListNotFoundError) {
         return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/trip-plan/optimize", async (c) => {
+    let body: OptimizeTripPlanRequest = {};
+    const rawText = await c.req.text();
+    if (rawText.trim().length > 0) {
+      try {
+        body = JSON.parse(rawText) as OptimizeTripPlanRequest;
+      } catch {
+        return c.json({ error: "Ugyldigt JSON-format" }, 400);
+      }
+    }
+
+    try {
+      const result = tripPlanService.optimize(body);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof TripPlanValidationError) {
+        return c.json({ error: error.message }, 400);
       }
       throw error;
     }

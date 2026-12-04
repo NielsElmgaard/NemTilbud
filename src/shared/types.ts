@@ -479,3 +479,127 @@ export interface WatchMatchToShoppingListResponse {
   created: boolean;
   match: WatchMatchDto;
 }
+
+export type TripPlanStatus =
+  | "optimal"
+  | "full_coverage_infeasible"
+  | "no_matching_offers"
+  | "empty";
+
+export interface OptimizeTripPlanRequest {
+  eligibleChainIds?: string[];
+  maxChains?: number;
+  priorityMode?: TripPlanPriorityMode;
+  includeNonFood?: boolean;
+}
+
+export interface TripPlanChainRefDto {
+  chainId: string;
+  chainName: string;
+  chainColor: string;
+}
+
+export interface TripPlanAssignedOfferDto {
+  offerId: string;
+  chainId: string;
+  chainName: string;
+  chainColor: string;
+  title: string;
+  totalPrice: number;
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit | null;
+  minBuyQuantity: number;
+  packSizeDisplay: string | null;
+  validFrom: string;
+  validTo: string;
+}
+
+export interface TripPlanAssignedEntryDto {
+  shoppingListEntryId: number;
+  label: string;
+  quantity: number;
+  productId: string | null;
+  productName: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  selectedOfferId: string | null;
+  selectedChainId: string | null;
+  selectedChainName: string | null;
+  selectedOfferTotalPrice: number | null;
+  selectedOfferMinBuyQuantity: number | null;
+  selectedOfferCheckoutTotal: number | null;
+  assignedOffer: TripPlanAssignedOfferDto;
+  switchedChain: boolean;
+  bundleCount: number;
+  effectiveUnits: number;
+  checkoutTotal: number;
+  savingsVsSelected: number;
+}
+
+export interface TripPlanChainGroupDto {
+  chainId: string;
+  chainName: string;
+  chainColor: string;
+  entries: TripPlanAssignedEntryDto[];
+  entryCount: number;
+  subtotal: number;
+  selectedBaselineSubtotal: number;
+  savingsVsSelected: number;
+}
+
+export interface TripPlanUncoveredEntryDto {
+  shoppingListEntryId: number;
+  label: string;
+  quantity: number;
+  productId: string | null;
+  productName: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  selectedOfferId: string | null;
+  selectedChainId: string | null;
+  selectedChainName: string | null;
+  selectedOfferTotalPrice: number | null;
+  selectedOfferMinBuyQuantity: number | null;
+  selectedOfferCheckoutTotal: number | null;
+  reason: "not_in_selected_chains" | "no_valid_offer";
+}
+
+export interface TripPlanFreeTextEntryDto {
+  shoppingListEntryId: number;
+  label: string;
+  quantity: number;
+}
+
+export interface TripPlanOptionDto {
+  chainIds: string[];
+  chains: TripPlanChainRefDto[];
+  chainGroups: TripPlanChainGroupDto[];
+  coveredEntryCount: number;
+  totalOfferEntryCount: number;
+  uncoveredEntryCount: number;
+  coverageRatio: number;
+  isFullCoverage: boolean;
+  grandTotal: number;
+  selectedBaselineTotal: number;
+  savingsVsSelected: number;
+  uncoveredEntries: TripPlanUncoveredEntryDto[];
+}
+
+export interface OptimizeTripPlanResponse {
+  status: TripPlanStatus;
+  priorityMode: TripPlanPriorityMode;
+  maxChains: number;
+  effectiveMaxChains: number;
+  eligibleChainIds: string[];
+  includeNonFood: boolean;
+  evaluatedSubsetCount: number;
+  totalOfferEntryCount: number;
+  freeTextEntryCount: number;
+  fullCoverageFeasible: boolean;
+  minChainsForFullCoverage: number | null;
+  recommendedPlan: TripPlanOptionDto | null;
+  alternatives: TripPlanOptionDto[];
+  uncoveredEntries: TripPlanUncoveredEntryDto[];
+  freeTextEntries: TripPlanFreeTextEntryDto[];
+}
