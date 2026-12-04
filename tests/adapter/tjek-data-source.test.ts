@@ -139,4 +139,44 @@ describe("TjekDataSource (adapter seam)", () => {
     expect(multipack?.description).toContain("24 x 33 cl");
     expect(multipack?.rawQuantity?.unitSymbol).toBe("cl");
   });
+
+  it("maps canonical domain Chain IDs to Tjek dealer IDs inside the adapter (ADR-0003)", async () => {
+    const requestedDealerIds: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const dealerId = url.searchParams.get("dealer_ids") ?? "";
+      requestedDealerIds.push(dealerId);
+      const catalogs =
+        (fixture.catalogsByDealerId as Record<string, unknown[]>)[dealerId] ?? [];
+
+      return new Response(JSON.stringify(catalogs), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const source = new TjekDataSource({ fetch: fakeFetch });
+    const circulars = await source.fetchCirculars([
+      "rema-1000",
+      "netto",
+      "lidl",
+      "meny",
+      "365discount",
+    ]);
+
+    expect(requestedDealerIds).toEqual([
+      "11deC",
+      "9ba51",
+      "71c90",
+      "267e1m",
+      "DWZE1w",
+    ]);
+    expect(circulars.map((c) => c.externalId)).toEqual([
+      "RgqFXMK4",
+      "C9AnLlYi",
+      "LhRR3Hq1",
+      "rychyFmb",
+    ]);
+  });
 });

@@ -39,11 +39,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -53,11 +53,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             rawSnapshot: { id: "rema-w49" },
           },
         ],
-        "9ba51": [
+        "netto": [
           {
             source: "fake",
             externalId: "netto-w49",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -74,7 +74,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-lurpak",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "200 g",
             totalPrice: 12,
@@ -92,7 +92,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-pasta",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Barilla pasta",
             description: "3 for 30 kr.\n500 g",
             totalPrice: 30,
@@ -112,7 +112,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "netto-lurpak",
             circularExternalId: "netto-w49",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "LURPAK Smør 250 g",
             description: "250 g",
             totalPrice: 13.5,
@@ -260,11 +260,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -281,7 +281,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-milk",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Arla letmælk",
             description: "1 l",
             totalPrice: 10,
@@ -473,11 +473,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -487,11 +487,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             rawSnapshot: { id: "rema-w49" },
           },
         ],
-        "9ba51": [
+        "netto": [
           {
             source: "fake",
             externalId: "netto-w50",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto Uge 50",
             validFrom: "2026-12-05T23:00:00.000Z",
             validTo: "2026-12-12T22:59:59.000Z",
@@ -501,11 +501,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             rawSnapshot: { id: "netto-w50" },
           },
         ],
-        "71c90": [
+        "lidl": [
           {
             source: "fake",
             externalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             label: "Lidl Uge 50",
             validFrom: "2026-12-06T00:00:00.000Z",
             validTo: "2026-12-12T23:59:59.000Z",
@@ -523,7 +523,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-lurpak",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "200 g",
             totalPrice: 12,
@@ -542,7 +542,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-merrild",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Merrild mellemristet kaffe",
             description: "400 g",
             totalPrice: 40,
@@ -562,7 +562,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "netto-lurpak",
             circularExternalId: "netto-w50",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "LURPAK Smør",
             description: "250 g",
             totalPrice: 11,
@@ -582,7 +582,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-gevalia",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Gevalia mellemristet kaffe",
             description: "400 g",
             totalPrice: 30,

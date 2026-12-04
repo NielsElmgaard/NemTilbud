@@ -44,17 +44,17 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
             publishedAt: "2026-11-25T10:00:00.000Z",
             isNonFood: false,
-            offerCount: 1,
+            offerCount: 2,
             rawSnapshot: { id: "rema-w49" },
           },
         ],
@@ -65,7 +65,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
             source: "fake",
             externalId: "rema-lurpak",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "200 g",
             totalPrice: 12,
@@ -78,6 +78,24 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
             circularPage: 1,
             rawQuantity: null,
             rawSnapshot: { id: "rema-lurpak" },
+          },
+          {
+            source: "fake",
+            externalId: "rema-koldskaal-expired",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Arla Koldskål",
+            description: "1 l",
+            totalPrice: 14,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-11-10T23:00:00.000Z",
+            validTo: "2026-11-17T22:59:59.000Z",
+            publishedAt: "2026-11-08T10:00:00.000Z",
+            circularPage: 2,
+            rawQuantity: null,
+            rawSnapshot: { id: "rema-koldskaal-expired" },
           },
         ],
       },
@@ -280,6 +298,64 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
       ).status,
     ).toBe(400);
 
+    // Rejects empty chainIds: [] on POST and PATCH (null means default active Chains)
+    expect(
+      (
+        await app.request("/api/watches", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            targetType: "keyword",
+            targetQuery: "kaffe",
+            conditionType: "any",
+            chainIds: [],
+          }),
+        })
+      ).status,
+    ).toBe(400);
+
+    expect(
+      (
+        await app.request(`/api/watches/${productWatch.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            chainIds: [],
+          }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Verify GET /api/products returns all canonical Products (including expired/off-offer ones) for Product Watch creation
+    const productsRes = await app.request("/api/products");
+    expect(productsRes.status).toBe(200);
+    const productsBody = (await productsRes.json()) as {
+      products: Array<{
+        id: string;
+        name: string;
+        brand: string | null;
+        categoryId: string;
+        standardUnit: string | null;
+      }>;
+    };
+    expect(productsBody.products).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: lurpakProductId,
+          brand: "Lurpak",
+          categoryId: "smoer-og-blandingsprodukter",
+          standardUnit: "kg",
+        }),
+        expect.objectContaining({
+          brand: "Arla",
+          standardUnit: "l",
+        }),
+      ]),
+    );
+    // Current Offers view only has 1 active offer (Lurpak), while GET /api/products includes off-offer Arla Koldskål
+    expect(offersBody.groups).toHaveLength(1);
+    expect(productsBody.products).toHaveLength(2);
+
     db.close();
   });
 
@@ -288,11 +364,11 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
     const now = new Date("2026-11-30T10:00:00.000Z");
 
     const circularsByChain: Record<string, ExternalCircular[]> = {
-      "11deC": [
+      "rema-1000": [
         {
           source: "fake",
           externalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "REMA 1000 Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -304,7 +380,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
         {
           source: "fake",
           externalId: "rema-w47-expired",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "REMA 1000 Uge 47",
           validFrom: "2026-11-14T23:00:00.000Z",
           validTo: "2026-11-21T22:59:59.000Z",
@@ -314,11 +390,11 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           rawSnapshot: { id: "rema-w47-expired" },
         },
       ],
-      "9ba51": [
+      "netto": [
         {
           source: "fake",
           externalId: "netto-w50-upcoming",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           label: "Netto Uge 50",
           validFrom: "2026-12-05T23:00:00.000Z",
           validTo: "2026-12-12T22:59:59.000Z",
@@ -328,11 +404,11 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           rawSnapshot: { id: "netto-w50-upcoming" },
         },
       ],
-      "71c90": [
+      "lidl": [
         {
           source: "fake",
           externalId: "lidl-w49",
-          chainExternalId: "71c90",
+          chainExternalId: "lidl",
           label: "Lidl Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -351,7 +427,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "rema-lurpak",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Lurpak smør",
           description: "200 g",
           totalPrice: 12,
@@ -370,7 +446,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "rema-arla-milk",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Arla letmælk",
           description: "1 l",
           totalPrice: 10,
@@ -389,7 +465,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "rema-arla-cheese",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Arla Havarti ost",
           description: "400 g",
           totalPrice: 25,
@@ -408,7 +484,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "rema-eggs",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Skrabeæg 10 stk",
           description: "10 stk",
           totalPrice: 20,
@@ -429,7 +505,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "rema-lurpak-old",
           circularExternalId: "rema-w47-expired",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Lurpak smør",
           description: "200 g",
           totalPrice: 5,
@@ -450,7 +526,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "netto-lurpak-next",
           circularExternalId: "netto-w50-upcoming",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "LURPAK Smør 250 g",
           description: "250 g",
           totalPrice: 12.5,
@@ -469,7 +545,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "netto-merrild",
           circularExternalId: "netto-w50-upcoming",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Merrild mellemristet kaffe",
           description: "400 g",
           totalPrice: 32,
@@ -490,7 +566,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "lidl-arla-milk",
           circularExternalId: "lidl-w49",
-          chainExternalId: "71c90",
+          chainExternalId: "lidl",
           title: "Arla sødmælk",
           description: "1 l",
           totalPrice: 9,
@@ -509,7 +585,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
           source: "fake",
           externalId: "lidl-eggs",
           circularExternalId: "lidl-w49",
-          chainExternalId: "71c90",
+          chainExternalId: "lidl",
           title: "Øko skrabeæg 6 stk",
           description: "6 stk",
           totalPrice: 15,
@@ -711,11 +787,11 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -733,7 +809,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
             source: "fake",
             externalId: "rema-eggs",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Skrabeæg 10 stk",
             description: "10 stk",
             totalPrice: 20,
@@ -752,7 +828,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
             source: "fake",
             externalId: "rema-mystery-coffee",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Special kaffe pose",
             description: "Flere varianter",
             totalPrice: 25,
@@ -771,7 +847,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches API + SQLite seam", () => 
             source: "fake",
             externalId: "rema-lurpak",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "200 g",
             totalPrice: 10,

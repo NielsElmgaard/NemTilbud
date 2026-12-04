@@ -23,8 +23,54 @@ import {
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
+import { SettingsService } from "../settings/settings-service.js";
 import { WatchEvaluator } from "../watches/watch-evaluator.js";
+import {
+  WatchEventBus,
+  type WatchMatchedListener,
+} from "../watches/watch-events.js";
 import type { CircularDataSource, Clock } from "./circular-data-source.js";
+
+export interface ConfiguredSyncServiceOptions {
+  db: AppDatabase;
+  dataSource: CircularDataSource;
+  clock?: Clock;
+  classifier?: OfferClassifier;
+  settingsService?: SettingsService;
+  watchEventBus?: WatchEventBus;
+  onWatchMatched?: WatchMatchedListener;
+}
+
+/**
+ * Single ingestion wiring used by both POST /api/sync and `npm run sync` CLI
+ * so Alias Rules classification and Watch evaluation always run identically.
+ */
+export function createConfiguredSyncService(
+  options: ConfiguredSyncServiceOptions,
+): SyncService {
+  const clock: Clock = options.clock ?? (() => new Date());
+  const settingsService =
+    options.settingsService ??
+    new SettingsService({ db: options.db, clock });
+  const watchEventBus = options.watchEventBus ?? new WatchEventBus();
+  if (options.onWatchMatched) {
+    watchEventBus.subscribe(options.onWatchMatched);
+  }
+  const watchEvaluator = new WatchEvaluator({
+    db: options.db,
+    clock,
+    settingsService,
+    eventBus: watchEventBus,
+  });
+
+  return new SyncService({
+    db: options.db,
+    dataSource: options.dataSource,
+    clock,
+    classifier: options.classifier,
+    watchEvaluator,
+  });
+}
 
 export const STALE_THRESHOLD_HOURS = 12;
 const STALE_THRESHOLD_MS = STALE_THRESHOLD_HOURS * 60 * 60 * 1000;
@@ -114,7 +160,7 @@ export class SyncService {
       const chainSyncTime = this.clock().toISOString();
       try {
         const fetchedCirculars = await this.dataSource.fetchCirculars([
-          chain.externalId,
+          chain.id,
         ]);
 
         let chainOffersCount = 0;

@@ -28,7 +28,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "rema-1000",
     name: "REMA 1000",
-    externalId: "11deC",
+    externalId: "rema-1000",
     color: "#014693",
     logoUrl: null,
     isActiveByDefault: true,
@@ -36,7 +36,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "netto",
     name: "Netto",
-    externalId: "9ba51",
+    externalId: "netto",
     color: "#E5B800",
     logoUrl: null,
     isActiveByDefault: true,
@@ -44,7 +44,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "lidl",
     name: "Lidl",
-    externalId: "71c90",
+    externalId: "lidl",
     color: "#0347A1",
     logoUrl: null,
     isActiveByDefault: true,

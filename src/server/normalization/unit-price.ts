@@ -189,7 +189,6 @@ function detectMinBuyQuantity(
   combinedText: string,
   totalPrice: number,
   rawQuantity: ExternalQuantity | null,
-  multipackCount: number | null,
 ): number {
   const multiBuyRe =
     /\b(?:tag\s+|køb\s+)?(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?|glas|bægre|ruller?|bdt\.?|bundter?)?\s+for\s+(?:kr\.?\s*)?(\d+(?:[.,]\d{1,2})?)(?:\s*(?:kr\.?|,–|,-))?/i;
@@ -206,7 +205,8 @@ function detectMinBuyQuantity(
     }
   }
 
-  const explicitMinRe = /\bmin\.?\s*(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?)/i;
+  const explicitMinRe =
+    /\b(?:min\.?|køb\s+(?:mindst\s+)?)\s*(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?|fl\.?|flasker?|dåser?|poser?)/i;
   const minMatch = explicitMinRe.exec(combinedText);
   if (minMatch) {
     const qty = Number(minMatch[1]);
@@ -216,14 +216,11 @@ function detectMinBuyQuantity(
   }
 
   if (
-    rawQuantity?.piecesFrom != null &&
-    Number.isFinite(rawQuantity.piecesFrom) &&
-    rawQuantity.piecesFrom > 1
+    rawQuantity?.piecesMin != null &&
+    Number.isFinite(rawQuantity.piecesMin) &&
+    rawQuantity.piecesMin > 1
   ) {
-    const pieces = Math.round(rawQuantity.piecesFrom);
-    if (multipackCount === null || pieces !== multipackCount) {
-      return pieces;
-    }
+    return Math.round(rawQuantity.piecesMin);
   }
 
   return 1;
@@ -381,7 +378,13 @@ function computeFromRawQuantity(
     return null;
   }
 
-  const effectiveCount = Math.max(minBuyQuantity, 1);
+  const rawPieces =
+    rawQuantity.piecesFrom != null &&
+    Number.isFinite(rawQuantity.piecesFrom) &&
+    rawQuantity.piecesFrom > 1
+      ? Math.round(rawQuantity.piecesFrom)
+      : 1;
+  const effectiveCount = Math.max(minBuyQuantity, rawPieces, 1);
   const totalMinBase = effectiveCount * minSize * factor;
   const totalMaxBase = effectiveCount * maxSize * factor;
   if (totalMinBase <= 0 || totalMaxBase <= 0) {
@@ -391,10 +394,14 @@ function computeFromRawQuantity(
   const unitPriceMin = round2(totalPrice / totalMaxBase);
   const unitPriceMax = round2(totalPrice / totalMinBase);
 
-  const packSizeDisplay =
+  const singleSizeDisplay =
     minSize === maxSize
       ? `${formatDanishAmount(minSize)} ${displayUnit}`
       : `${formatDanishAmount(minSize)}–${formatDanishAmount(maxSize)} ${displayUnit}`;
+  const packSizeDisplay =
+    rawPieces > 1 && minBuyQuantity === 1
+      ? `${rawPieces} x ${singleSizeDisplay}`
+      : singleSizeDisplay;
 
   return {
     unitPriceMin,
@@ -523,7 +530,6 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     combinedText,
     totalPrice,
     rawQuantity,
-    multipack?.count ?? null,
   );
 
   const explicitCandidate = parseExplicitUnitPrice(cleanedDescription);

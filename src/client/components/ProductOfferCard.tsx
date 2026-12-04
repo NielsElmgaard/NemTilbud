@@ -33,6 +33,10 @@ export interface ProductOfferCardProps {
     productId: string,
     targetCategoryId: string,
   ) => Promise<void>;
+  onReassignOfferCategory?: (
+    offerId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
   onReassignOfferToProduct?: (
     offerId: string,
     targetProductId: string,
@@ -53,6 +57,7 @@ export function ProductOfferCard({
   onConfirmMerge,
   onCancelMerge,
   onReassignCategory,
+  onReassignOfferCategory,
   onReassignOfferToProduct,
 }: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -295,6 +300,7 @@ export function ProductOfferCard({
             onConfirmMerge={onConfirmMerge}
             onCancelMerge={onCancelMerge}
             onReassignCategory={onReassignCategory}
+            onReassignOfferCategory={onReassignOfferCategory}
             onReassignOfferToProduct={onReassignOfferToProduct}
           />
         ) : null}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDatabase } from "../../src/server/db/client.js";
 import { createApp } from "../../src/server/app.js";
+import { runCliSync } from "../../src/server/cli/sync.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -54,11 +55,11 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
       "365discount",
     ]);
     expect(chainsBody.chains.map((c) => c.externalId)).toEqual([
-      "11deC",
-      "9ba51",
-      "71c90",
-      "267e1m",
-      "DWZE1w",
+      "rema-1000",
+      "netto",
+      "lidl",
+      "meny",
+      "365discount",
     ]);
 
     const categoriesRes = await app.request("/api/categories");
@@ -88,11 +89,11 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -102,11 +103,11 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             rawSnapshot: { id: "rema-w49" },
           },
         ],
-        "9ba51": [
+        "netto": [
           {
             source: "fake",
             externalId: "netto-w49-nonfood",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto uge 49 Nonfood",
             validFrom: "2026-11-27T23:00:00.000Z",
             validTo: "2026-12-04T22:59:59.000Z",
@@ -123,7 +124,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             source: "fake",
             externalId: "offer-current-1",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "REMA 1000 Dansk ovnklar flæskesteg",
             description: "PR. ½ KG",
             totalPrice: 6.95,
@@ -141,7 +142,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             source: "fake",
             externalId: "offer-midweek-upcoming",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Kærgården",
             description: "200 g",
             totalPrice: 10,
@@ -161,7 +162,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             source: "fake",
             externalId: "offer-nonfood-1",
             circularExternalId: "netto-w49-nonfood",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Kronelys",
             description: "10-pak",
             totalPrice: 35,
@@ -260,7 +261,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
     const dataSource: CircularDataSource = {
       sourceName: "fake",
       async fetchCirculars(chainExternalIds) {
-        if (!chainExternalIds.includes("11deC")) {
+        if (!chainExternalIds.includes("rema-1000")) {
           return [];
         }
         if (weekNumber === 49) {
@@ -268,7 +269,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             {
               source: "fake",
               externalId: "rema-w49",
-              chainExternalId: "11deC",
+              chainExternalId: "rema-1000",
               label: "Uge 49",
               validFrom: "2026-11-28T23:00:00.000Z",
               validTo: "2026-12-05T22:59:59.000Z",
@@ -283,7 +284,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
           {
             source: "fake",
             externalId: "rema-w50",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "Uge 50",
             validFrom: "2026-12-05T23:00:00.000Z",
             validTo: "2026-12-12T22:59:59.000Z",
@@ -301,7 +302,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
               source: "fake",
               externalId: "schulstad-1",
               circularExternalId: "rema-w49",
-              chainExternalId: "11deC",
+              chainExternalId: "rema-1000",
               title: "Schulstad Brød",
               description: "470-1080 g",
               totalPrice: currentPrice,
@@ -322,7 +323,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             source: "fake",
             externalId: "lurpak-1",
             circularExternalId: "rema-w50",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak Smør",
             description: "200 g",
             totalPrice: 14,
@@ -397,11 +398,11 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -418,7 +419,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
             source: "fake",
             externalId: "offer-rema-1",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Arla Letmælk",
             description: "1 liter",
             totalPrice: 10,
@@ -435,7 +436,7 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
         ],
       },
       {
-        "9ba51": "Tjek 503 Service Unavailable for Netto",
+        "netto": "Tjek 503 Service Unavailable for Netto",
       },
     );
 
@@ -526,6 +527,149 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
       isStale: boolean;
     };
     expect(staleNow.isStale).toBe(true);
+
+    db.close();
+  });
+
+  it("wires CLI sync identically to POST /api/sync so Alias Rules and Watch evaluation both execute", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const circularsByChain: Record<string, ExternalCircular[]> = {
+      "rema-1000": [
+        {
+          source: "fake",
+          externalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          label: "Uge 49",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T10:00:00.000Z",
+          isNonFood: false,
+          offerCount: 1,
+          rawSnapshot: { id: "rema-w49" },
+        },
+      ],
+    };
+
+    const offersByCircular: Record<string, ExternalOffer[]> = {
+      "rema-w49": [
+        {
+          source: "fake",
+          externalId: "rema-mystery-1",
+          circularExternalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          title: "Gårdens Specialitet",
+          description: "250 g",
+          totalPrice: 20,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T10:00:00.000Z",
+          circularPage: 1,
+          rawQuantity: null,
+          rawSnapshot: { id: "rema-mystery-1" },
+        },
+      ],
+    };
+
+    const dataSource = createFakeDataSource(circularsByChain, offersByCircular);
+    const app = createApp({ db, dataSource, clock: () => now });
+
+    // Seed initial product, then create a persisted Category Alias Rule + Category Watch
+    await app.request("/api/sync", { method: "POST" });
+    const initialOffers = (await (
+      await app.request("/api/offers?window=current")
+    ).json()) as { groups: Array<{ productId: string }> };
+    const mysteryProductId = initialOffers.groups[0]!.productId;
+
+    const aliasRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        productId: mysteryProductId,
+        targetCategoryId: "ost",
+      }),
+    });
+    expect(aliasRes.status).toBe(201);
+
+    const watchRes = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Alle oste",
+        targetType: "category",
+        targetCategoryId: "ost",
+        conditionType: "any",
+      }),
+    });
+    expect(watchRes.status).toBe(201);
+
+    // Publish a new offer with a different pack size in a new circular and run CLI sync
+    circularsByChain["rema-1000"] = [
+      {
+        source: "fake",
+        externalId: "rema-w50",
+        chainExternalId: "rema-1000",
+        label: "Uge 50",
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        isNonFood: false,
+        offerCount: 1,
+        rawSnapshot: { id: "rema-w50" },
+      },
+    ];
+    offersByCircular["rema-w50"] = [
+      {
+        source: "fake",
+        externalId: "rema-mystery-2",
+        circularExternalId: "rema-w50",
+        chainExternalId: "rema-1000",
+        title: "Gårdens Specialitet 300 g",
+        description: "300 g",
+        totalPrice: 22,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        circularPage: 1,
+        rawQuantity: null,
+        rawSnapshot: { id: "rema-mystery-2" },
+      },
+    ];
+
+    const cliResult = await runCliSync({
+      db,
+      dataSource,
+      clock: () => now,
+      silent: true,
+    });
+    expect(cliResult.trigger).toBe("cli");
+    expect(cliResult.status).toBe("completed");
+
+    // Alias Rule kept Category = "ost" AND WatchEvaluator created a Watch Match for the new offer!
+    const ostOffers = (await (
+      await app.request("/api/offers?window=current&categoryId=ost")
+    ).json()) as { offers: Array<{ externalId: string; categoryId: string }> };
+    expect(
+      ostOffers.offers.some(
+        (o) => o.externalId === "rema-mystery-2" && o.categoryId === "ost",
+      ),
+    ).toBe(true);
+
+    const matchesBody = (await (
+      await app.request("/api/watch-matches")
+    ).json()) as { matches: Array<{ offer: { title: string } }> };
+    expect(
+      matchesBody.matches.some((m) =>
+        m.offer.title.includes("Gårdens Specialitet 300 g"),
+      ),
+    ).toBe(true);
 
     db.close();
   });

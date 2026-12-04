@@ -34,11 +34,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -48,11 +48,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             rawSnapshot: { id: "rema-w49" },
           },
         ],
-        "9ba51": [
+        "netto": [
           {
             source: "fake",
             externalId: "netto-w50",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto Uge 50",
             validFrom: "2026-12-05T23:00:00.000Z",
             validTo: "2026-12-12T22:59:59.000Z",
@@ -69,7 +69,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-lurpak-w49",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "200 g",
             totalPrice: 12,
@@ -87,7 +87,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-havregryn-w49",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Ota Solgryn havregryn",
             description: "1000 g",
             totalPrice: 15,
@@ -107,7 +107,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "netto-lurpak-w50",
             circularExternalId: "netto-w50",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "LURPAK Smør",
             description: "250 g",
             totalPrice: 11,
@@ -125,7 +125,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "netto-havregryn-w50",
             circularExternalId: "netto-w50",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Ota Solgryn havregryn",
             description: "1000 g",
             totalPrice: 15,
@@ -202,11 +202,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -216,11 +216,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             rawSnapshot: { id: "rema-w49" },
           },
         ],
-        "71c90": [
+        "lidl": [
           {
             source: "fake",
             externalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             label: "Lidl Uge 50",
             validFrom: "2026-12-06T00:00:00.000Z",
             validTo: "2026-12-12T23:59:59.000Z",
@@ -238,7 +238,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-lurpak",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "200 g",
             totalPrice: 12,
@@ -257,7 +257,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-merrild",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Merrild mellemristet kaffe",
             description: "400 g",
             totalPrice: 40,
@@ -276,7 +276,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-eggs",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Danske skrabeæg",
             description: "10 stk.",
             totalPrice: 25,
@@ -297,7 +297,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-kaergaarden",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Arla Kærgården original",
             description: "200 g",
             totalPrice: 9,
@@ -316,7 +316,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-merrild",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Merrild mellemristet kaffe",
             description: "400 g",
             totalPrice: 34,
@@ -335,7 +335,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-gevalia",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Gevalia mellemristet kaffe",
             description: "400 g",
             totalPrice: 30,
@@ -354,7 +354,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-eggs-kg",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Økologiske skrabeæg",
             description: "1 kg",
             totalPrice: 2,
@@ -429,11 +429,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -451,7 +451,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-kaergaarden-mon",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Arla Kærgården",
             description: "200 g",
             totalPrice: 14,
@@ -470,7 +470,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-kaergaarden-midweek",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Arla Kærgården",
             description: "200 g",
             totalPrice: 10,
@@ -528,11 +528,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -542,11 +542,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             rawSnapshot: { id: "rema-w49" },
           },
         ],
-        "9ba51": [
+        "netto": [
           {
             source: "fake",
             externalId: "netto-w49",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -558,7 +558,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
           {
             source: "fake",
             externalId: "netto-w50-nonfood",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto Uge 50 Nonfood",
             validFrom: "2026-12-05T23:00:00.000Z",
             validTo: "2026-12-12T22:59:59.000Z",
@@ -568,11 +568,11 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             rawSnapshot: { id: "netto-w50-nonfood" },
           },
         ],
-        "71c90": [
+        "lidl": [
           {
             source: "fake",
             externalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             label: "Lidl Uge 50",
             validFrom: "2026-12-06T00:00:00.000Z",
             validTo: "2026-12-12T23:59:59.000Z",
@@ -590,7 +590,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "rema-lurpak",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak smør",
             description: "250 g",
             totalPrice: 16,
@@ -611,7 +611,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "netto-lurpak",
             circularExternalId: "netto-w49",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Lurpak smør",
             description: "250 g",
             totalPrice: 13.5,
@@ -632,7 +632,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "netto-nonfood-item",
             circularExternalId: "netto-w50-nonfood",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Lurpak smør",
             description: "250 g",
             totalPrice: 1,
@@ -653,7 +653,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-lurpak",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Lurpak smør",
             description: "250 g",
             totalPrice: 14.5,
@@ -672,7 +672,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             source: "fake",
             externalId: "lidl-kaergaarden",
             circularExternalId: "lidl-w50",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Arla Kærgården",
             description: "250 g",
             totalPrice: 10,

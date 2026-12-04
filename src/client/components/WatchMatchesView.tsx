@@ -4,6 +4,7 @@ import {
   formatDanishPrice,
   formatUnitPrice,
   formatValidityWindow,
+  formatWatchCondition,
 } from "../format.js";
 
 export interface WatchMatchesViewProps {
@@ -15,23 +16,6 @@ export interface WatchMatchesViewProps {
   onMarkSeen: (matchId: number) => void;
   onMarkAllSeen: () => void;
   onAddMatchToShoppingList: (matchId: number) => void;
-}
-
-function formatConditionSummary(match: WatchMatchDto): string {
-  if (
-    match.watchConditionType === "max_total_price" &&
-    match.watchThresholdValue !== null
-  ) {
-    return `Maks. ${formatDanishPrice(match.watchThresholdValue)}`;
-  }
-  if (
-    match.watchConditionType === "max_unit_price" &&
-    match.watchThresholdValue !== null &&
-    match.watchThresholdUnit !== null
-  ) {
-    return `Maks. ${formatDanishPrice(match.watchThresholdValue).replace(" kr.", "")} kr/${match.watchThresholdUnit}`;
-  }
-  return "Alle tilbud";
 }
 
 export function WatchMatchesView({
@@ -129,7 +113,13 @@ export function WatchMatchesView({
                       {match.isSeen ? "Set" : "Ny"}
                     </span>
                     <span className="watch-match-rule-pill">
-                      {match.watchName} · {formatConditionSummary(match)}
+                      {match.watchName} ·{" "}
+                      {formatWatchCondition(
+                        match.watchConditionType,
+                        match.watchThresholdValue,
+                        match.watchThresholdUnit,
+                        "Alle tilbud",
+                      )}
                     </span>
                     {offer.isUpcoming ? (
                       <span className="upcoming-pill">Kommende</span>

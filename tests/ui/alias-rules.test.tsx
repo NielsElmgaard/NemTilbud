@@ -27,7 +27,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "rema-1000",
     name: "REMA 1000",
-    externalId: "11deC",
+    externalId: "rema-1000",
     color: "#014693",
     logoUrl: null,
     isActiveByDefault: true,
@@ -35,7 +35,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "netto",
     name: "Netto",
-    externalId: "9ba51",
+    externalId: "netto",
     color: "#E5B800",
     logoUrl: null,
     isActiveByDefault: true,
@@ -617,6 +617,133 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       expect(
         screen.getByRole("button", { name: /Vis 1 andet tilbud/i }),
       ).toBeInTheDocument();
+    });
+  });
+
+  it("reassigns an individual Offer's Category directly from the inline correction panel", async () => {
+    const user = userEvent.setup();
+
+    const specialOffer = makeOffer({
+      id: "rema-special-cat",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Gårdens Specialitet",
+      totalPrice: 22,
+      productId: "prod:gaardens-specialitet",
+      productName: "Gårdens Specialitet",
+      categoryId: "kolonial-og-konserves",
+      categoryName: "Kolonial & konserves",
+      unitPriceMin: 88,
+      unitPriceMax: 88,
+      standardUnit: "kg",
+      packSizeDisplay: "250 g",
+    });
+
+    let groupsState: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:gaardens-specialitet",
+        productName: "Gårdens Specialitet",
+        brand: null,
+        categoryId: "kolonial-og-konserves",
+        categoryName: "Kolonial & konserves",
+        categorySortOrder: 14,
+        bestOffer: specialOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const reassignPayloads: ReassignAliasRuleRequest[] = [];
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settingsFixture);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: groupsState,
+          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsState.length,
+            totalOffers: groupsState.reduce((acc, g) => acc + g.offerCount, 0),
+          },
+        } satisfies OffersResponse);
+      }
+      if (url === "/api/alias-rules/reassign" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as ReassignAliasRuleRequest;
+        reassignPayloads.push(body);
+        const cat = categoriesFixture.find((c) => c.id === body.targetCategoryId)!;
+        groupsState = groupsState.map((g) => ({
+          ...g,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          categorySortOrder: cat.sortOrder,
+          bestOffer: {
+            ...g.bestOffer,
+            categoryId: cat.id,
+            categoryName: cat.name,
+          },
+        }));
+        return jsonResponse(
+          {
+            rule: {
+              id: 1,
+              ruleType: "category_reassignment",
+              matchScope: "title",
+              matchKey: "gårdens specialitet",
+              sourceLabel: "Gårdens Specialitet",
+              sourceProductId: "prod:gaardens-specialitet",
+              targetProductId: null,
+              targetProductName: null,
+              targetCategoryId: cat.id,
+              targetCategoryName: cat.name,
+              createdAt: "2026-11-30T10:15:00.000Z",
+              updatedAt: "2026-11-30T10:15:00.000Z",
+            },
+            affectedOfferCount: 1,
+            targetProductId: "prod:gaardens-specialitet",
+            targetCategoryId: cat.id,
+          } satisfies AliasRuleMutationResponse,
+          201,
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Gårdens Specialitet")).toBeInTheDocument();
+
+    const card = screen.getByText("Gårdens Specialitet").closest("article")!;
+    await user.click(within(card).getByRole("button", { name: "Ret match" }));
+    await user.selectOptions(
+      within(card).getByLabelText("Gælder for"),
+      "offer",
+    );
+    await user.selectOptions(within(card).getByLabelText("Ny kategori"), "ost");
+    await user.click(within(card).getByRole("button", { name: "Gem kategori" }));
+
+    await waitFor(() => {
+      expect(reassignPayloads).toEqual([
+        {
+          offerId: "rema-special-cat",
+          targetCategoryId: "ost",
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      const updatedCard = screen
+        .getByText("Gårdens Specialitet")
+        .closest("article")!;
+      expect(within(updatedCard).getByText("Ost")).toBeInTheDocument();
     });
   });
 });

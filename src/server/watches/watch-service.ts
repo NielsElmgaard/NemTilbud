@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import type {
   CreateWatchRequest,
   DeleteWatchResponse,
@@ -13,6 +13,7 @@ import type {
   WatchTargetType,
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
+import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
   categories,
   chains,
@@ -21,6 +22,7 @@ import {
   watches,
   watchMatches,
 } from "../db/schema.js";
+import { validateChainIdList } from "../db/validation.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
 export class WatchValidationError extends Error {
@@ -161,7 +163,7 @@ export class WatchService {
 
     const created = this.getWatchById(inserted.id);
     if (!created) {
-      throw new WatchNotFoundError(`Overvågning ikke fundet: ${inserted.id}`);
+      throw new WatchNotFoundError(`Watch not found: ${inserted.id}`);
     }
     return created;
   }
@@ -174,7 +176,7 @@ export class WatchService {
       .get();
 
     if (!existing) {
-      throw new WatchNotFoundError(`Overvågning ikke fundet: ${id}`);
+      throw new WatchNotFoundError(`Watch not found: ${id}`);
     }
 
     if (!patch || typeof patch !== "object") {
@@ -277,7 +279,7 @@ export class WatchService {
 
     const updated = this.getWatchById(id);
     if (!updated) {
-      throw new WatchNotFoundError(`Overvågning ikke fundet: ${id}`);
+      throw new WatchNotFoundError(`Watch not found: ${id}`);
     }
     return updated;
   }
@@ -289,7 +291,7 @@ export class WatchService {
       .run();
 
     if (result.changes === 0) {
-      throw new WatchNotFoundError(`Overvågning ikke fundet: ${id}`);
+      throw new WatchNotFoundError(`Watch not found: ${id}`);
     }
 
     return { deleted: true, id };
@@ -442,38 +444,11 @@ export class WatchService {
       }
     }
 
-    const productsById = new Map<
-      string,
-      { id: string; name: string; brand: string | null; categoryId: string }
-    >();
-    if (productIds.size > 0) {
-      const productRows = this.db.db
-        .select({
-          id: products.id,
-          name: products.name,
-          brand: products.brand,
-          categoryId: products.categoryId,
-        })
-        .from(products)
-        .where(inArray(products.id, [...productIds]))
-        .all();
-      for (const product of productRows) {
-        productsById.set(product.id, product);
-        categoryIds.add(product.categoryId);
-      }
-    }
-
-    const categoriesById = new Map<string, { id: string; name: string }>();
-    if (categoryIds.size > 0) {
-      const categoryRows = this.db.db
-        .select({ id: categories.id, name: categories.name })
-        .from(categories)
-        .where(inArray(categories.id, [...categoryIds]))
-        .all();
-      for (const category of categoryRows) {
-        categoriesById.set(category.id, category);
-      }
-    }
+    const { productsById, categoriesById } = hydrateProductsAndCategories(
+      this.db,
+      productIds,
+      categoryIds,
+    );
 
     return rows.map((row) => {
       const { match, watch, offer, chain } = row;
@@ -666,9 +641,6 @@ export class WatchService {
 
     let validatedChainIds: string[] | null = null;
     if (input.chainIds !== null) {
-      if (!Array.isArray(input.chainIds)) {
-        throw new WatchValidationError("chainIds skal være en liste eller null");
-      }
       const knownChains = new Set(
         this.db.db
           .select({ id: chains.id })
@@ -676,18 +648,12 @@ export class WatchService {
           .all()
           .map((c) => c.id),
       );
-      const unique: string[] = [];
-      const seen = new Set<string>();
-      for (const id of input.chainIds) {
-        if (typeof id !== "string" || !knownChains.has(id)) {
-          throw new WatchValidationError(`Ukendt kæde-id: ${String(id)}`);
-        }
-        if (!seen.has(id)) {
-          seen.add(id);
-          unique.push(id);
-        }
-      }
-      validatedChainIds = unique;
+      validatedChainIds = validateChainIdList(input.chainIds, knownChains, {
+        fieldName: "chainIds",
+        emptyMessage:
+          "chainIds must contain at least one valid Chain ID or be null",
+        createError: (message) => new WatchValidationError(message),
+      });
     }
 
     let finalName: string;

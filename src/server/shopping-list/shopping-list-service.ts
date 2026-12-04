@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type {
   ClearShoppingListResponse,
   ClearShoppingListScope,
@@ -11,11 +11,10 @@ import type {
   UpdateShoppingListEntryRequest,
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
+import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
-  categories,
   chains,
   offers,
-  products,
   shoppingListEntries,
 } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
@@ -448,38 +447,11 @@ export class ShoppingListService {
       }
     }
 
-    const productsById = new Map<
-      string,
-      { id: string; name: string; brand: string | null; categoryId: string }
-    >();
-    if (productIds.size > 0) {
-      const productRows = this.db.db
-        .select({
-          id: products.id,
-          name: products.name,
-          brand: products.brand,
-          categoryId: products.categoryId,
-        })
-        .from(products)
-        .where(inArray(products.id, [...productIds]))
-        .all();
-      for (const p of productRows) {
-        productsById.set(p.id, p);
-        rawCategoryIds.add(p.categoryId);
-      }
-    }
-
-    const categoriesById = new Map<string, { id: string; name: string }>();
-    if (rawCategoryIds.size > 0) {
-      const categoryRows = this.db.db
-        .select({ id: categories.id, name: categories.name })
-        .from(categories)
-        .where(inArray(categories.id, [...rawCategoryIds]))
-        .all();
-      for (const c of categoryRows) {
-        categoriesById.set(c.id, c);
-      }
-    }
+    const { productsById, categoriesById } = hydrateProductsAndCategories(
+      this.db,
+      productIds,
+      rawCategoryIds,
+    );
 
     const warningTargetsByOfferId = new Map<string, WarningTargetOffer>();
 

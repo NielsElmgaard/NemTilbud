@@ -17,7 +17,7 @@ export const INITIAL_CHAINS: readonly SeedChain[] = [
   {
     id: "rema-1000",
     name: "REMA 1000",
-    externalId: "11deC",
+    externalId: "rema-1000",
     color: "#014693",
     logoUrl: null,
     sortOrder: 1,
@@ -25,7 +25,7 @@ export const INITIAL_CHAINS: readonly SeedChain[] = [
   {
     id: "netto",
     name: "Netto",
-    externalId: "9ba51",
+    externalId: "netto",
     color: "#E5B800",
     logoUrl: null,
     sortOrder: 2,
@@ -33,7 +33,7 @@ export const INITIAL_CHAINS: readonly SeedChain[] = [
   {
     id: "lidl",
     name: "Lidl",
-    externalId: "71c90",
+    externalId: "lidl",
     color: "#0347A1",
     logoUrl: null,
     sortOrder: 3,
@@ -41,7 +41,7 @@ export const INITIAL_CHAINS: readonly SeedChain[] = [
   {
     id: "meny",
     name: "MENY",
-    externalId: "267e1m",
+    externalId: "meny",
     color: "#CD0931",
     logoUrl: null,
     sortOrder: 4,
@@ -49,7 +49,7 @@ export const INITIAL_CHAINS: readonly SeedChain[] = [
   {
     id: "365discount",
     name: "365discount",
-    externalId: "DWZE1w",
+    externalId: "365discount",
     color: "#01AA46",
     logoUrl: null,
     sortOrder: 5,

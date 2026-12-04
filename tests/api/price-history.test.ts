@@ -116,10 +116,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     // Plus an offer for the same Product without valid Unit Price (should be ignored in history count)
     feed.setData(
       {
-        "11deC": [
+        "rema-1000": [
           makeCircular(
             "rema-2025-w46",
-            "11deC",
+            "rema-1000",
             "2025-11-08T00:00:00.000Z",
             "2025-11-15T23:59:59.000Z",
             "Uge 46 2025",
@@ -131,7 +131,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-w46",
             circularExternalId: "rema-2025-w46",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak Smør",
             totalPrice: 12,
             grams: 200,
@@ -141,7 +141,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-w46-nosize",
             circularExternalId: "rema-2025-w46",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak Smør",
             totalPrice: 15,
             grams: null,
@@ -188,10 +188,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-02-10T10:00:00.000Z");
     feed.setData(
       {
-        "9ba51": [
+        "netto": [
           makeCircular(
             "netto-2026-w07",
-            "9ba51",
+            "netto",
             "2026-02-08T00:00:00.000Z",
             "2026-02-15T23:59:59.000Z",
             "Uge 7 2026",
@@ -203,7 +203,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-w07",
             circularExternalId: "netto-2026-w07",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Lurpak Smør",
             totalPrice: 17.5,
             grams: 250,
@@ -232,10 +232,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-05-10T10:00:00.000Z");
     feed.setData(
       {
-        "71c90": [
+        "lidl": [
           makeCircular(
             "lidl-2026-w19",
-            "71c90",
+            "lidl",
             "2026-05-08T00:00:00.000Z",
             "2026-05-15T23:59:59.000Z",
             "Uge 19 2026",
@@ -247,7 +247,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-w19",
             circularExternalId: "lidl-2026-w19",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Lurpak Smør",
             totalPrice: 10,
             grams: 200,
@@ -278,10 +278,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-12-10T10:00:00.000Z");
     feed.setData(
       {
-        "11deC": [
+        "rema-1000": [
           makeCircular(
             "rema-2026-w50",
-            "11deC",
+            "rema-1000",
             "2026-12-08T00:00:00.000Z",
             "2026-12-15T23:59:59.000Z",
             "Uge 50 2026",
@@ -293,7 +293,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-w50",
             circularExternalId: "rema-2026-w50",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak Smør",
             totalPrice: 16,
             grams: 200,
@@ -322,10 +322,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2027-06-10T10:00:00.000Z");
     feed.setData(
       {
-        "9ba51": [
+        "netto": [
           makeCircular(
             "netto-2027-w23",
-            "9ba51",
+            "netto",
             "2027-06-08T00:00:00.000Z",
             "2027-06-15T23:59:59.000Z",
             "Uge 23 2027",
@@ -337,7 +337,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-2027-w23",
             circularExternalId: "netto-2027-w23",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Lurpak Smør",
             totalPrice: 13,
             grams: 200,
@@ -374,10 +374,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     // Old point (> 12 months before final clock 2026-11-30): Oct 2025 @ 40 kr/kg
     feed.setData(
       {
-        "11deC": [
+        "rema-1000": [
           makeCircular(
             "rema-2025-w41",
-            "11deC",
+            "rema-1000",
             "2025-10-08T00:00:00.000Z",
             "2025-10-15T23:59:59.000Z",
             "Uge 41 2025",
@@ -389,7 +389,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kaergaarden-old",
             circularExternalId: "rema-2025-w41",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Kærgården",
             totalPrice: 8,
             grams: 200,
@@ -405,10 +405,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-01-10T10:00:00.000Z");
     feed.setData(
       {
-        "9ba51": [
+        "netto": [
           makeCircular(
             "netto-2026-w02",
-            "9ba51",
+            "netto",
             "2026-01-08T00:00:00.000Z",
             "2026-01-15T23:59:59.000Z",
             "Uge 2 2026",
@@ -420,7 +420,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kaergaarden-jan",
             circularExternalId: "netto-2026-w02",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Kærgården",
             totalPrice: 10,
             grams: 200,
@@ -436,10 +436,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-06-10T10:00:00.000Z");
     feed.setData(
       {
-        "71c90": [
+        "lidl": [
           makeCircular(
             "lidl-2026-w24",
-            "71c90",
+            "lidl",
             "2026-06-08T00:00:00.000Z",
             "2026-06-15T23:59:59.000Z",
             "Uge 24 2026",
@@ -451,7 +451,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kaergaarden-jun",
             circularExternalId: "lidl-2026-w24",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Kærgården",
             totalPrice: 12,
             grams: 200,
@@ -467,10 +467,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-11-30T10:00:00.000Z");
     feed.setData(
       {
-        "11deC": [
+        "rema-1000": [
           makeCircular(
             "rema-2026-w49",
-            "11deC",
+            "rema-1000",
             "2026-11-28T00:00:00.000Z",
             "2026-12-05T23:59:59.000Z",
             "Uge 49 2026",
@@ -482,7 +482,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kaergaarden-nov",
             circularExternalId: "rema-2026-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Kærgården",
             totalPrice: 14,
             grams: 200,
@@ -492,7 +492,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kaergaarden-nov-nosize",
             circularExternalId: "rema-2026-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Kærgården",
             totalPrice: 20,
             grams: null,
@@ -625,10 +625,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
 
     feed.setData(
       {
-        "11deC": [
+        "rema-1000": [
           makeCircular(
             "rema-w1",
-            "11deC",
+            "rema-1000",
             "2026-02-08T00:00:00.000Z",
             "2026-02-15T23:59:59.000Z",
           ),
@@ -639,7 +639,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-1",
             circularExternalId: "rema-w1",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak Smør",
             totalPrice: 12, // 60 kr/kg
             grams: 200,
@@ -649,7 +649,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeLiterOffer({
             externalId: "arla-1",
             circularExternalId: "rema-w1",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Arla Letmælk",
             totalPrice: 10, // 10 kr/l
             validFrom: "2026-02-08T00:00:00.000Z",
@@ -658,7 +658,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kohberg-1",
             circularExternalId: "rema-w1",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Kohberg Rugbrød",
             totalPrice: 10, // 20 kr/kg
             grams: 500,
@@ -668,7 +668,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "bakkedal-1",
             circularExternalId: "rema-w1",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Bakkedal Smør",
             totalPrice: 10, // 50 kr/kg
             grams: 200,
@@ -684,10 +684,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-06-10T10:00:00.000Z");
     feed.setData(
       {
-        "9ba51": [
+        "netto": [
           makeCircular(
             "netto-w2",
-            "9ba51",
+            "netto",
             "2026-06-08T00:00:00.000Z",
             "2026-06-15T23:59:59.000Z",
           ),
@@ -698,7 +698,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-2",
             circularExternalId: "netto-w2",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Lurpak Smør",
             totalPrice: 16, // 80 kr/kg
             grams: 200,
@@ -708,7 +708,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeLiterOffer({
             externalId: "arla-2",
             circularExternalId: "netto-w2",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Arla Letmælk",
             totalPrice: 12, // 12 kr/l
             validFrom: "2026-06-08T00:00:00.000Z",
@@ -717,7 +717,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kohberg-2",
             circularExternalId: "netto-w2",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Kohberg Rugbrød",
             totalPrice: 12, // 24 kr/kg
             grams: 500,
@@ -727,7 +727,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "bakkedal-2",
             circularExternalId: "netto-w2",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Bakkedal Smør",
             totalPrice: 10, // 50 kr/kg
             grams: 200,
@@ -750,18 +750,18 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     now = new Date("2026-11-30T10:00:00.000Z");
     feed.setData(
       {
-        "11deC": [
+        "rema-1000": [
           makeCircular(
             "rema-w3",
-            "11deC",
+            "rema-1000",
             "2026-11-28T00:00:00.000Z",
             "2026-12-05T23:59:59.000Z",
           ),
         ],
-        "71c90": [
+        "lidl": [
           makeCircular(
             "lidl-w3",
-            "71c90",
+            "lidl",
             "2026-11-28T00:00:00.000Z",
             "2026-12-05T23:59:59.000Z",
           ),
@@ -772,7 +772,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-3-rema",
             circularExternalId: "rema-w3",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Lurpak Smør",
             totalPrice: 10, // 50 kr/kg
             grams: 200,
@@ -782,7 +782,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeLiterOffer({
             externalId: "arla-3",
             circularExternalId: "rema-w3",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Arla Letmælk",
             totalPrice: 9.5, // 9.5 kr/l
             validFrom: "2026-11-28T00:00:00.000Z",
@@ -791,7 +791,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "kohberg-3",
             circularExternalId: "rema-w3",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Kohberg Rugbrød",
             totalPrice: 13, // 26 kr/kg
             grams: 500,
@@ -801,7 +801,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "bakkedal-3",
             circularExternalId: "rema-w3",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Bakkedal Smør",
             totalPrice: 10, // 50 kr/kg
             grams: 200,
@@ -811,7 +811,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "merrild-1",
             circularExternalId: "rema-w3",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Merrild Kaffe",
             totalPrice: 36, // 90 kr/kg
             grams: 400,
@@ -823,7 +823,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
           makeWeightOffer({
             externalId: "lurpak-3-lidl",
             circularExternalId: "lidl-w3",
-            chainExternalId: "71c90",
+            chainExternalId: "lidl",
             title: "Lurpak Smør",
             totalPrice: 14, // 70 kr/kg (above median 65)
             grams: 200,
