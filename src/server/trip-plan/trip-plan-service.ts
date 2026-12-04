@@ -8,6 +8,10 @@ import type {
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
 import { chains, offers } from "../db/schema.js";
+import {
+  VALID_TRIP_PLAN_PRIORITY_MODES,
+  validateChainIdList,
+} from "../db/validation.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import type { SettingsService } from "../settings/settings-service.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
@@ -17,12 +21,6 @@ import {
   type OptimizerOfferEntry,
   optimizeTripPlan,
 } from "./trip-plan-optimizer.js";
-
-const VALID_PRIORITY_MODES = new Set<TripPlanPriorityMode>([
-  "max_coverage_then_lowest_total",
-  "lowest_total_then_max_coverage",
-  "full_coverage_only",
-]);
 
 export class TripPlanValidationError extends Error {
   constructor(message: string) {
@@ -72,24 +70,18 @@ export class TripPlanService {
     }
 
     // Resolve eligible Chains
+    const validChainIds = new Set(chainById.keys());
     let eligibleChainIds: string[];
     if (request.eligibleChainIds !== undefined) {
-      if (!Array.isArray(request.eligibleChainIds)) {
-        throw new TripPlanValidationError("eligibleChainIds skal være en liste");
-      }
-      const deduped: string[] = [];
-      for (const id of request.eligibleChainIds) {
-        if (typeof id !== "string" || !chainById.has(id)) {
-          throw new TripPlanValidationError(`Ukendt kæde-id: ${String(id)}`);
-        }
-        if (!deduped.includes(id)) {
-          deduped.push(id);
-        }
-      }
-      if (deduped.length === 0) {
-        throw new TripPlanValidationError("Vælg mindst én kæde til indkøbsplanen");
-      }
-      eligibleChainIds = deduped;
+      eligibleChainIds = validateChainIdList(
+        request.eligibleChainIds,
+        validChainIds,
+        {
+          fieldName: "eligibleChainIds",
+          emptyMessage: "Vælg mindst én kæde til indkøbsplanen",
+          createError: (message) => new TripPlanValidationError(message),
+        },
+      );
     } else {
       eligibleChainIds =
         settings.defaultChainIds.length > 0
@@ -125,7 +117,7 @@ export class TripPlanService {
     // Resolve priorityMode
     let priorityMode: TripPlanPriorityMode = settings.tripPlanPriorityMode;
     if (request.priorityMode !== undefined) {
-      if (!VALID_PRIORITY_MODES.has(request.priorityMode)) {
+      if (!VALID_TRIP_PLAN_PRIORITY_MODES.has(request.priorityMode)) {
         throw new TripPlanValidationError(
           `Ugyldig priorityMode: ${String(request.priorityMode)}`,
         );

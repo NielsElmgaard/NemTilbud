@@ -6,13 +6,11 @@ import type {
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
 import { appSettings, chains } from "../db/schema.js";
+import {
+  VALID_TRIP_PLAN_PRIORITY_MODES,
+  validateChainIdList,
+} from "../db/validation.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
-
-const VALID_PRIORITY_MODES = new Set<TripPlanPriorityMode>([
-  "max_coverage_then_lowest_total",
-  "lowest_total_then_max_coverage",
-  "full_coverage_only",
-]);
 
 export class SettingsValidationError extends Error {
   constructor(message: string) {
@@ -83,7 +81,7 @@ export class SettingsService {
       parsedChainIds = allChains.map((c) => c.id);
     }
 
-    const priorityMode: TripPlanPriorityMode = VALID_PRIORITY_MODES.has(
+    const priorityMode: TripPlanPriorityMode = VALID_TRIP_PLAN_PRIORITY_MODES.has(
       row.tripPlanPriorityMode as TripPlanPriorityMode,
     )
       ? (row.tripPlanPriorityMode as TripPlanPriorityMode)
@@ -109,22 +107,11 @@ export class SettingsService {
 
     let nextChainIds = current.defaultChainIds;
     if (patch.defaultChainIds !== undefined) {
-      if (!Array.isArray(patch.defaultChainIds)) {
-        throw new SettingsValidationError("defaultChainIds skal være en liste");
-      }
-      const deduped: string[] = [];
-      for (const id of patch.defaultChainIds) {
-        if (typeof id !== "string" || !validChainIds.has(id)) {
-          throw new SettingsValidationError(`Ukendt kæde-id: ${String(id)}`);
-        }
-        if (!deduped.includes(id)) {
-          deduped.push(id);
-        }
-      }
-      if (deduped.length === 0) {
-        throw new SettingsValidationError("Vælg mindst én aktiv kæde");
-      }
-      nextChainIds = deduped;
+      nextChainIds = validateChainIdList(patch.defaultChainIds, validChainIds, {
+        fieldName: "defaultChainIds",
+        emptyMessage: "Vælg mindst én aktiv kæde",
+        createError: (message) => new SettingsValidationError(message),
+      });
     }
 
     let nextIncludeNonFood = current.includeNonFood;
@@ -137,7 +124,7 @@ export class SettingsService {
 
     let nextPriorityMode = current.tripPlanPriorityMode;
     if (patch.tripPlanPriorityMode !== undefined) {
-      if (!VALID_PRIORITY_MODES.has(patch.tripPlanPriorityMode)) {
+      if (!VALID_TRIP_PLAN_PRIORITY_MODES.has(patch.tripPlanPriorityMode)) {
         throw new SettingsValidationError(
           `Ugyldig tripPlanPriorityMode: ${String(patch.tripPlanPriorityMode)}`,
         );

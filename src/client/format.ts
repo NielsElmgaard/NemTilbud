@@ -1,4 +1,4 @@
-import type { StandardUnit } from "../shared/types.js";
+import type { StandardUnit, WatchConditionType } from "../shared/types.js";
 
 const DANISH_TIME_ZONE = "Europe/Copenhagen";
 
@@ -90,4 +90,23 @@ export function formatSignedPercent(deltaPercent: number): string {
     return `-${formatted}%`;
   }
   return "0%";
+}
+
+export function formatWatchCondition(
+  conditionType: WatchConditionType,
+  thresholdValue: number | null,
+  thresholdUnit: StandardUnit | null,
+  anyLabel = "Alle matchende tilbud",
+): string {
+  if (conditionType === "max_total_price" && thresholdValue !== null) {
+    return `Maks. ${formatDanishPrice(thresholdValue)}`;
+  }
+  if (
+    conditionType === "max_unit_price" &&
+    thresholdValue !== null &&
+    thresholdUnit !== null
+  ) {
+    return `Maks. ${formatDanishPrice(thresholdValue).replace(" kr.", "")} kr/${thresholdUnit}`;
+  }
+  return anyLabel;
 }

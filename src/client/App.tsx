@@ -12,6 +12,8 @@ import type {
   OffersResponse,
   OptimizeTripPlanResponse,
   ProductOfferGroupDto,
+  ProductsResponse,
+  ProductSummaryDto,
   ShoppingListResponse,
   SyncStatusResponse,
   TripPlanPriorityMode,
@@ -129,6 +131,7 @@ export function App({ fetchImpl }: AppProps) {
   );
 
   const [groups, setGroups] = useState<ProductOfferGroupDto[]>([]);
+  const [allProducts, setAllProducts] = useState<ProductSummaryDto[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -250,6 +253,21 @@ export function App({ fetchImpl }: AppProps) {
     return statusData;
   }, [fetcher]);
 
+  const fetchProducts = useCallback(
+    async (options?: { ignoreNotFound?: boolean }) => {
+      const res = await fetcher("/api/products");
+      if (!res.ok) {
+        if (options?.ignoreNotFound && res.status === 404) {
+          return;
+        }
+        throw new Error(`Kunne ikke hente produkter (${res.status})`);
+      }
+      const data = (await res.json()) as ProductsResponse;
+      setAllProducts(data.products ?? []);
+    },
+    [fetcher],
+  );
+
   const fetchWatches = useCallback(
     async (options?: { ignoreNotFound?: boolean }) => {
       const res = await fetcher("/api/watches");
@@ -313,6 +331,7 @@ export function App({ fetchImpl }: AppProps) {
         await Promise.all([
           fetchSyncStatus(),
           fetchOffers(offerParams),
+          fetchProducts({ ignoreNotFound: true }),
           fetchShoppingList(
             {
               chainIds: offerParams.chainIds,
@@ -335,6 +354,7 @@ export function App({ fetchImpl }: AppProps) {
     [
       fetcher,
       fetchOffers,
+      fetchProducts,
       fetchShoppingList,
       fetchSyncStatus,
       fetchWatchMatches,
@@ -422,6 +442,7 @@ export function App({ fetchImpl }: AppProps) {
 
         await Promise.all([
           fetchOffers(initialOfferParams),
+          fetchProducts({ ignoreNotFound: true }),
           fetchShoppingList(
             {
               chainIds: initialChainIds,
@@ -470,6 +491,7 @@ export function App({ fetchImpl }: AppProps) {
   }, [
     fetcher,
     fetchOffers,
+    fetchProducts,
     fetchShoppingList,
     fetchWatches,
     fetchWatchMatches,
@@ -1158,6 +1180,7 @@ export function App({ fetchImpl }: AppProps) {
         goodOffersOnly,
         includeNonFood,
       }),
+      fetchProducts({ ignoreNotFound: true }),
       fetchShoppingList(
         { chainIds: activeChainIds, includeNonFood },
         { ignoreNotFound: true },
@@ -1172,6 +1195,7 @@ export function App({ fetchImpl }: AppProps) {
     goodOffersOnly,
     includeNonFood,
     fetchOffers,
+    fetchProducts,
     fetchShoppingList,
   ]);
 
@@ -1225,6 +1249,39 @@ export function App({ fetchImpl }: AppProps) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ productId, targetCategoryId }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
+        );
+      }
+      await reloadCurrentOffers();
+      if (isAliasRulesOpen) {
+        await fetchAliasRules();
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
+      );
+    } finally {
+      setIsCorrectionSubmitting(false);
+    }
+  };
+
+  const handleReassignOfferCategory = async (
+    offerId: string,
+    targetCategoryId: string,
+  ) => {
+    setIsCorrectionSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetcher("/api/alias-rules/reassign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ offerId, targetCategoryId }),
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as {
@@ -1305,25 +1362,51 @@ export function App({ fetchImpl }: AppProps) {
     }
   };
 
-  const availableTargetProducts: TargetProductOption[] = useMemo(
-    () =>
-      groups.map((group) => ({
-        productId: group.productId,
-        productName: group.productName,
-        categoryName: group.categoryName,
-      })),
-    [groups],
-  );
+  const availableTargetProducts: TargetProductOption[] = useMemo(() => {
+    const byId = new Map<string, TargetProductOption>();
+    for (const product of allProducts) {
+      byId.set(product.id, {
+        productId: product.id,
+        productName: product.name,
+        categoryName: product.categoryName,
+      });
+    }
+    for (const group of groups) {
+      if (!byId.has(group.productId)) {
+        byId.set(group.productId, {
+          productId: group.productId,
+          productName: group.productName,
+          categoryName: group.categoryName,
+        });
+      }
+    }
+    return [...byId.values()].sort((a, b) =>
+      a.productName.localeCompare(b.productName, "da-DK"),
+    );
+  }, [allProducts, groups]);
 
-  const watchProductOptions: WatchProductOption[] = useMemo(
-    () =>
-      groups.map((group) => ({
-        productId: group.productId,
-        productName: group.productName,
-        brand: group.brand,
-      })),
-    [groups],
-  );
+  const watchProductOptions: WatchProductOption[] = useMemo(() => {
+    const byId = new Map<string, WatchProductOption>();
+    for (const product of allProducts) {
+      byId.set(product.id, {
+        productId: product.id,
+        productName: product.name,
+        brand: product.brand,
+      });
+    }
+    for (const group of groups) {
+      if (!byId.has(group.productId)) {
+        byId.set(group.productId, {
+          productId: group.productId,
+          productName: group.productName,
+          brand: group.brand,
+        });
+      }
+    }
+    return [...byId.values()].sort((a, b) =>
+      a.productName.localeCompare(b.productName, "da-DK"),
+    );
+  }, [allProducts, groups]);
 
   const groupedByCategory = useMemo(() => {
     if (sortMode !== "category" || selectedCategoryId) {
@@ -1643,6 +1726,7 @@ export function App({ fetchImpl }: AppProps) {
                           onConfirmMerge={handleConfirmMerge}
                           onCancelMerge={() => setMergeSourceProduct(null)}
                           onReassignCategory={handleReassignCategory}
+                          onReassignOfferCategory={handleReassignOfferCategory}
                           onReassignOfferToProduct={
                             handleReassignOfferToProduct
                           }
@@ -1674,6 +1758,7 @@ export function App({ fetchImpl }: AppProps) {
                     onConfirmMerge={handleConfirmMerge}
                     onCancelMerge={() => setMergeSourceProduct(null)}
                     onReassignCategory={handleReassignCategory}
+                    onReassignOfferCategory={handleReassignOfferCategory}
                     onReassignOfferToProduct={handleReassignOfferToProduct}
                   />
                 ))}

@@ -4,6 +4,7 @@ import type {
   OfferSortMode,
   OffersResponse,
   OfferWindow,
+  PriceVerdictDto,
   ProductOfferGroupDto,
   StandardUnit,
 } from "../../shared/types.js";
@@ -17,35 +18,21 @@ import type { Clock } from "../ingestion/circular-data-source.js";
 import { NextWeekWarningService } from "../warnings/next-week-warning-service.js";
 
 export interface QueryOffersParams {
-  window?: string;
-  chainIdsParam?: string | undefined;
-  categoryId?: string | undefined;
-  q?: string | undefined;
-  includeNonFood?: string | undefined;
-  goodOffersOnly?: string | undefined;
-  sort?: string | undefined;
+  window?: OfferWindow;
+  /** `undefined` = all Chains; `[]` = user explicitly deselected all Chains */
+  chainIds?: readonly string[];
+  categoryId?: string;
+  q?: string;
+  includeNonFood?: boolean;
+  goodOffersOnly?: boolean;
+  sort?: OfferSortMode;
+  sortExplicit?: boolean;
 }
 
-function parseWindow(raw: string | undefined): OfferWindow {
-  if (raw === "upcoming" || raw === "all" || raw === "current") {
-    return raw;
-  }
-  return "current";
-}
-
-function parseSort(raw: string | undefined): {
-  mode: OfferSortMode;
-  explicit: boolean;
-} {
-  if (
-    raw === "category" ||
-    raw === "price_verdict" ||
-    raw === "unit_price" ||
-    raw === "total_price"
-  ) {
-    return { mode: raw, explicit: true };
-  }
-  return { mode: "category", explicit: false };
+interface SortableOfferView {
+  offer: OfferDto;
+  priceVerdict: PriceVerdictDto | null;
+  categorySortOrder: number;
 }
 
 function compareNullableAsc(a: number | null, b: number | null): number {
@@ -79,6 +66,75 @@ function compareOffersForBest(a: OfferDto, b: OfferDto): number {
     return validDiff;
   }
   return a.chainName.localeCompare(b.chainName, "da-DK");
+}
+
+function compareBySortMode(
+  a: SortableOfferView,
+  b: SortableOfferView,
+  sortMode: OfferSortMode,
+  tieBreaker: () => number,
+): number {
+  switch (sortMode) {
+    case "price_verdict": {
+      const pctDiff = compareNullableAsc(
+        a.priceVerdict?.deltaPercent ?? null,
+        b.priceVerdict?.deltaPercent ?? null,
+      );
+      if (pctDiff !== 0) {
+        return pctDiff;
+      }
+      const absDiff = compareNullableAsc(
+        a.priceVerdict?.deltaAbsolute ?? null,
+        b.priceVerdict?.deltaAbsolute ?? null,
+      );
+      if (absDiff !== 0) {
+        return absDiff;
+      }
+      return tieBreaker();
+    }
+    case "unit_price": {
+      const minDiff = compareNullableAsc(
+        a.offer.unitPriceMin,
+        b.offer.unitPriceMin,
+      );
+      if (minDiff !== 0) {
+        return minDiff;
+      }
+      const maxDiff = compareNullableAsc(
+        a.offer.unitPriceMax,
+        b.offer.unitPriceMax,
+      );
+      if (maxDiff !== 0) {
+        return maxDiff;
+      }
+      const totalDiff = a.offer.totalPrice - b.offer.totalPrice;
+      if (totalDiff !== 0) {
+        return totalDiff;
+      }
+      return tieBreaker();
+    }
+    case "total_price": {
+      const totalDiff = a.offer.totalPrice - b.offer.totalPrice;
+      if (totalDiff !== 0) {
+        return totalDiff;
+      }
+      const unitDiff = compareNullableAsc(
+        a.offer.unitPriceMin,
+        b.offer.unitPriceMin,
+      );
+      if (unitDiff !== 0) {
+        return unitDiff;
+      }
+      return tieBreaker();
+    }
+    case "category": {
+      const catDiff = a.categorySortOrder - b.categorySortOrder;
+      if (catDiff !== 0) {
+        return catDiff;
+      }
+      return tieBreaker();
+    }
+  }
 }
 
 function matchesSearchQuery(offer: OfferDto, tokens: readonly string[]): boolean {
@@ -124,31 +180,26 @@ export class OffersService {
   queryOffers(params: QueryOffersParams): OffersResponse {
     const now = this.clock();
     const nowIso = now.toISOString();
-    const offerWindow = parseWindow(params.window);
-    const { mode: sortMode, explicit: sortExplicit } = parseSort(params.sort);
-    const goodOffersOnly = params.goodOffersOnly === "true";
+    const offerWindow: OfferWindow = params.window ?? "current";
+    const sortMode: OfferSortMode = params.sort ?? "category";
+    const sortExplicit = params.sortExplicit ?? params.sort !== undefined;
+    const includeNonFood = params.includeNonFood ?? true;
+    const goodOffersOnly = params.goodOffersOnly ?? false;
+    const activeChainIds = params.chainIds;
 
-    let activeChainIds: string[] | undefined;
-    // Explicit empty chainIds="" means user deselected all chains -> return empty result
-    if (params.chainIdsParam !== undefined) {
-      const ids = params.chainIdsParam
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      if (ids.length === 0) {
-        return {
-          groups: [],
-          offers: [],
-          meta: {
-            window: offerWindow,
-            sort: sortMode,
-            goodOffersOnly,
-            totalGroups: 0,
-            totalOffers: 0,
-          },
-        };
-      }
-      activeChainIds = ids;
+    // Explicit empty chainIds=[] means user deselected all chains -> return empty result
+    if (activeChainIds !== undefined && activeChainIds.length === 0) {
+      return {
+        groups: [],
+        offers: [],
+        meta: {
+          window: offerWindow,
+          sort: sortMode,
+          goodOffersOnly,
+          totalGroups: 0,
+          totalOffers: 0,
+        },
+      };
     }
 
     const conditions = [];
@@ -160,12 +211,12 @@ export class OffersService {
       conditions.push(gt(offers.validFrom, nowIso));
     }
 
-    if (params.includeNonFood === "false") {
+    if (!includeNonFood) {
       conditions.push(eq(offers.isNonFood, false));
     }
 
     if (activeChainIds !== undefined && activeChainIds.length > 0) {
-      conditions.push(inArray(offers.chainId, activeChainIds));
+      conditions.push(inArray(offers.chainId, [...activeChainIds]));
     }
 
     if (params.categoryId && params.categoryId.trim().length > 0) {
@@ -257,7 +308,7 @@ export class OffersService {
       mappedRows.map((r) => r.dto),
       {
         activeChainIds,
-        includeNonFood: params.includeNonFood !== "false",
+        includeNonFood,
         now,
       },
     );
@@ -270,6 +321,7 @@ export class OffersService {
     const filteredRows = goodOffersOnly
       ? mappedRows.filter((row) => isGoodPriceVerdict(row.dto.priceVerdict))
       : mappedRows;
+
     // Group into canonical Product cards across active Chains
     const groupsByProductId = new Map<
       string,
@@ -280,7 +332,7 @@ export class OffersService {
         categoryId: string;
         categoryName: string;
         categorySortOrder: number;
-        items: OfferDto[];
+        offers: OfferDto[];
       }
     >();
 
@@ -288,7 +340,7 @@ export class OffersService {
       const groupKey = dto.productId ?? `offer:${dto.id}`;
       const existing = groupsByProductId.get(groupKey);
       if (existing) {
-        existing.items.push(dto);
+        existing.offers.push(dto);
       } else {
         groupsByProductId.set(groupKey, {
           productId: groupKey,
@@ -297,19 +349,19 @@ export class OffersService {
           categoryId: dto.categoryId ?? "kolonial-og-konserves",
           categoryName: dto.categoryName ?? "Kolonial & konserves",
           categorySortOrder,
-          items: [dto],
+          offers: [dto],
         });
       }
     }
 
     const groups: ProductOfferGroupDto[] = [];
     for (const group of groupsByProductId.values()) {
-      const sortedItems = [...group.items].sort(compareOffersForBest);
-      const bestOffer = sortedItems[0];
+      const sortedOffers = [...group.offers].sort(compareOffersForBest);
+      const bestOffer = sortedOffers[0];
       if (!bestOffer) {
         continue;
       }
-      const distinctChains = new Set(sortedItems.map((o) => o.chainId));
+      const distinctChains = new Set(sortedOffers.map((o) => o.chainId));
       groups.push({
         productId: group.productId,
         productName: group.productName,
@@ -318,131 +370,64 @@ export class OffersService {
         categoryName: group.categoryName,
         categorySortOrder: group.categorySortOrder,
         bestOffer,
-        alternativeOffers: sortedItems.slice(1),
-        offerCount: sortedItems.length,
+        alternativeOffers: sortedOffers.slice(1),
+        offerCount: sortedOffers.length,
         chainCount: distinctChains.size,
         priceVerdict: bestOffer.priceVerdict ?? null,
         nextWeekWarning: bestOffer.nextWeekWarning ?? null,
       });
     }
 
-    groups.sort((a, b) => {
-      if (sortMode === "price_verdict") {
-        const pctDiff = compareNullableAsc(
-          a.priceVerdict?.deltaPercent ?? null,
-          b.priceVerdict?.deltaPercent ?? null,
-        );
-        if (pctDiff !== 0) {
-          return pctDiff;
-        }
-        const absDiff = compareNullableAsc(
-          a.priceVerdict?.deltaAbsolute ?? null,
-          b.priceVerdict?.deltaAbsolute ?? null,
-        );
-        if (absDiff !== 0) {
-          return absDiff;
-        }
-        const unitDiff = compareNullableAsc(
-          a.bestOffer.unitPriceMin,
-          b.bestOffer.unitPriceMin,
-        );
-        if (unitDiff !== 0) {
-          return unitDiff;
-        }
-        const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
-        if (totalDiff !== 0) {
-          return totalDiff;
-        }
-        return a.productName.localeCompare(b.productName, "da-DK");
-      }
-
-      if (sortMode === "unit_price") {
-        const diff = compareNullableAsc(
-          a.bestOffer.unitPriceMin,
-          b.bestOffer.unitPriceMin,
-        );
-        if (diff !== 0) {
-          return diff;
-        }
-        const maxDiff = compareNullableAsc(
-          a.bestOffer.unitPriceMax,
-          b.bestOffer.unitPriceMax,
-        );
-        if (maxDiff !== 0) {
-          return maxDiff;
-        }
-        const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
-        if (totalDiff !== 0) {
-          return totalDiff;
-        }
-        return a.productName.localeCompare(b.productName, "da-DK");
-      }
-
-      if (sortMode === "total_price") {
-        const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
-        if (totalDiff !== 0) {
-          return totalDiff;
-        }
-        const unitDiff = compareNullableAsc(
-          a.bestOffer.unitPriceMin,
-          b.bestOffer.unitPriceMin,
-        );
-        if (unitDiff !== 0) {
-          return unitDiff;
-        }
-        return a.productName.localeCompare(b.productName, "da-DK");
-      }
-
-      // Default: "category"
-      const catDiff = a.categorySortOrder - b.categorySortOrder;
-      if (catDiff !== 0) {
-        return catDiff;
-      }
-      const unitDiff = compareNullableAsc(
-        a.bestOffer.unitPriceMin,
-        b.bestOffer.unitPriceMin,
-      );
-      if (unitDiff !== 0) {
-        return unitDiff;
-      }
-      const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
-      if (totalDiff !== 0) {
-        return totalDiff;
-      }
-      return a.productName.localeCompare(b.productName, "da-DK");
-    });
-
-    const flatOffers = filteredRows.map((r) => r.dto);
-    if (sortExplicit) {
-      flatOffers.sort((a, b) => {
-        if (sortMode === "price_verdict") {
-          const pctDiff = compareNullableAsc(
-            a.priceVerdict?.deltaPercent ?? null,
-            b.priceVerdict?.deltaPercent ?? null,
+    groups.sort((a, b) =>
+      compareBySortMode(
+        {
+          offer: a.bestOffer,
+          priceVerdict: a.priceVerdict ?? null,
+          categorySortOrder: a.categorySortOrder,
+        },
+        {
+          offer: b.bestOffer,
+          priceVerdict: b.priceVerdict ?? null,
+          categorySortOrder: b.categorySortOrder,
+        },
+        sortMode,
+        () => {
+          const unitDiff = compareNullableAsc(
+            a.bestOffer.unitPriceMin,
+            b.bestOffer.unitPriceMin,
           );
-          if (pctDiff !== 0) {
-            return pctDiff;
+          if (unitDiff !== 0) {
+            return unitDiff;
           }
-          const absDiff = compareNullableAsc(
-            a.priceVerdict?.deltaAbsolute ?? null,
-            b.priceVerdict?.deltaAbsolute ?? null,
-          );
-          return absDiff !== 0 ? absDiff : compareOffersForBest(a, b);
-        }
-        if (sortMode === "unit_price") {
-          return compareOffersForBest(a, b);
-        }
-        if (sortMode === "total_price") {
-          const totalDiff = a.totalPrice - b.totalPrice;
-          return totalDiff !== 0 ? totalDiff : compareOffersForBest(a, b);
-        }
-        const catA =
-          filteredRows.find((r) => r.dto.id === a.id)?.categorySortOrder ?? 999;
-        const catB =
-          filteredRows.find((r) => r.dto.id === b.id)?.categorySortOrder ?? 999;
-        return catA !== catB ? catA - catB : compareOffersForBest(a, b);
-      });
-    }
+          const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
+          if (totalDiff !== 0) {
+            return totalDiff;
+          }
+          return a.productName.localeCompare(b.productName, "da-DK");
+        },
+      ),
+    );
+
+    const sortedRows = sortExplicit
+      ? [...filteredRows].sort((a, b) =>
+          compareBySortMode(
+            {
+              offer: a.dto,
+              priceVerdict: a.dto.priceVerdict ?? null,
+              categorySortOrder: a.categorySortOrder,
+            },
+            {
+              offer: b.dto,
+              priceVerdict: b.dto.priceVerdict ?? null,
+              categorySortOrder: b.categorySortOrder,
+            },
+            sortMode,
+            () => compareOffersForBest(a.dto, b.dto),
+          ),
+        )
+      : filteredRows;
+
+    const flatOffers = sortedRows.map((r) => r.dto);
 
     return {
       groups,

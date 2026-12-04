@@ -116,6 +116,19 @@ export interface CategoryDto {
   sortOrder: number;
 }
 
+export interface ProductSummaryDto {
+  id: string;
+  name: string;
+  brand: string | null;
+  categoryId: string;
+  categoryName: string;
+  standardUnit: StandardUnit | null;
+}
+
+export interface ProductsResponse {
+  products: ProductSummaryDto[];
+}
+
 export interface OfferDto {
   id: string;
   chainId: string;

@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray, or } from "drizzle-orm";
 import type {
   AliasRuleDto,
   AliasRuleMatchScope,
@@ -9,7 +9,14 @@ import type {
   ReassignAliasRuleRequest,
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/client.js";
-import { aliasRules, categories, offers, products } from "../db/schema.js";
+import {
+  aliasRules,
+  categories,
+  offers,
+  products,
+  shoppingListEntries,
+  watches,
+} from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import { computeOfferNormalizedKey } from "../matching/offer-classifier.js";
 
@@ -233,6 +240,35 @@ export class AliasRulesService {
         .where(eq(aliasRules.targetProductId, sourceProduct.id))
         .run();
 
+      // Re-point Product Watches targeting sourceProduct before deleting sourceProduct
+      this.db.db
+        .update(watches)
+        .set({
+          targetProductId: targetProduct.id,
+          updatedAt: nowIso,
+        })
+        .where(eq(watches.targetProductId, sourceProduct.id))
+        .run();
+
+      // Re-point Shopping List entries linked to sourceProduct or any of its Offers
+      const sourceOfferIds = sourceOffers.map((o) => o.id);
+      const listWhere =
+        sourceOfferIds.length > 0
+          ? or(
+              eq(shoppingListEntries.productId, sourceProduct.id),
+              inArray(shoppingListEntries.selectedOfferId, sourceOfferIds),
+            )
+          : eq(shoppingListEntries.productId, sourceProduct.id);
+      this.db.db
+        .update(shoppingListEntries)
+        .set({
+          productId: targetProduct.id,
+          categoryId: targetProduct.categoryId,
+          updatedAt: nowIso,
+        })
+        .where(listWhere)
+        .run();
+
       // Upsert permanent Alias Rule for sourceProduct.normalizedKey -> targetProduct.id
       const extraMatchKeysJson = JSON.stringify([...extraKeysSet]);
       const inserted = this.db.db
@@ -403,6 +439,15 @@ export class AliasRulesService {
           .where(eq(offers.productId, sourceProduct.id))
           .run();
 
+        this.db.db
+          .update(shoppingListEntries)
+          .set({
+            categoryId: targetCategoryId,
+            updatedAt: nowIso,
+          })
+          .where(eq(shoppingListEntries.productId, sourceProduct.id))
+          .run();
+
         const inserted = this.db.db
           .insert(aliasRules)
           .values({
@@ -487,6 +532,16 @@ export class AliasRulesService {
           .where(inArray(offers.id, matchingOfferIds))
           .run();
 
+        this.db.db
+          .update(shoppingListEntries)
+          .set({
+            productId: targetProduct.id,
+            categoryId: resolvedCategoryId,
+            updatedAt: nowIso,
+          })
+          .where(inArray(shoppingListEntries.selectedOfferId, matchingOfferIds))
+          .run();
+
         const inserted = this.db.db
           .insert(aliasRules)
           .values({
@@ -533,6 +588,25 @@ export class AliasRulesService {
             .get();
           if (!remainingOffer && !targetingRule) {
             this.db.db
+              .update(watches)
+              .set({
+                targetProductId: targetProduct.id,
+                updatedAt: nowIso,
+              })
+              .where(eq(watches.targetProductId, oldProductId))
+              .run();
+
+            this.db.db
+              .update(shoppingListEntries)
+              .set({
+                productId: targetProduct.id,
+                categoryId: resolvedCategoryId,
+                updatedAt: nowIso,
+              })
+              .where(eq(shoppingListEntries.productId, oldProductId))
+              .run();
+
+            this.db.db
               .delete(products)
               .where(eq(products.id, oldProductId))
               .run();
@@ -552,6 +626,15 @@ export class AliasRulesService {
         .update(offers)
         .set({ categoryId: targetCategoryId })
         .where(inArray(offers.id, matchingOfferIds))
+        .run();
+
+      this.db.db
+        .update(shoppingListEntries)
+        .set({
+          categoryId: targetCategoryId,
+          updatedAt: nowIso,
+        })
+        .where(inArray(shoppingListEntries.selectedOfferId, matchingOfferIds))
         .run();
 
       // Keep Product.categoryId aligned if all Offers on that Product now belong to targetCategoryId

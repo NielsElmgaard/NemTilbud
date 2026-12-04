@@ -38,7 +38,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "rema-1000",
     name: "REMA 1000",
-    externalId: "11deC",
+    externalId: "rema-1000",
     color: "#014693",
     logoUrl: null,
     isActiveByDefault: true,
@@ -46,7 +46,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "netto",
     name: "Netto",
-    externalId: "9ba51",
+    externalId: "netto",
     color: "#E5B800",
     logoUrl: null,
     isActiveByDefault: true,
@@ -54,7 +54,7 @@ const chainsFixture: ChainDto[] = [
   {
     id: "lidl",
     name: "Lidl",
-    externalId: "71c90",
+    externalId: "lidl",
     color: "#0347A1",
     logoUrl: null,
     isActiveByDefault: true,
@@ -194,7 +194,9 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function createStatefulWatchesFetch() {
+function createStatefulWatchesFetch(
+  extraProducts: Array<{ productId: string; productName: string }> = [],
+) {
   let nextWatchId = 3;
   let nextShoppingEntryId = 1;
 
@@ -389,9 +391,9 @@ function createStatefulWatchesFetch() {
         const cat = categoriesFixture.find(
           (c) => c.id === body.targetCategoryId,
         );
-        const prod = groupsFixture.find(
-          (g) => g.productId === body.targetProductId,
-        );
+        const prod =
+          groupsFixture.find((g) => g.productId === body.targetProductId) ??
+          extraProducts.find((p) => p.productId === body.targetProductId);
         const derivedName =
           body.name?.trim() ||
           prod?.productName ||
@@ -660,10 +662,18 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     await user.type(screen.getByLabelText(/maks\. pris/i), "85");
     await user.selectOptions(screen.getByLabelText(/enhed/i), "kg");
 
-    // Uncheck default active chains and restrict to Netto only
+    // Uncheck default active chains -> submitting with 0 selected chains shows validation error and does not POST
     const useDefaultsCheckbox = screen.getByLabelText(/brug mine aktive kæder/i);
     await user.click(useDefaultsCheckbox);
     const watchForm = useDefaultsCheckbox.closest("form")!;
+    await user.click(
+      within(watchForm).getByRole("button", { name: /opret overvågning/i }),
+    );
+    expect(
+      within(watchForm).getByRole("alert"),
+    ).toHaveTextContent(/vælg mindst én kæde/i);
+
+    // Now restrict to Netto and submit successfully
     await user.click(within(watchForm).getByLabelText("Netto"));
 
     await user.click(
@@ -716,5 +726,89 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     // 9. Verify the converted Watch Match is present in the Shopping List tab
     await user.click(shoppingListTab);
     expect(await screen.findByText("LURPAK Smør 250 g")).toBeInTheDocument();
+  });
+
+  it("loads canonical Products from GET /api/products so Product Watch creation sees Products not currently in the Offers view", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl: baseFetch } = createStatefulWatchesFetch([
+      {
+        productId: "prod:merrild-kaffe",
+        productName: "Merrild Mellemristet Kaffe",
+      },
+    ]);
+
+    const fetchWithOffOfferProduct = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const rawUrl = typeof input === "string" ? input : input.toString();
+        const url = new URL(rawUrl, "http://localhost");
+        if (url.pathname === "/api/products") {
+          return jsonResponse({
+            products: [
+              {
+                id: "prod:lurpak-smoer",
+                name: "Lurpak Smør",
+                brand: "Lurpak",
+                categoryId: "smoer-og-blandingsprodukter",
+                categoryName: "Smør & blandingsprodukter",
+                standardUnit: "kg",
+              },
+              {
+                id: "prod:merrild-kaffe",
+                name: "Merrild Mellemristet Kaffe",
+                brand: "Merrild",
+                categoryId: "kaffe-og-te",
+                categoryName: "Kaffe & te",
+                standardUnit: "kg",
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/offers") {
+          // Simulate Offers view filtered down to empty!
+          return jsonResponse({
+            groups: [],
+            offers: [],
+            meta: {
+              window: "current",
+              sort: "category",
+              totalGroups: 0,
+              totalOffers: 0,
+            },
+          } satisfies OffersResponse);
+        }
+        return baseFetch(input, init);
+      },
+    ) as unknown as typeof fetch;
+
+    render(<App fetchImpl={fetchWithOffOfferProduct} />);
+
+    const watchMatchesTab = await screen.findByRole("tab", {
+      name: /nye fund/i,
+    });
+    await user.click(watchMatchesTab);
+
+    await user.selectOptions(
+      screen.getByLabelText(/overvågningstype/i),
+      "product",
+    );
+
+    const productSelect = screen.getByLabelText(/^produkt$/i);
+    expect(
+      within(productSelect).getByRole("option", {
+        name: "Merrild Mellemristet Kaffe",
+      }),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(productSelect, "prod:merrild-kaffe");
+    await user.click(screen.getByRole("button", { name: /opret overvågning/i }));
+
+    const watchesSection = screen
+      .getByRole("heading", { name: /mine overvågninger/i })
+      .closest("section")!;
+    expect(
+      await within(watchesSection).findByText(
+        "Produkt: Merrild Mellemristet Kaffe",
+      ),
+    ).toBeInTheDocument();
   });
 });

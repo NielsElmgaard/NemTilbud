@@ -23,7 +23,7 @@ function findExistingProduct(
   return existingProducts.find((p) => p.id === productId);
 }
 
-function resolveCategoryOverride(
+function resolveCategoryAliasRule(
   rules: readonly PersistedAliasRuleRecord[],
   normalizedTitle: string,
   productNormalizedKey: string,
@@ -105,7 +105,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
         titleProductRule.targetProductId,
       );
       if (target) {
-        const categoryId = resolveCategoryOverride(
+        const categoryId = resolveCategoryAliasRule(
           rules,
           normalizedTitle,
           target.normalizedKey,
@@ -140,7 +140,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
         mergeRule.targetProductId,
       );
       if (target) {
-        const categoryId = resolveCategoryOverride(
+        const categoryId = resolveCategoryAliasRule(
           rules,
           normalizedTitle,
           target.normalizedKey,
@@ -227,7 +227,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
           productName: target.name,
           normalizedKey: target.normalizedKey,
           brand: target.brand,
-          categoryId: resolveCategoryOverride(
+          categoryId: resolveCategoryAliasRule(
             rules,
             normalizedTitle,
             target.normalizedKey,
@@ -240,7 +240,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
       }
     }
 
-    const postCategoryId = resolveCategoryOverride(
+    const postCategoryId = resolveCategoryAliasRule(
       rules,
       normalizedTitle,
       baseResult.normalizedKey,

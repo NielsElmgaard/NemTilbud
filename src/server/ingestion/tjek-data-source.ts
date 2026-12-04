@@ -11,6 +11,18 @@ const MAX_WEEKLY_CIRCULAR_DAYS = 16;
 const OFFERS_PAGE_LIMIT = 100;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * Vendor-specific Tjek v2 dealer_id mapping isolated inside the Tjek adapter (ADR-0003).
+ * Direct dealer IDs remain accepted as a pass-through for adapter/fixture tests.
+ */
+export const TJEK_DEALER_ID_BY_CHAIN_ID: Readonly<Record<string, string>> = {
+  "rema-1000": "11deC",
+  netto: "9ba51",
+  lidl: "71c90",
+  meny: "267e1m",
+  "365discount": "DWZE1w",
+};
+
 interface TjekCatalogPayload {
   id: string;
   dealer_id: string;
@@ -87,6 +99,7 @@ export interface TjekDataSourceOptions {
   fetch?: typeof fetch;
   baseUrl?: string;
   userAgent?: string;
+  dealerIdByChainId?: Readonly<Record<string, string>>;
 }
 
 function normalizeIsoTimestamp(value: string): string {
@@ -106,17 +119,25 @@ export class TjekDataSource implements CircularDataSource {
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
   private readonly userAgent: string;
+  private readonly dealerIdByChainId: Readonly<Record<string, string>>;
 
   constructor(options: TjekDataSourceOptions = {}) {
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.baseUrl = options.baseUrl ?? TJEK_BASE_URL;
     this.userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
+    this.dealerIdByChainId =
+      options.dealerIdByChainId ?? TJEK_DEALER_ID_BY_CHAIN_ID;
+  }
+
+  private resolveDealerId(chainIdOrDealerId: string): string {
+    return this.dealerIdByChainId[chainIdOrDealerId] ?? chainIdOrDealerId;
   }
 
   async fetchCirculars(chainExternalIds: string[]): Promise<ExternalCircular[]> {
     const results: ExternalCircular[] = [];
 
-    for (const dealerId of chainExternalIds) {
+    for (const chainRef of chainExternalIds) {
+      const dealerId = this.resolveDealerId(chainRef);
       const url = new URL(`${this.baseUrl}/catalogs`);
       url.searchParams.set("dealer_ids", dealerId);
       url.searchParams.set("r_lat", "55.6761");

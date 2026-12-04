@@ -9,7 +9,7 @@ import type {
   WatchDto,
   WatchTargetType,
 } from "../../shared/types.js";
-import { formatDanishPrice } from "../format.js";
+import { formatWatchCondition } from "../format.js";
 
 export interface WatchProductOption {
   productId: string;
@@ -40,23 +40,6 @@ function formatTargetSummary(watch: WatchDto): string {
     case "keyword":
       return `Søgeord: "${watch.targetQuery ?? ""}"`;
   }
-}
-
-function formatWatchCondition(watch: WatchDto): string {
-  if (
-    watch.conditionType === "max_total_price" &&
-    watch.thresholdValue !== null
-  ) {
-    return `Maks. ${formatDanishPrice(watch.thresholdValue)}`;
-  }
-  if (
-    watch.conditionType === "max_unit_price" &&
-    watch.thresholdValue !== null &&
-    watch.thresholdUnit !== null
-  ) {
-    return `Maks. ${formatDanishPrice(watch.thresholdValue).replace(" kr.", "")} kr/${watch.thresholdUnit}`;
-  }
-  return "Alle matchende tilbud";
 }
 
 function formatChainScope(watch: WatchDto, chains: ChainDto[]): string {
@@ -219,6 +202,13 @@ export function WatchesPanel({
         return;
       }
       parsedThreshold = normalizedNumber;
+    }
+
+    if (!useDefaultChains && selectedChainIds.length === 0) {
+      setValidationError(
+        "Vælg mindst én kæde eller brug dine aktive kæder.",
+      );
+      return;
     }
 
     const payload: CreateWatchRequest = {
@@ -499,7 +489,13 @@ export function WatchesPanel({
                 <div className="watch-item-meta">
                   <span>{formatTargetSummary(watch)}</span>
                   <span>·</span>
-                  <span>{formatWatchCondition(watch)}</span>
+                  <span>
+                    {formatWatchCondition(
+                      watch.conditionType,
+                      watch.thresholdValue,
+                      watch.thresholdUnit,
+                    )}
+                  </span>
                   <span>·</span>
                   <span>{formatChainScope(watch, chains)}</span>
                 </div>

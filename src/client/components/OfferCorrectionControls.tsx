@@ -20,6 +20,10 @@ export interface OfferCorrectionControlsProps {
     productId: string,
     targetCategoryId: string,
   ) => Promise<void>;
+  onReassignOfferCategory?: (
+    offerId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
   onReassignOfferToProduct: (
     offerId: string,
     targetProductId: string,
@@ -36,9 +40,13 @@ export function OfferCorrectionControls({
   onConfirmMerge,
   onCancelMerge,
   onReassignCategory,
+  onReassignOfferCategory,
   onReassignOfferToProduct,
 }: OfferCorrectionControlsProps) {
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [categoryScope, setCategoryScope] = useState<"product" | "offer">(
+    "product",
+  );
   const [selectedCategoryId, setSelectedCategoryId] = useState(
     group.categoryId,
   );
@@ -49,6 +57,12 @@ export function OfferCorrectionControls({
     (p) => p.productId !== group.productId,
   );
   const allOffersInGroup = [group.bestOffer, ...group.alternativeOffers];
+  const selectedOffer =
+    allOffersInGroup.find((o) => o.id === selectedOfferId) ?? group.bestOffer;
+  const currentScopeCategoryId =
+    categoryScope === "offer"
+      ? (selectedOffer.categoryId ?? group.categoryId)
+      : group.categoryId;
 
   const isMergeSource = mergeSourceProduct?.productId === group.productId;
   const isMergeCandidate =
@@ -59,6 +73,7 @@ export function OfferCorrectionControls({
     setIsEditorOpen((prev) => {
       const next = !prev;
       if (next) {
+        setCategoryScope("product");
         setSelectedCategoryId(group.categoryId);
         setSelectedOfferId(group.bestOffer.id);
         setSelectedTargetProductId(otherProducts[0]?.productId ?? "");
@@ -69,10 +84,14 @@ export function OfferCorrectionControls({
 
   const handleSaveCategory = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selectedCategoryId || selectedCategoryId === group.categoryId) {
+    if (!selectedCategoryId || selectedCategoryId === currentScopeCategoryId) {
       return;
     }
-    await onReassignCategory(group.productId, selectedCategoryId);
+    if (categoryScope === "offer" && onReassignOfferCategory) {
+      await onReassignOfferCategory(selectedOffer.id, selectedCategoryId);
+    } else {
+      await onReassignCategory(group.productId, selectedCategoryId);
+    }
     setIsEditorOpen(false);
   };
 
@@ -148,6 +167,43 @@ export function OfferCorrectionControls({
               className="correction-form"
               onSubmit={(event) => void handleSaveCategory(event)}
             >
+              {onReassignOfferCategory ? (
+                <label className="correction-label">
+                  <span>Gælder for</span>
+                  <select
+                    className="correction-select"
+                    aria-label="Gælder for"
+                    value={categoryScope}
+                    onChange={(event) =>
+                      setCategoryScope(
+                        event.target.value === "offer" ? "offer" : "product",
+                      )
+                    }
+                    disabled={isSubmitting}
+                  >
+                    <option value="product">Hele produktet</option>
+                    <option value="offer">Kun dette tilbud</option>
+                  </select>
+                </label>
+              ) : null}
+              {categoryScope === "offer" && allOffersInGroup.length > 1 ? (
+                <label className="correction-label">
+                  <span>Vælg tilbud</span>
+                  <select
+                    className="correction-select"
+                    aria-label="Vælg tilbud"
+                    value={selectedOfferId}
+                    onChange={(event) => setSelectedOfferId(event.target.value)}
+                    disabled={isSubmitting}
+                  >
+                    {allOffersInGroup.map((offer) => (
+                      <option key={offer.id} value={offer.id}>
+                        {offer.chainName}: {offer.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="correction-label">
                 <span>Ny kategori</span>
                 <select
@@ -172,7 +228,7 @@ export function OfferCorrectionControls({
                 disabled={
                   isSubmitting ||
                   !selectedCategoryId ||
-                  selectedCategoryId === group.categoryId
+                  selectedCategoryId === currentScopeCategoryId
                 }
               >
                 Gem kategori

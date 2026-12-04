@@ -211,7 +211,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
     const circular: ExternalCircular = {
       source: "fake",
       externalId: "w49-unit-prices",
-      chainExternalId: "11deC",
+      chainExternalId: "rema-1000",
       label: "Uge 49",
       validFrom: "2026-11-28T23:00:00.000Z",
       validTo: "2026-12-05T22:59:59.000Z",
@@ -224,7 +224,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
     const baseOffer = {
       source: "fake",
       circularExternalId: "w49-unit-prices",
-      chainExternalId: "11deC",
+      chainExternalId: "rema-1000",
       prePrice: null,
       currency: "DKK",
       imageUrl: null,
@@ -389,12 +389,50 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
         rawQuantity: null,
         rawSnapshot: { id: "missing-size" },
       },
+      {
+        ...baseOffer,
+        externalId: "multipack-pieces-from",
+        title: "Coca-Cola 6-pak",
+        description: "33 cl dåser",
+        totalPrice: 30,
+        rawQuantity: {
+          unitSymbol: "cl",
+          siUnitSymbol: "l",
+          siFactor: 0.01,
+          sizeFrom: 33,
+          sizeTo: 33,
+          piecesFrom: 6,
+          piecesTo: 6,
+          piecesMin: null,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multipack-pieces-from" },
+      },
+      {
+        ...baseOffer,
+        externalId: "multibuy-pieces-min",
+        title: "Arla Koldskål",
+        description: "1 l",
+        totalPrice: 24,
+        rawQuantity: {
+          unitSymbol: "l",
+          siUnitSymbol: "l",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: 2,
+          piecesMax: null,
+        },
+        rawSnapshot: { id: "multibuy-pieces-min" },
+      },
     ];
 
     const app = createApp({
       db,
       dataSource: createFakeDataSource(
-        { "11deC": [circular] },
+        { "rema-1000": [circular] },
         { "w49-unit-prices": offersFixture },
       ),
       clock: () => now,
@@ -490,6 +528,23 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       minBuyQuantity: 1,
     });
 
+    expect(byExtId.get("multipack-pieces-from")).toMatchObject({
+      totalPrice: 30,
+      unitPriceMin: 15.15,
+      unitPriceMax: 15.15,
+      standardUnit: "l",
+      minBuyQuantity: 1,
+      packSizeDisplay: "6 x 33 cl",
+    });
+
+    expect(byExtId.get("multibuy-pieces-min")).toMatchObject({
+      totalPrice: 24,
+      unitPriceMin: 12,
+      unitPriceMax: 12,
+      standardUnit: "l",
+      minBuyQuantity: 2,
+    });
+
     db.close();
   });
 
@@ -498,11 +553,11 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
     const db = createDatabase(":memory:");
 
     const circularsByChain: Record<string, ExternalCircular[]> = {
-      "11deC": [
+      "rema-1000": [
         {
           source: "fake",
           externalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "REMA Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -514,7 +569,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
         {
           source: "fake",
           externalId: "rema-w50",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "REMA Uge 50",
           validFrom: "2026-12-05T23:00:00.000Z",
           validTo: "2026-12-12T22:59:59.000Z",
@@ -524,11 +579,11 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           rawSnapshot: { id: "rema-w50" },
         },
       ],
-      "9ba51": [
+      "netto": [
         {
           source: "fake",
           externalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           label: "Netto Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -540,7 +595,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
         {
           source: "fake",
           externalId: "netto-w49-nonfood",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           label: "Netto Uge 49 Nonfood",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -550,11 +605,11 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           rawSnapshot: { id: "netto-w49-nonfood" },
         },
       ],
-      "71c90": [
+      "lidl": [
         {
           source: "fake",
           externalId: "lidl-w49",
-          chainExternalId: "71c90",
+          chainExternalId: "lidl",
           label: "Lidl Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -578,7 +633,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "rema-lurpak",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Lurpak Smør",
           description: "200 g",
           totalPrice: 12,
@@ -604,7 +659,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "rema-eggs",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "HENRIETTELUND Skrabeæg",
           description: "10 stk. Stk. pris 1,80",
           totalPrice: 18,
@@ -630,7 +685,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "rema-midweek-kaergaarden",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Kærgården",
           description: "200 g. Gælder fra torsdag.",
           totalPrice: 10,
@@ -660,7 +715,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "rema-w50-milk",
           circularExternalId: "rema-w50",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Arla Letmælk",
           description: "1 liter",
           totalPrice: 9,
@@ -690,7 +745,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "netto-lurpak-250g",
           circularExternalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "LURPAK Smør 250 g",
           description: "250 g. Pr. kg 54,00",
           totalPrice: 13.5,
@@ -716,7 +771,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "netto-kohberg",
           circularExternalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Kohberg Velsmag Rugbrød",
           description: "500 g. Sprødt kernebrød",
           totalPrice: 10,
@@ -744,7 +799,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "netto-nonfood-lys",
           circularExternalId: "netto-w49-nonfood",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Kronelys",
           description: "Assorterede farver",
           totalPrice: 25,
@@ -762,7 +817,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "lidl-lurpak",
           circularExternalId: "lidl-w49",
-          chainExternalId: "71c90",
+          chainExternalId: "lidl",
           title: "Lurpak smør",
           description: "200 g",
           totalPrice: 15,
@@ -788,7 +843,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           source: "fake",
           externalId: "lidl-bananer",
           circularExternalId: "lidl-w49",
-          chainExternalId: "71c90",
+          chainExternalId: "lidl",
           title: "Økologiske Bananer",
           description: "1 kg",
           totalPrice: 14,
@@ -994,11 +1049,11 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       classifier: customClassifier,
       dataSource: createFakeDataSource(
         {
-          "11deC": [
+          "rema-1000": [
             {
               source: "fake",
               externalId: "rema-w49",
-              chainExternalId: "11deC",
+              chainExternalId: "rema-1000",
               label: "Uge 49",
               validFrom: "2026-11-28T23:00:00.000Z",
               validTo: "2026-12-05T22:59:59.000Z",
@@ -1015,7 +1070,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
               source: "fake",
               externalId: "custom-1",
               circularExternalId: "rema-w49",
-              chainExternalId: "11deC",
+              chainExternalId: "rema-1000",
               title: "Special Smør Tilbud",
               description: "200 g",
               totalPrice: 11,

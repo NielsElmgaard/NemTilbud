@@ -10,6 +10,12 @@ import type {
   AliasRuleMutationResponse,
   AliasRulesResponse,
   OffersResponse,
+  OptimizeTripPlanResponse,
+  ShoppingListEntryDto,
+  ShoppingListResponse,
+  WatchDto,
+  WatchesResponse,
+  WatchMatchesResponse,
 } from "../../src/shared/types.js";
 
 function createFakeDataSource(
@@ -60,11 +66,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const db = createDatabase(":memory:");
 
     const circularsByChain: Record<string, ExternalCircular[]> = {
-      "11deC": [
+      "rema-1000": [
         {
           source: "fake",
           externalId: "rema-w48",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "Uge 48",
           validFrom: "2026-11-21T23:00:00.000Z",
           validTo: "2026-11-28T22:59:59.000Z",
@@ -76,7 +82,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         {
           source: "fake",
           externalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -86,11 +92,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
           rawSnapshot: { id: "rema-w49" },
         },
       ],
-      "9ba51": [
+      "netto": [
         {
           source: "fake",
           externalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -108,7 +114,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "rema-hist-1",
           circularExternalId: "rema-w48",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Økologisk Havredrik Barista",
           description: "1 l",
           totalPrice: 14,
@@ -121,7 +127,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "rema-curr-1",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Økologisk Havredrik Barista",
           description: "1 l",
           totalPrice: 12,
@@ -132,7 +138,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "netto-curr-1",
           circularExternalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Oatly iKaffe",
           description: "1 l",
           totalPrice: 15,
@@ -244,11 +250,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const db = createDatabase(":memory:");
 
     const circularsByChain: Record<string, ExternalCircular[]> = {
-      "11deC": [
+      "rema-1000": [
         {
           source: "fake",
           externalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -258,11 +264,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
           rawSnapshot: { id: "rema-w49" },
         },
       ],
-      "9ba51": [
+      "netto": [
         {
           source: "fake",
           externalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -279,7 +285,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "rema-mystery",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Gårdens Specialitet",
           description: "250 g",
           totalPrice: 22,
@@ -287,7 +293,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "rema-lurpak",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Lurpak Smør 200 g",
           description: "200 g",
           totalPrice: 12,
@@ -297,7 +303,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "netto-gold-butter",
           circularExternalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Mejeriet Guldblok",
           description: "250 g",
           totalPrice: 11,
@@ -425,11 +431,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const db = createDatabase(":memory:");
 
     const circularsByChain: Record<string, ExternalCircular[]> = {
-      "11deC": [
+      "rema-1000": [
         {
           source: "fake",
           externalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -439,11 +445,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
           rawSnapshot: { id: "rema-w49" },
         },
       ],
-      "9ba51": [
+      "netto": [
         {
           source: "fake",
           externalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -460,7 +466,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "rema-oat-w49",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Økologisk Havredrik Barista 1 l",
           description: "1 l",
           totalPrice: 13,
@@ -468,7 +474,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "rema-special-w49",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Gårdens Specialitet 250 g",
           description: "250 g",
           totalPrice: 20,
@@ -478,7 +484,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "netto-oatly-w49",
           circularExternalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Oatly iKaffe 1 l",
           description: "1 l",
           totalPrice: 15,
@@ -486,7 +492,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "netto-gold-w49",
           circularExternalId: "netto-w49",
-          chainExternalId: "9ba51",
+          chainExternalId: "netto",
           title: "Mejeriet Guldblok",
           description: "250 g",
           totalPrice: 12,
@@ -571,11 +577,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       publishedAt: "2026-12-02T10:00:00.000Z",
     };
 
-    circularsByChain["11deC"] = [
+    circularsByChain["rema-1000"] = [
       {
         source: "fake",
         externalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         label: "Uge 50",
         ...w50Window,
         isNonFood: false,
@@ -583,11 +589,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         rawSnapshot: { id: "rema-w50" },
       },
     ];
-    circularsByChain["9ba51"] = [
+    circularsByChain["netto"] = [
       {
         source: "fake",
         externalId: "netto-w50",
-        chainExternalId: "9ba51",
+        chainExternalId: "netto",
         label: "Uge 50",
         ...w50Window,
         isNonFood: false,
@@ -601,7 +607,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "rema-oat-w50",
         circularExternalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         title: "ØKOLOGISK HAVREDRIK BARISTA 1,5 l",
         description: "1,5 l",
         totalPrice: 18,
@@ -611,7 +617,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "rema-special-w50",
         circularExternalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         title: "Gårdens Specialitet 300 g",
         description: "300 g",
         totalPrice: 24,
@@ -622,7 +628,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "netto-oatly-w50",
         circularExternalId: "netto-w50",
-        chainExternalId: "9ba51",
+        chainExternalId: "netto",
         title: "Oatly iKaffe",
         description: "1 l",
         totalPrice: 16,
@@ -632,7 +638,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "netto-gold-w50",
         circularExternalId: "netto-w50",
-        chainExternalId: "9ba51",
+        chainExternalId: "netto",
         title: "MEJERIET   GULDBLOK",
         description: "250 g",
         totalPrice: 11,
@@ -670,11 +676,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const db = createDatabase(":memory:");
 
     const circularsByChain: Record<string, ExternalCircular[]> = {
-      "11deC": [
+      "rema-1000": [
         {
           source: "fake",
           externalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           label: "Uge 49",
           validFrom: "2026-11-28T23:00:00.000Z",
           validTo: "2026-12-05T22:59:59.000Z",
@@ -691,7 +697,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "offer-a",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Alpro Barista Havredrik",
           description: "1 l",
           totalPrice: 14,
@@ -699,7 +705,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "offer-b",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Naturli Havredrik Barista",
           description: "1 l",
           totalPrice: 15,
@@ -707,7 +713,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
         makeOffer({
           externalId: "offer-c",
           circularExternalId: "rema-w49",
-          chainExternalId: "11deC",
+          chainExternalId: "rema-1000",
           title: "Oatly iKaffe",
           description: "1 l",
           totalPrice: 16,
@@ -799,11 +805,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       validTo: "2026-12-12T22:59:59.000Z",
       publishedAt: "2026-12-02T10:00:00.000Z",
     };
-    circularsByChain["11deC"] = [
+    circularsByChain["rema-1000"] = [
       {
         source: "fake",
         externalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         label: "Uge 50",
         ...w50Window,
         isNonFood: false,
@@ -815,7 +821,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "offer-a-w50",
         circularExternalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         title: "Alpro Barista Havredrik 1 l",
         description: "1 l",
         totalPrice: 13,
@@ -824,7 +830,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "offer-b-w50",
         circularExternalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         title: "Naturli Havredrik Barista 1 l",
         description: "1 l",
         totalPrice: 14,
@@ -833,7 +839,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       makeOffer({
         externalId: "offer-c-w50",
         circularExternalId: "rema-w50",
-        chainExternalId: "11deC",
+        chainExternalId: "rema-1000",
         title: "Oatly iKaffe 1 l",
         description: "1 l",
         totalPrice: 16,
@@ -853,6 +859,288 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       g.productName.toLowerCase().includes("naturli"),
     );
     expect(w50Naturli?.offerCount).toBe(1);
+
+    db.close();
+  });
+
+  it("preserves and re-points Product Watches and Shopping List entries when merging Products or reassigning Offers/Categories", async () => {
+    let currentTime = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const circularsByChain: Record<string, ExternalCircular[]> = {
+      "rema-1000": [
+        {
+          source: "fake",
+          externalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          label: "Uge 49",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T10:00:00.000Z",
+          isNonFood: false,
+          offerCount: 2,
+          rawSnapshot: { id: "rema-w49" },
+        },
+      ],
+      "netto": [
+        {
+          source: "fake",
+          externalId: "netto-w49",
+          chainExternalId: "netto",
+          label: "Uge 49",
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T10:00:00.000Z",
+          isNonFood: false,
+          offerCount: 2,
+          rawSnapshot: { id: "netto-w49" },
+        },
+      ],
+    };
+
+    const offersByCircular: Record<string, ExternalOffer[]> = {
+      "rema-w49": [
+        makeOffer({
+          externalId: "rema-oat",
+          circularExternalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          title: "Økologisk Havredrik Barista",
+          description: "1 l",
+          totalPrice: 15,
+        }),
+        makeOffer({
+          externalId: "rema-gold",
+          circularExternalId: "rema-w49",
+          chainExternalId: "rema-1000",
+          title: "Mejeriet Guldblok",
+          description: "250 g",
+          totalPrice: 12,
+        }),
+      ],
+      "netto-w49": [
+        makeOffer({
+          externalId: "netto-oatly",
+          circularExternalId: "netto-w49",
+          chainExternalId: "netto",
+          title: "Oatly iKaffe",
+          description: "1 l",
+          totalPrice: 12,
+        }),
+        makeOffer({
+          externalId: "netto-lurpak",
+          circularExternalId: "netto-w49",
+          chainExternalId: "netto",
+          title: "Lurpak Smør",
+          description: "200 g",
+          totalPrice: 11,
+        }),
+      ],
+    };
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        (chainId) => circularsByChain[chainId] ?? [],
+        (circularId) => offersByCircular[circularId] ?? [],
+      ),
+      clock: () => currentTime,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+
+    const beforeOffers = (await (
+      await app.request("/api/offers?window=current")
+    ).json()) as OffersResponse;
+
+    const havredrikGroup = beforeOffers.groups.find((g) =>
+      g.productName.toLowerCase().includes("havredrik"),
+    )!;
+    const oatlyGroup = beforeOffers.groups.find((g) =>
+      g.productName.toLowerCase().includes("oatly"),
+    )!;
+    const guldblokGroup = beforeOffers.groups.find((g) =>
+      g.productName.toLowerCase().includes("guldblok"),
+    )!;
+    const lurpakGroup = beforeOffers.groups.find((g) =>
+      g.productName.toLowerCase().includes("lurpak"),
+    )!;
+
+    // 1. Create a Product Watch on source Product ("Økologisk Havredrik Barista")
+    const watchRes = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Billig havredrik",
+        targetType: "product",
+        targetProductId: havredrikGroup.productId,
+        conditionType: "max_unit_price",
+        thresholdValue: 13,
+        thresholdUnit: "l",
+      }),
+    });
+    expect(watchRes.status).toBe(201);
+    const createdWatch = (await watchRes.json()) as WatchDto;
+
+    // Also create a Product Watch on Mejeriet Guldblok (which will be orphaned by offer reassignment)
+    const orphanWatchRes = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Guldblok watch",
+        targetType: "product",
+        targetProductId: guldblokGroup.productId,
+        conditionType: "any",
+      }),
+    });
+    expect(orphanWatchRes.status).toBe(201);
+    const orphanWatch = (await orphanWatchRes.json()) as WatchDto;
+
+    // 2. Add source offers to Shopping List
+    const addHavreRes = await app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "offer",
+        selectedOfferId: havredrikGroup.bestOffer.id,
+      }),
+    });
+    expect(addHavreRes.status).toBe(201);
+    const havreEntry = (await addHavreRes.json()) as ShoppingListEntryDto;
+
+    const addGuldRes = await app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "offer",
+        selectedOfferId: guldblokGroup.bestOffer.id,
+      }),
+    });
+    expect(addGuldRes.status).toBe(201);
+    const guldEntry = (await addGuldRes.json()) as ShoppingListEntryDto;
+
+    // 3. Merge Havredrik -> Oatly iKaffe
+    const mergeRes = await app.request("/api/alias-rules/merge-products", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sourceProductId: havredrikGroup.productId,
+        targetProductId: oatlyGroup.productId,
+      }),
+    });
+    expect(mergeRes.status).toBe(201);
+
+    // Watch must be re-pointed to oatlyGroup.productId (NOT null!) and remain patchable
+    const watchesAfterMerge = (await (
+      await app.request("/api/watches")
+    ).json()) as WatchesResponse;
+    const mergedWatch = watchesAfterMerge.watches.find(
+      (w) => w.id === createdWatch.id,
+    );
+    expect(mergedWatch?.targetProductId).toBe(oatlyGroup.productId);
+    expect(mergedWatch?.targetProductName).toBe(oatlyGroup.productName);
+
+    const patchAfterMerge = await app.request(
+      `/api/watches/${createdWatch.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Billig havredrik opdateret" }),
+      },
+    );
+    expect(patchAfterMerge.status).toBe(200);
+
+    // Shopping List entry must have persisted product_id re-pointed to oatlyGroup.productId
+    const rawListRow = db.sqlite
+      .prepare("SELECT product_id, category_id FROM shopping_list_entries WHERE id = ?")
+      .get(havreEntry.id) as { product_id: string | null; category_id: string | null };
+    expect(rawListRow.product_id).toBe(oatlyGroup.productId);
+    expect(rawListRow.category_id).toBe(oatlyGroup.categoryId);
+
+    // Trip Plan sees cheaper competing Netto Oatly offer (12 kr) for the Shopping List entry
+    const tripRes = await app.request("/api/trip-plan/optimize", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        eligibleChainIds: ["netto"],
+        maxChains: 1,
+      }),
+    });
+    expect(tripRes.status).toBe(200);
+    const tripBody = (await tripRes.json()) as OptimizeTripPlanResponse;
+    expect(
+      tripBody.recommendedPlan?.chainGroups[0]?.entries.some(
+        (e) => e.shoppingListEntryId === havreEntry.id && e.assignedOffer.totalPrice === 12,
+      ),
+    ).toBe(true);
+
+    // Reassign Product Oatly iKaffe to Category "drikkevarer" -> updates shopping_list_entries.category_id
+    const recatRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        productId: oatlyGroup.productId,
+        targetCategoryId: "drikkevarer",
+      }),
+    });
+    expect(recatRes.status).toBe(201);
+    const rawListAfterRecat = db.sqlite
+      .prepare("SELECT category_id FROM shopping_list_entries WHERE id = ?")
+      .get(havreEntry.id) as { category_id: string | null };
+    expect(rawListAfterRecat.category_id).toBe("drikkevarer");
+
+    // Reassign Offer "Mejeriet Guldblok" -> Lurpak Smør (orphans Mejeriet Guldblok Product)
+    const offerReassignRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        offerId: guldblokGroup.bestOffer.id,
+        targetProductId: lurpakGroup.productId,
+      }),
+    });
+    expect(offerReassignRes.status).toBe(201);
+
+    // Watch on orphaned Product must be re-pointed to lurpakGroup.productId, NOT nulled
+    const watchesAfterOrphan = (await (
+      await app.request("/api/watches")
+    ).json()) as WatchesResponse;
+    const repointedOrphanWatch = watchesAfterOrphan.watches.find(
+      (w) => w.id === orphanWatch.id,
+    );
+    expect(repointedOrphanWatch?.targetProductId).toBe(lurpakGroup.productId);
+
+    // Shopping List entry for guldblok must have updated product_id and category_id
+    const listAfterOrphan = (await (
+      await app.request("/api/shopping-list")
+    ).json()) as ShoppingListResponse;
+    const updatedGuldEntry = listAfterOrphan.entries.find(
+      (e) => e.id === guldEntry.id,
+    );
+    expect(updatedGuldEntry?.productId).toBe(lurpakGroup.productId);
+    const rawGuldRow = db.sqlite
+      .prepare("SELECT product_id, category_id FROM shopping_list_entries WHERE id = ?")
+      .get(guldEntry.id) as { product_id: string | null; category_id: string | null };
+    expect(rawGuldRow.product_id).toBe(lurpakGroup.productId);
+    expect(rawGuldRow.category_id).toBe(lurpakGroup.categoryId);
+
+    // Next sync: merged Product Watch continues matching target Product offers (Netto Oatly 12 kr/l <= 13 kr/l)
+    await app.request("/api/sync", { method: "POST" });
+    const matchesAfterSync = (await (
+      await app.request("/api/watch-matches")
+    ).json()) as WatchMatchesResponse;
+    expect(
+      matchesAfterSync.matches.some(
+        (m) =>
+          m.watchId === createdWatch.id &&
+          m.offer.productId === oatlyGroup.productId,
+      ),
+    ).toBe(true);
+    expect(
+      matchesAfterSync.matches.some(
+        (m) =>
+          m.watchId === orphanWatch.id &&
+          m.offer.productId === lurpakGroup.productId,
+      ),
+    ).toBe(true);
 
     db.close();
   });

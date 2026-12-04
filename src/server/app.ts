@@ -1,14 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { asc } from "drizzle-orm";
+import { asc, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type {
   CreateShoppingListEntryRequest,
   CreateWatchRequest,
   MergeProductsRequest,
+  OfferSortMode,
+  OfferWindow,
   OptimizeTripPlanRequest,
+  ProductSummaryDto,
   ReassignAliasRuleRequest,
+  StandardUnit,
   UpdateAppSettingsRequest,
   UpdateShoppingListEntryRequest,
   UpdateWatchRequest,
@@ -19,15 +23,18 @@ import {
   AliasRuleValidationError,
 } from "./alias-rules/alias-rules-service.js";
 import type { AppDatabase } from "./db/client.js";
-import { categories, chains } from "./db/schema.js";
+import { categories, chains, offers, products } from "./db/schema.js";
 import type {
   CircularDataSource,
   Clock,
 } from "./ingestion/circular-data-source.js";
-import { SyncService, type SyncTrigger } from "./ingestion/sync-service.js";
+import {
+  createConfiguredSyncService,
+  type SyncTrigger,
+} from "./ingestion/sync-service.js";
 import { PriceHistoryService } from "./history/price-history-service.js";
 import type { OfferClassifier } from "./matching/offer-classifier.js";
-import { OffersService } from "./offers/offers-service.js";
+import { OffersService, type QueryOffersParams } from "./offers/offers-service.js";
 import {
   SettingsService,
   SettingsValidationError,
@@ -47,7 +54,6 @@ import {
   WatchEventBus,
   type WatchMatchedListener,
 } from "./watches/watch-events.js";
-import { WatchEvaluator } from "./watches/watch-evaluator.js";
 import {
   WatchNotFoundError,
   WatchService,
@@ -73,7 +79,7 @@ function parseWarningContextQuery(
   return context;
 }
 
-function parseEntryId(raw: string): number | null {
+function parsePositiveIntId(raw: string): number | null {
   if (!/^\d+$/.test(raw)) {
     return null;
   }
@@ -82,6 +88,51 @@ function parseEntryId(raw: string): number | null {
     return null;
   }
   return parsed;
+}
+
+function parseOfferWindow(raw: string | undefined): OfferWindow {
+  if (raw === "upcoming" || raw === "all" || raw === "current") {
+    return raw;
+  }
+  return "current";
+}
+
+function parseOfferSort(raw: string | undefined): {
+  mode: OfferSortMode;
+  explicit: boolean;
+} {
+  if (
+    raw === "category" ||
+    raw === "price_verdict" ||
+    raw === "unit_price" ||
+    raw === "total_price"
+  ) {
+    return { mode: raw, explicit: true };
+  }
+  return { mode: "category", explicit: false };
+}
+
+function parseOffersQuery(query: (name: string) => string | undefined): QueryOffersParams {
+  const sort = parseOfferSort(query("sort"));
+  const chainIdsParam = query("chainIds");
+  const chainIds =
+    chainIdsParam !== undefined
+      ? chainIdsParam
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0)
+      : undefined;
+
+  return {
+    window: parseOfferWindow(query("window")),
+    chainIds,
+    categoryId: query("categoryId")?.trim() || undefined,
+    q: query("q") ?? undefined,
+    includeNonFood: query("includeNonFood") !== "false",
+    goodOffersOnly: query("goodOffersOnly") === "true",
+    sort: sort.mode,
+    sortExplicit: sort.explicit,
+  };
 }
 
 export interface CreateAppOptions {
@@ -98,22 +149,14 @@ export function createApp(options: CreateAppOptions): Hono {
   const { db, dataSource, classifier } = options;
   const clock: Clock = options.clock ?? (() => new Date());
   const settingsService = new SettingsService({ db, clock });
-  const watchEventBus = options.watchEventBus ?? new WatchEventBus();
-  if (options.onWatchMatched) {
-    watchEventBus.subscribe(options.onWatchMatched);
-  }
-  const watchEvaluator = new WatchEvaluator({
-    db,
-    clock,
-    settingsService,
-    eventBus: watchEventBus,
-  });
-  const syncService = new SyncService({
+  const syncService = createConfiguredSyncService({
     db,
     dataSource,
     clock,
     classifier,
-    watchEvaluator,
+    settingsService,
+    watchEventBus: options.watchEventBus,
+    onWatchMatched: options.onWatchMatched,
   });
   const nextWeekWarningService = new NextWeekWarningService({ db, clock });
   const priceHistoryService = new PriceHistoryService({ db, clock });
@@ -224,17 +267,61 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.get("/api/offers", (c) => {
-    const result = offersService.queryOffers({
-      window: c.req.query("window"),
-      chainIdsParam: c.req.query("chainIds"),
-      categoryId: c.req.query("categoryId"),
-      q: c.req.query("q"),
-      includeNonFood: c.req.query("includeNonFood"),
-      goodOffersOnly: c.req.query("goodOffersOnly"),
-      sort: c.req.query("sort"),
-    });
+    const result = offersService.queryOffers(
+      parseOffersQuery((name) => c.req.query(name)),
+    );
 
     return c.json(result);
+  });
+
+  app.get("/api/products", (c) => {
+    const productRows = db.db
+      .select({
+        id: products.id,
+        name: products.name,
+        brand: products.brand,
+        categoryId: products.categoryId,
+        categoryName: categories.name,
+      })
+      .from(products)
+      .leftJoin(categories, eq(products.categoryId, categories.id))
+      .orderBy(asc(products.name))
+      .all();
+
+    const unitRows = db.db
+      .select({
+        productId: offers.productId,
+        standardUnit: offers.standardUnit,
+      })
+      .from(offers)
+      .where(isNotNull(offers.standardUnit))
+      .orderBy(desc(offers.validTo))
+      .all();
+
+    const standardUnitByProductId = new Map<string, StandardUnit>();
+    for (const row of unitRows) {
+      if (
+        row.productId &&
+        row.standardUnit &&
+        !standardUnitByProductId.has(row.productId)
+      ) {
+        standardUnitByProductId.set(
+          row.productId,
+          row.standardUnit as StandardUnit,
+        );
+      }
+    }
+
+    const result: ProductSummaryDto[] = productRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      brand: row.brand,
+      categoryId: row.categoryId,
+      categoryName: row.categoryName ?? row.categoryId,
+      standardUnit: standardUnitByProductId.get(row.id) ?? null,
+    }));
+
+    return c.json({ products: result });
   });
 
   app.get("/api/products/:id/history", (c) => {
@@ -295,11 +382,10 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.delete("/api/alias-rules/:id", (c) => {
-    const rawId = c.req.param("id");
-    if (!/^\d+$/.test(rawId)) {
+    const id = parsePositiveIntId(c.req.param("id"));
+    if (id === null) {
       return c.json({ error: "Ugyldigt regel-id." }, 400);
     }
-    const id = Number.parseInt(rawId, 10);
 
     try {
       const result = aliasRulesService.deleteRule(id);
@@ -351,7 +437,7 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.patch("/api/shopping-list/:id", async (c) => {
-    const id = parseEntryId(c.req.param("id"));
+    const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
@@ -383,7 +469,7 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.delete("/api/shopping-list/:id", (c) => {
-    const id = parseEntryId(c.req.param("id"));
+    const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
@@ -439,7 +525,7 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.patch("/api/watches/:id", async (c) => {
-    const id = parseEntryId(c.req.param("id"));
+    const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
@@ -466,7 +552,7 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.delete("/api/watches/:id", (c) => {
-    const id = parseEntryId(c.req.param("id"));
+    const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
@@ -486,7 +572,7 @@ export function createApp(options: CreateAppOptions): Hono {
     const watchIdParam = c.req.query("watchId");
     let watchId: number | undefined;
     if (watchIdParam !== undefined && watchIdParam !== "") {
-      const parsed = parseEntryId(watchIdParam);
+      const parsed = parsePositiveIntId(watchIdParam);
       if (parsed === null) {
         return c.json({ error: "Ugyldigt watchId" }, 400);
       }
@@ -506,7 +592,7 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.patch("/api/watch-matches/:id/seen", async (c) => {
-    const id = parseEntryId(c.req.param("id"));
+    const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
@@ -542,7 +628,7 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.post("/api/watch-matches/:id/to-shopping-list", async (c) => {
-    const id = parseEntryId(c.req.param("id"));
+    const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }

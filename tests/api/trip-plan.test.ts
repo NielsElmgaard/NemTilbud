@@ -170,30 +170,30 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [makeCircular("rema-w49", "11deC", "REMA 1000 Uge 49", 3)],
-        "9ba51": [makeCircular("netto-w49", "9ba51", "Netto Uge 49", 3)],
-        "71c90": [makeCircular("lidl-w49", "71c90", "Lidl Uge 49", 3)],
-        "267e1m": [makeCircular("meny-w49", "267e1m", "MENY Uge 49", 2)],
+        "rema-1000": [makeCircular("rema-w49", "rema-1000", "REMA 1000 Uge 49", 3)],
+        "netto": [makeCircular("netto-w49", "netto", "Netto Uge 49", 3)],
+        "lidl": [makeCircular("lidl-w49", "lidl", "Lidl Uge 49", 3)],
+        "meny": [makeCircular("meny-w49", "meny", "MENY Uge 49", 2)],
       },
       {
         "rema-w49": [
-          makeOffer("rema-lurpak", "rema-w49", "11deC", "Lurpak smør", "200 g", 18),
-          makeOffer("rema-milk", "rema-w49", "11deC", "Arla letmælk", "1 l", 12),
-          makeOffer("rema-pasta", "rema-w49", "11deC", "Barilla pasta", "500 g", 15),
+          makeOffer("rema-lurpak", "rema-w49", "rema-1000", "Lurpak smør", "200 g", 18),
+          makeOffer("rema-milk", "rema-w49", "rema-1000", "Arla letmælk", "1 l", 12),
+          makeOffer("rema-pasta", "rema-w49", "rema-1000", "Barilla pasta", "500 g", 15),
         ],
         "netto-w49": [
-          makeOffer("netto-lurpak", "netto-w49", "9ba51", "Lurpak smør", "200 g", 14),
-          makeOffer("netto-milk", "netto-w49", "9ba51", "Arla letmælk", "1 l", 11),
-          makeOffer("netto-eggs", "netto-w49", "9ba51", "Danæg skrabeæg", "10 stk.", 24),
+          makeOffer("netto-lurpak", "netto-w49", "netto", "Lurpak smør", "200 g", 14),
+          makeOffer("netto-milk", "netto-w49", "netto", "Arla letmælk", "1 l", 11),
+          makeOffer("netto-eggs", "netto-w49", "netto", "Danæg skrabeæg", "10 stk.", 24),
         ],
         "lidl-w49": [
-          makeOffer("lidl-lurpak", "lidl-w49", "71c90", "Lurpak smør", "200 g", 16),
-          makeOffer("lidl-milk", "lidl-w49", "71c90", "Arla letmælk", "1 l", 10),
-          makeOffer("lidl-coffee", "lidl-w49", "71c90", "Merrild kaffe", "400 g", 32),
+          makeOffer("lidl-lurpak", "lidl-w49", "lidl", "Lurpak smør", "200 g", 16),
+          makeOffer("lidl-milk", "lidl-w49", "lidl", "Arla letmælk", "1 l", 10),
+          makeOffer("lidl-coffee", "lidl-w49", "lidl", "Merrild kaffe", "400 g", 32),
         ],
         "meny-w49": [
-          makeOffer("meny-coffee", "meny-w49", "267e1m", "Merrild kaffe", "400 g", 45),
-          makeOffer("meny-eggs", "meny-w49", "267e1m", "Danæg skrabeæg", "10 stk.", 28),
+          makeOffer("meny-coffee", "meny-w49", "meny", "Merrild kaffe", "400 g", 45),
+          makeOffer("meny-eggs", "meny-w49", "meny", "Danæg skrabeæg", "10 stk.", 28),
         ],
       },
     );
@@ -411,27 +411,27 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
     //   {rema-1000, meny} covers 3/3 (10 + 10 + 50) = 70 kr
     const dataSource = createFakeDataSource(
       {
-        "11deC": [makeCircular("rema-w49", "11deC", "REMA 1000 Uge 49", 2)],
-        "9ba51": [makeCircular("netto-w49", "9ba51", "Netto Uge 49", 1)],
-        "71c90": [makeCircular("lidl-w49", "71c90", "Lidl Uge 49", 2)],
-        "267e1m": [makeCircular("meny-w49", "267e1m", "MENY Uge 49", 3)],
+        "rema-1000": [makeCircular("rema-w49", "rema-1000", "REMA 1000 Uge 49", 2)],
+        "netto": [makeCircular("netto-w49", "netto", "Netto Uge 49", 1)],
+        "lidl": [makeCircular("lidl-w49", "lidl", "Lidl Uge 49", 2)],
+        "meny": [makeCircular("meny-w49", "meny", "MENY Uge 49", 3)],
       },
       {
         "rema-w49": [
-          makeOffer("rema-lurpak", "rema-w49", "11deC", "Lurpak smør", "200 g", 10),
-          makeOffer("rema-milk", "rema-w49", "11deC", "Arla letmælk", "1 l", 10),
+          makeOffer("rema-lurpak", "rema-w49", "rema-1000", "Lurpak smør", "200 g", 10),
+          makeOffer("rema-milk", "rema-w49", "rema-1000", "Arla letmælk", "1 l", 10),
         ],
         "netto-w49": [
-          makeOffer("netto-lurpak", "netto-w49", "9ba51", "Lurpak smør", "200 g", 12),
+          makeOffer("netto-lurpak", "netto-w49", "netto", "Lurpak smør", "200 g", 12),
         ],
         "lidl-w49": [
-          makeOffer("lidl-milk", "lidl-w49", "71c90", "Arla letmælk", "1 l", 18),
-          makeOffer("lidl-coffee", "lidl-w49", "71c90", "Merrild kaffe", "400 g", 40),
+          makeOffer("lidl-milk", "lidl-w49", "lidl", "Arla letmælk", "1 l", 18),
+          makeOffer("lidl-coffee", "lidl-w49", "lidl", "Merrild kaffe", "400 g", 40),
         ],
         "meny-w49": [
-          makeOffer("meny-lurpak", "meny-w49", "267e1m", "Lurpak smør", "200 g", 20),
-          makeOffer("meny-milk", "meny-w49", "267e1m", "Arla letmælk", "1 l", 20),
-          makeOffer("meny-coffee", "meny-w49", "267e1m", "Merrild kaffe", "400 g", 50),
+          makeOffer("meny-lurpak", "meny-w49", "meny", "Lurpak smør", "200 g", 20),
+          makeOffer("meny-milk", "meny-w49", "meny", "Arla letmælk", "1 l", 20),
+          makeOffer("meny-coffee", "meny-w49", "meny", "Merrild kaffe", "400 g", 50),
         ],
       },
     );
@@ -556,11 +556,11 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
 
     const dataSource = createFakeDataSource(
       {
-        "11deC": [
+        "rema-1000": [
           {
             source: "fake",
             externalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA 1000 Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -572,7 +572,7 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
           {
             source: "fake",
             externalId: "rema-nonfood",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             label: "REMA Nonfood Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -582,11 +582,11 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
             rawSnapshot: { id: "rema-nonfood" },
           },
         ],
-        "9ba51": [
+        "netto": [
           {
             source: "fake",
             externalId: "netto-w49",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             label: "Netto Uge 49",
             validFrom: "2026-11-28T23:00:00.000Z",
             validTo: "2026-12-05T22:59:59.000Z",
@@ -604,7 +604,7 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
             source: "fake",
             externalId: "rema-pasta",
             circularExternalId: "rema-w49",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Barilla pasta",
             description: "3 for 30 kr.\n500 g",
             totalPrice: 30,
@@ -624,7 +624,7 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
             source: "fake",
             externalId: "rema-lamp",
             circularExternalId: "rema-nonfood",
-            chainExternalId: "11deC",
+            chainExternalId: "rema-1000",
             title: "Bordlampe",
             description: "1 stk.",
             totalPrice: 99,
@@ -645,7 +645,7 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
             source: "fake",
             externalId: "netto-pasta",
             circularExternalId: "netto-w49",
-            chainExternalId: "9ba51",
+            chainExternalId: "netto",
             title: "Barilla pasta",
             description: "500 g",
             totalPrice: 12,
