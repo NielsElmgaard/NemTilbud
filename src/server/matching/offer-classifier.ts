@@ -38,6 +38,12 @@ export interface OfferClassifier {
   classify(input: OfferClassificationInput): OfferClassificationResult;
 }
 
+export const NONFOOD_CATEGORY_ID = "nonfood-og-diverse";
+
+export function isNonFoodCategory(categoryId: string): boolean {
+  return categoryId === NONFOOD_CATEGORY_ID;
+}
+
 interface BrandEntry {
   canonical: string;
   aliases: readonly string[];
@@ -180,6 +186,12 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "First Price", aliases: ["first price"] },
   { canonical: "X-tra", aliases: ["x-tra"] },
   { canonical: "Milbona", aliases: ["milbona"] },
+  // Mixed-circular nonfood brands
+  { canonical: "PARKSIDE", aliases: ["parkside"] },
+  { canonical: "SILVERCREST", aliases: ["silvercrest"] },
+  { canonical: "CRIVIT", aliases: ["crivit"] },
+  { canonical: "LIVARNO HOME", aliases: ["livarno home", "livarno"] },
+  { canonical: "LUPILU", aliases: ["lupilu"] },
 ];
 
 interface CategoryRule {
@@ -386,6 +398,8 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "frikadelle",
       "bacon",
       "pølser",
+      "pølse",
+      "kålpølse",
       "grillpølser",
       "wienerpølser",
       "spaghetti bolognese",
@@ -568,6 +582,18 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "whisky",
       "likør",
       "vin",
+      "fernet",
+      "branca",
+      "gammel dansk",
+      "jägermeister",
+      "jagermeister",
+      "baileys",
+      "cognac",
+      "tequila",
+      "bitter",
+      "spiritus",
+      "aperol",
+      "campari",
     ],
   },
   {
@@ -673,6 +699,9 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "pampers",
       "vådservietter",
       "babymad",
+      "babymos",
+      "børnemad",
+      "babygrød",
       "modermælkserstatning",
       "sutteflaske",
       "grød",
@@ -779,6 +808,23 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "blomster",
       "buket",
       "potteplante",
+      "våd- og tørsuger",
+      "støvsuger",
+      "airfryer",
+      "airfyrer",
+      "stavblender",
+      "riskoger",
+      "skiundertøj",
+      "handsker",
+      "hue",
+      "halstørklæde",
+      "skohylde",
+      "saunatæppe",
+      "lavalampe",
+      "neglelampe",
+      "lampe",
+      "julestjerne",
+      "julerose",
     ],
   },
 ];
@@ -911,6 +957,55 @@ function buildCanonicalName(brand: string | null, remainder: string, fallbackTit
   return toDisplayCase(cleanRem || fallbackTitle) || "Ukendt produkt";
 }
 
+function buildWordBoundaryPattern(keyword: string): RegExp {
+  return new RegExp(
+    `(^|[^a-zæøå])${escapeRegExp(keyword)}(?=$|[^a-zæøå])`,
+    "i",
+  );
+}
+
+const STRICT_NONFOOD_BRAND_PATTERNS = [
+  "parkside",
+  "silvercrest",
+  "crivit",
+  "livarno home",
+  "livarno",
+].map(buildWordBoundaryPattern);
+
+const LUPILU_BRAND_PATTERN = buildWordBoundaryPattern("lupilu");
+
+function matchesAnyPattern(
+  patterns: readonly RegExp[],
+  lowerTitle: string,
+  lowerDesc: string,
+): boolean {
+  return patterns.some(
+    (pattern) =>
+      pattern.test(lowerTitle) || (lowerDesc.length > 0 && pattern.test(lowerDesc)),
+  );
+}
+
+function scoreCategoryRule(
+  rule: CategoryRule,
+  lowerTitle: string,
+  lowerDesc: string,
+): number {
+  let score = 0;
+  for (const kw of rule.keywords) {
+    const pattern =
+      kw.length <= 3
+        ? buildWordBoundaryPattern(kw)
+        : new RegExp(escapeRegExp(kw), "i");
+
+    if (pattern.test(lowerTitle)) {
+      score += 10 + Math.min(kw.length, 10);
+    } else if (lowerDesc && pattern.test(lowerDesc)) {
+      score += 3 + Math.min(kw.length, 5) * 0.5;
+    }
+  }
+  return score;
+}
+
 function classifyCategory(
   title: string,
   description: string | null,
@@ -931,35 +1026,42 @@ function classifyCategory(
   const lowerTitle = title.toLowerCase();
   const lowerDesc = (description ?? "").toLowerCase();
 
-  let bestCategory: string | null = null;
-  let bestScore = 0;
+  if (matchesAnyPattern(STRICT_NONFOOD_BRAND_PATTERNS, lowerTitle, lowerDesc)) {
+    return nonFoodCategory;
+  }
+
+  let bestGroceryCategory: string | null = null;
+  let bestGroceryScore = 0;
+  let nonFoodRule: CategoryRule | undefined;
 
   for (const rule of CATEGORY_RULES) {
     if (!validCategoryIds.has(rule.categoryId)) {
       continue;
     }
-
-    let score = 0;
-    for (const kw of rule.keywords) {
-      const pattern =
-        kw.length <= 3
-          ? new RegExp(`(^|[^a-zæøå])${escapeRegExp(kw)}(?=$|[^a-zæøå])`, "i")
-          : new RegExp(escapeRegExp(kw), "i");
-
-      if (pattern.test(lowerTitle)) {
-        score += 10 + Math.min(kw.length, 10);
-      } else if (lowerDesc && pattern.test(lowerDesc)) {
-        score += 3 + Math.min(kw.length, 5) * 0.5;
-      }
+    if (rule.categoryId === "nonfood-og-diverse") {
+      nonFoodRule = rule;
+      continue;
     }
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestCategory = rule.categoryId;
+    const score = scoreCategoryRule(rule, lowerTitle, lowerDesc);
+    if (score > bestGroceryScore) {
+      bestGroceryScore = score;
+      bestGroceryCategory = rule.categoryId;
     }
   }
 
-  return bestCategory ?? fallbackFood;
+  if (bestGroceryCategory !== null) {
+    return bestGroceryCategory;
+  }
+
+  if (
+    matchesAnyPattern([LUPILU_BRAND_PATTERN], lowerTitle, lowerDesc) ||
+    (nonFoodRule && scoreCategoryRule(nonFoodRule, lowerTitle, lowerDesc) > 0)
+  ) {
+    return nonFoodCategory;
+  }
+
+  return fallbackFood;
 }
 
 function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {

@@ -1144,4 +1144,107 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
 
     db.close();
   });
+
+  it("updates offers.is_non_food immediately when reassigning Category via Alias Rule and preserves the Alias Rule across sync (#12)", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+    const app = createApp({
+      db,
+      clock: () => now,
+      dataSource: createFakeDataSource(
+        (chainExternalId) =>
+          chainExternalId === "lidl"
+            ? [
+                {
+                  source: "fake",
+                  externalId: "lidl-w50",
+                  chainExternalId: "lidl",
+                  label: "Lidl avis (uge 50)",
+                  validFrom: "2026-11-28T23:00:00.000Z",
+                  validTo: "2026-12-05T22:59:59.000Z",
+                  publishedAt: "2026-11-25T10:00:00.000Z",
+                  isNonFood: false,
+                  offerCount: 1,
+                  rawSnapshot: { id: "lidl-w50" },
+                },
+              ]
+            : [],
+        (circularExternalId) =>
+          circularExternalId === "lidl-w50"
+            ? [
+                makeOffer({
+                  externalId: "lidl-rice-cooker",
+                  circularExternalId: "lidl-w50",
+                  chainExternalId: "lidl",
+                  title: "SILVERCREST Riskoger",
+                  totalPrice: 149,
+                }),
+              ]
+            : [],
+      ),
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+
+    const initialHidden = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false")
+    ).json()) as OffersResponse;
+    expect(initialHidden.offers).toHaveLength(0);
+
+    const initialWithNonFood = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    const targetOffer = initialWithNonFood.offers[0];
+    expect(targetOffer).toBeDefined();
+    if (!targetOffer) {
+      throw new Error("Expected nonfood offer to be returned");
+    }
+    expect(targetOffer.categoryId).toBe("nonfood-og-diverse");
+    expect(targetOffer.isNonFood).toBe(true);
+
+    // Reassign to visible grocery Category -> immediately sets is_non_food = 0
+    const reassignRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        offerId: targetOffer.id,
+        targetCategoryId: "husholdning",
+      }),
+    });
+    expect(reassignRes.status).toBe(201);
+
+    const visibleAfterReassign = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false")
+    ).json()) as OffersResponse;
+    expect(visibleAfterReassign.offers).toHaveLength(1);
+    expect(visibleAfterReassign.offers[0]?.categoryId).toBe("husholdning");
+    expect(visibleAfterReassign.offers[0]?.isNonFood).toBe(false);
+
+    // Subsequent sync preserves the Alias Rule category reassignment
+    await app.request("/api/sync", { method: "POST" });
+    const visibleAfterSync = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false")
+    ).json()) as OffersResponse;
+    expect(visibleAfterSync.offers).toHaveLength(1);
+    expect(visibleAfterSync.offers[0]?.categoryId).toBe("husholdning");
+    expect(visibleAfterSync.offers[0]?.isNonFood).toBe(false);
+
+    // Reassign back to nonfood-og-diverse -> immediately sets is_non_food = 1
+    const reassignBackRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        offerId: targetOffer.id,
+        targetCategoryId: "nonfood-og-diverse",
+      }),
+    });
+    expect(reassignBackRes.status).toBe(201);
+
+    const hiddenAgain = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false")
+    ).json()) as OffersResponse;
+    expect(hiddenAgain.offers).toHaveLength(0);
+
+    db.close();
+  });
 });

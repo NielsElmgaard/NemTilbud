@@ -18,7 +18,10 @@ import {
   watches,
 } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
-import { computeOfferNormalizedKey } from "../matching/offer-classifier.js";
+import {
+  computeOfferNormalizedKey,
+  isNonFoodCategory,
+} from "../matching/offer-classifier.js";
 
 export class AliasRuleValidationError extends Error {
   constructor(message: string) {
@@ -225,6 +228,7 @@ export class AliasRulesService {
         .set({
           productId: targetProduct.id,
           categoryId: targetProduct.categoryId,
+          isNonFood: isNonFoodCategory(targetProduct.categoryId),
           brand: targetProduct.brand,
         })
         .where(eq(offers.productId, sourceProduct.id))
@@ -435,7 +439,10 @@ export class AliasRulesService {
 
         const updatedOffers = this.db.db
           .update(offers)
-          .set({ categoryId: targetCategoryId })
+          .set({
+            categoryId: targetCategoryId,
+            isNonFood: isNonFoodCategory(targetCategoryId),
+          })
           .where(eq(offers.productId, sourceProduct.id))
           .run();
 
@@ -527,6 +534,7 @@ export class AliasRulesService {
           .set({
             productId: targetProduct.id,
             categoryId: resolvedCategoryId,
+            isNonFood: isNonFoodCategory(resolvedCategoryId),
             brand: targetProduct.brand,
           })
           .where(inArray(offers.id, matchingOfferIds))
@@ -624,7 +632,10 @@ export class AliasRulesService {
       // Offer-level Category reassignment only
       const updateResult = this.db.db
         .update(offers)
-        .set({ categoryId: targetCategoryId })
+        .set({
+          categoryId: targetCategoryId,
+          isNonFood: isNonFoodCategory(targetCategoryId),
+        })
         .where(inArray(offers.id, matchingOfferIds))
         .run();
 

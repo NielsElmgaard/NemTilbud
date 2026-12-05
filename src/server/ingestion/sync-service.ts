@@ -19,6 +19,7 @@ import {
 } from "../db/schema.js";
 import {
   DeterministicOfferClassifier,
+  isNonFoodCategory,
   type ExistingProductCandidate,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
@@ -282,7 +283,7 @@ export class SyncService {
                   validTo: offer.validTo,
                   publishedAt: offer.publishedAt,
                   circularPage: offer.circularPage,
-                  isNonFood: circular.isNonFood,
+                  isNonFood: isNonFoodCategory(classification.categoryId),
                   productId: resolvedProductId,
                   categoryId: classification.categoryId,
                   brand: classification.brand,
@@ -311,7 +312,7 @@ export class SyncService {
                     validTo: offer.validTo,
                     publishedAt: offer.publishedAt,
                     circularPage: offer.circularPage,
-                    isNonFood: circular.isNonFood,
+                    isNonFood: isNonFoodCategory(classification.categoryId),
                     productId: resolvedProductId,
                     categoryId: classification.categoryId,
                     brand: classification.brand,

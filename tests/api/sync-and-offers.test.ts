@@ -673,4 +673,131 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     db.close();
   });
+
+  it("derives offer isNonFood from resolved categoryId in mixed circulars and filters via includeNonFood (#12)", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const app = createApp({
+      db,
+      clock: () => now,
+      dataSource: createFakeDataSource(
+        {
+          lidl: [
+            {
+              source: "fake",
+              externalId: "lidl-w50",
+              chainExternalId: "lidl",
+              label: "Lidl avis (uge 50)",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: 3,
+              rawSnapshot: { id: "lidl-w50" },
+            },
+          ],
+        },
+        {
+          "lidl-w50": [
+            {
+              source: "fake",
+              externalId: "lidl-parkside",
+              circularExternalId: "lidl-w50",
+              chainExternalId: "lidl",
+              title: "PARKSIDE Våd- og tørsuger",
+              description: null,
+              totalPrice: 349,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: { id: "lidl-parkside" },
+            },
+            {
+              source: "fake",
+              externalId: "lidl-lampe",
+              circularExternalId: "lidl-w50",
+              chainExternalId: "lidl",
+              title: "Lampe kålpølse",
+              description: "400 g",
+              totalPrice: 30,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              circularPage: 2,
+              rawQuantity: null,
+              rawSnapshot: { id: "lidl-lampe" },
+            },
+            {
+              source: "fake",
+              externalId: "lidl-ariel",
+              circularExternalId: "lidl-w50",
+              chainExternalId: "lidl",
+              title: "Ariel Vaskemiddel",
+              description: "1000 ml",
+              totalPrice: 45,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              circularPage: 3,
+              rawQuantity: null,
+              rawSnapshot: { id: "lidl-ariel" },
+            },
+          ],
+        },
+      ),
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+
+    const foodOnlyBody = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false")
+    ).json()) as {
+      offers: Array<{ externalId: string; categoryId: string; isNonFood: boolean }>;
+    };
+    expect(foodOnlyBody.offers.map((o) => o.externalId)).not.toContain(
+      "lidl-parkside",
+    );
+    expect(foodOnlyBody.offers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          externalId: "lidl-lampe",
+          isNonFood: false,
+        }),
+        expect.objectContaining({
+          externalId: "lidl-ariel",
+          categoryId: "husholdning",
+          isNonFood: false,
+        }),
+      ]),
+    );
+
+    const withNonFoodBody = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as {
+      offers: Array<{ externalId: string; categoryId: string; isNonFood: boolean }>;
+    };
+    expect(withNonFoodBody.offers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          externalId: "lidl-parkside",
+          categoryId: "nonfood-og-diverse",
+          isNonFood: true,
+        }),
+      ]),
+    );
+
+    db.close();
+  });
 });
