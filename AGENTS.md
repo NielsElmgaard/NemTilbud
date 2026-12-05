@@ -1,3 +1,8 @@
+## Chat
+
+- Always reply in Danish.
+- Whenever you wait for a reply from the user, end with a concrete recommended next step.
+
 ## Agent skills
 
 ### Issue tracker
