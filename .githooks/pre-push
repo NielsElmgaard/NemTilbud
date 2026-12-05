@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Blokér direkte push til main; brug feature-branch + Pull Request.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "${remote_ref}" == "refs/heads/main" ]]; then
+    echo "Fejl: Direkte push til 'main' er blokeret af .githooks/pre-push." >&2
+    echo "Opret en branch og åbn en Pull Request i stedet (eller brug --no-verify i nødstilfælde)." >&2
+    exit 1
+  fi
+done
