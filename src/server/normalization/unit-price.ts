@@ -32,7 +32,7 @@ interface ParsedUnitPriceCandidate {
 
 const LIMIT_CLAUSE_PATTERNS: readonly RegExp[] = [
   /ved\s+køb\s+af\s+flere\s+end\b.*/i,
-  /\b(?:maks\.?|max\.?|højst)\s*\d+\s*(?:stk\.?|pk\.?|pakker?|fl\.?|flasker?|dåser?|poser?|kasser?|rammer?|bakker?)\b.*/i,
+  /\b(?:maks\.?|max\.?|højst)\s*\d+\s*(?:stk\.?|pk\.?|pakker?|fl\.?|flasker?|dåser?|poser?|kasser?|rammer?|bakker?|ark|ruller?|kapsler?|tabs)\b.*/i,
   /\b(?:normalpris|førpris|vejl\.?\s*pris|herefter|derefter)\b.*/i,
 ];
 
@@ -103,6 +103,7 @@ function resolveUnitSpec(rawUnit: string | null | undefined): UnitSpec | null {
     case "pcs":
     case "pc":
     case "pak":
+    case "ark":
     case "rl":
     case "ruller":
     case "rulle":
@@ -459,6 +460,31 @@ function computeFromTextSize(
     }
   }
 
+  // Pack-count range notation like "3-10-pak" or "3–10-pak"
+  const pakRangeRe = /\b(\d{1,3})\s*[-–]\s*(\d{1,3})\s*-\s*pak\b/i;
+  const pakRangeMatch = pakRangeRe.exec(combinedText);
+  if (pakRangeMatch) {
+    const v1 = Number(pakRangeMatch[1]);
+    const v2 = Number(pakRangeMatch[2]);
+    if (Number.isInteger(v1) && Number.isInteger(v2) && v1 > 0 && v2 > 0) {
+      const minCount = Math.min(v1, v2);
+      const maxCount = Math.max(v1, v2);
+      const effectiveCount = Math.max(minBuyQuantity, 1);
+      const unitPriceMin = round2(totalPrice / (effectiveCount * maxCount));
+      const unitPriceMax = round2(totalPrice / (effectiveCount * minCount));
+      return {
+        unitPriceMin,
+        unitPriceMax,
+        standardUnit: "stk",
+        isRange: minCount !== maxCount,
+        packSizeDisplay:
+          minCount === maxCount
+            ? `${minCount}-pak`
+            : `${minCount}–${maxCount}-pak`,
+      };
+    }
+  }
+
   // Pack-count notation like "10-pak"
   const pakRe = /\b(\d{1,3})\s*-\s*pak\b/i;
   const pakMatch = pakRe.exec(combinedText);
@@ -472,12 +498,12 @@ function computeFromTextSize(
         unitPriceMax: unitPrice,
         standardUnit: "stk",
         isRange: false,
-        packSizeDisplay: `${count} stk.`,
+        packSizeDisplay: `${count}-pak`,
       };
     }
   }
 
-  // Single weight/volume/count size in text: "200 g", "1,5 l", "1 liter", "10 stk."
+  // Single weight/volume/count size in text: "200 g", "1,5 l", "1 liter", "10 stk.", "30 ark"
   // Avoid matching multi-buy counts like "3 stk. for 30 kr."
   const withoutMultiBuy = combinedText.replace(
     /\b(?:tag\s+|køb\s+)?\d{1,2}\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?)\s+for\s+(?:kr\.?\s*)?\d+(?:[.,]\d{1,2})?/gi,
@@ -485,7 +511,7 @@ function computeFromTextSize(
   );
 
   const singleRe =
-    /\b(\d+(?:[.,]\d+)?)\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/i;
+    /\b(\d+(?:[.,]\d+)?)\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|ark|ruller?|kapsler|tabs)\b/i;
   const singleMatch = singleRe.exec(withoutMultiBuy);
   if (singleMatch) {
     const size = parseDanishNumber(singleMatch[1] ?? "");
@@ -495,12 +521,26 @@ function computeFromTextSize(
       const totalBase = effectiveCount * size * spec.factor;
       if (totalBase > 0) {
         const unitPrice = round2(totalPrice / totalBase);
+        const rawUnitToken = (singleMatch[2] ?? "")
+          .trim()
+          .toLowerCase()
+          .replace(/\.$/, "");
+        const preservedPackUnits = new Set([
+          "ark",
+          "ruller",
+          "rulle",
+          "kapsler",
+          "tabs",
+        ]);
+        const displayUnit = preservedPackUnits.has(rawUnitToken)
+          ? rawUnitToken
+          : spec.displayUnit;
         return {
           unitPriceMin: unitPrice,
           unitPriceMax: unitPrice,
           standardUnit: spec.standardUnit,
           isRange: false,
-          packSizeDisplay: `${formatDanishAmount(size)} ${spec.displayUnit}`,
+          packSizeDisplay: `${formatDanishAmount(size)} ${displayUnit}`,
         };
       }
     }
@@ -572,9 +612,18 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     }
   }
 
+  const hasBetterTextPackForStk =
+    rawCandidate?.standardUnit === "stk" &&
+    rawCandidate.packSizeDisplay === "1 stk." &&
+    textCandidate?.standardUnit === "stk" &&
+    textCandidate.packSizeDisplay !== null &&
+    textCandidate.packSizeDisplay !== "1 stk.";
+
   const preferredPackDisplay =
     multipackCandidate?.packSizeDisplay ??
-    rawCandidate?.packSizeDisplay ??
+    (hasBetterTextPackForStk
+      ? textCandidate.packSizeDisplay
+      : rawCandidate?.packSizeDisplay) ??
     textCandidate?.packSizeDisplay ??
     null;
 
@@ -661,8 +710,8 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     };
   }
 
-  // 4. Structured upstream quantity fields
-  if (rawCandidate) {
+  // 4. Structured upstream quantity fields (unless rawQuantity only says 1 stk. while text has a multi-piece count)
+  if (rawCandidate && !hasBetterTextPackForStk) {
     return {
       unitPriceMin: rawCandidate.unitPriceMin,
       unitPriceMax: rawCandidate.unitPriceMax,
