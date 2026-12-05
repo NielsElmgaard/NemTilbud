@@ -1247,4 +1247,39 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
 
     db.close();
   });
+
+  it("rejects null, array, and non-object JSON payloads with 400 instead of 500 across mutation endpoints", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        () => [],
+        () => [],
+      ),
+      clock: () => now,
+    });
+
+    const endpoints: Array<{ method: string; path: string }> = [
+      { method: "PATCH", path: "/api/settings" },
+      { method: "POST", path: "/api/alias-rules/merge-products" },
+      { method: "POST", path: "/api/alias-rules/reassign" },
+      { method: "POST", path: "/api/shopping-list" },
+      { method: "POST", path: "/api/watches" },
+      { method: "POST", path: "/api/trip-plan/optimize" },
+    ];
+
+    for (const endpoint of endpoints) {
+      for (const rawBody of ["null", "[]", "\"string\"", "123"]) {
+        const res = await app.request(endpoint.path, {
+          method: endpoint.method,
+          headers: { "content-type": "application/json" },
+          body: rawBody,
+        });
+        expect(res.status, `${endpoint.method} ${endpoint.path} ${rawBody}`).toBe(400);
+      }
+    }
+
+    db.close();
+  });
 });

@@ -120,7 +120,7 @@ export class WatchService {
   }
 
   createWatch(input: CreateWatchRequest): WatchDto {
-    if (!input || typeof input !== "object") {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new WatchValidationError("Ugyldig forespørgsel");
     }
 
@@ -179,7 +179,7 @@ export class WatchService {
       throw new WatchNotFoundError(`Watch not found: ${id}`);
     }
 
-    if (!patch || typeof patch !== "object") {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
       throw new WatchValidationError("Ugyldig opdatering");
     }
 

@@ -602,7 +602,10 @@ export function createApp(options: CreateAppOptions): Hono {
     if (rawBody.trim().length > 0) {
       try {
         const parsed = JSON.parse(rawBody) as { seen?: unknown };
-        if (parsed && typeof parsed === "object" && "seen" in parsed) {
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return c.json({ error: "Ugyldigt JSON-format" }, 400);
+        }
+        if ("seen" in parsed) {
           if (typeof parsed.seen !== "boolean") {
             return c.json({ error: "seen skal være en boolean" }, 400);
           }
@@ -643,6 +646,9 @@ export function createApp(options: CreateAppOptions): Hono {
     if (rawBody.trim().length > 0) {
       try {
         const parsed = JSON.parse(rawBody) as { quantity?: number };
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return c.json({ error: "Ugyldigt JSON-format" }, 400);
+        }
         quantity = parsed.quantity;
       } catch {
         return c.json({ error: "Ugyldigt JSON-format" }, 400);

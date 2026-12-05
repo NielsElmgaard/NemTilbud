@@ -746,4 +746,119 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       expect(within(updatedCard).getByText("Ost")).toBeInTheDocument();
     });
   });
+
+  it("routes category changes on unlinked offer:* groups to offerId instead of sending productId", async () => {
+    const user = userEvent.setup();
+
+    const unlinkedOffer = makeOffer({
+      id: "rema-unlinked-1",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "Løst Tilbud",
+      totalPrice: 19,
+      productId: null,
+      productName: null,
+      categoryId: "kolonial-og-konserves",
+      categoryName: "Kolonial & konserves",
+    });
+
+    let groupsState: ProductOfferGroupDto[] = [
+      {
+        productId: "offer:rema-unlinked-1",
+        productName: "Løst Tilbud",
+        brand: null,
+        categoryId: "kolonial-og-konserves",
+        categoryName: "Kolonial & konserves",
+        categorySortOrder: 14,
+        bestOffer: unlinkedOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const reassignPayloads: ReassignAliasRuleRequest[] = [];
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settingsFixture);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: groupsState,
+          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsState.length,
+            totalOffers: groupsState.reduce((acc, g) => acc + g.offerCount, 0),
+          },
+        } satisfies OffersResponse);
+      }
+      if (url === "/api/alias-rules/reassign" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as ReassignAliasRuleRequest;
+        reassignPayloads.push(body);
+        const cat = categoriesFixture.find((c) => c.id === body.targetCategoryId)!;
+        groupsState = groupsState.map((g) => ({
+          ...g,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          categorySortOrder: cat.sortOrder,
+          bestOffer: {
+            ...g.bestOffer,
+            categoryId: cat.id,
+            categoryName: cat.name,
+          },
+        }));
+        return jsonResponse(
+          {
+            rule: {
+              id: 1,
+              ruleType: "category_reassignment",
+              matchScope: "title",
+              matchKey: "løst tilbud",
+              sourceLabel: "Løst Tilbud",
+              sourceProductId: null,
+              targetProductId: null,
+              targetProductName: null,
+              targetCategoryId: cat.id,
+              targetCategoryName: cat.name,
+              createdAt: "2026-11-30T10:15:00.000Z",
+              updatedAt: "2026-11-30T10:15:00.000Z",
+            },
+            affectedOfferCount: 1,
+            targetProductId: null,
+            targetCategoryId: cat.id,
+          } satisfies AliasRuleMutationResponse,
+          201,
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Løst Tilbud")).toBeInTheDocument();
+
+    const card = screen.getByText("Løst Tilbud").closest("article")!;
+    expect(within(card).queryByRole("button", { name: "Sammensmelt" })).not.toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Ret match" }));
+    expect(within(card).queryByLabelText("Gælder for")).not.toBeInTheDocument();
+    await user.selectOptions(within(card).getByLabelText("Ny kategori"), "ost");
+    await user.click(within(card).getByRole("button", { name: "Gem kategori" }));
+
+    await waitFor(() => {
+      expect(reassignPayloads).toEqual([
+        {
+          offerId: "rema-unlinked-1",
+          targetCategoryId: "ost",
+        },
+      ]);
+    });
+  });
 });

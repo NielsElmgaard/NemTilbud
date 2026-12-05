@@ -43,9 +43,11 @@ export function OfferCorrectionControls({
   onReassignOfferCategory,
   onReassignOfferToProduct,
 }: OfferCorrectionControlsProps) {
+  const hasCanonicalProduct =
+    Boolean(group.productId) && !group.productId.startsWith("offer:");
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [categoryScope, setCategoryScope] = useState<"product" | "offer">(
-    "product",
+    hasCanonicalProduct ? "product" : "offer",
   );
   const [selectedCategoryId, setSelectedCategoryId] = useState(
     group.categoryId,
@@ -59,13 +61,17 @@ export function OfferCorrectionControls({
   const allOffersInGroup = [group.bestOffer, ...group.alternativeOffers];
   const selectedOffer =
     allOffersInGroup.find((o) => o.id === selectedOfferId) ?? group.bestOffer;
+  const effectiveCategoryScope: "product" | "offer" = hasCanonicalProduct
+    ? categoryScope
+    : "offer";
   const currentScopeCategoryId =
-    categoryScope === "offer"
+    effectiveCategoryScope === "offer"
       ? (selectedOffer.categoryId ?? group.categoryId)
       : group.categoryId;
 
   const isMergeSource = mergeSourceProduct?.productId === group.productId;
   const isMergeCandidate =
+    hasCanonicalProduct &&
     mergeSourceProduct !== null &&
     mergeSourceProduct.productId !== group.productId;
 
@@ -73,9 +79,14 @@ export function OfferCorrectionControls({
     setIsEditorOpen((prev) => {
       const next = !prev;
       if (next) {
-        setCategoryScope("product");
-        setSelectedCategoryId(group.categoryId);
+        const nextScope = hasCanonicalProduct ? "product" : "offer";
+        setCategoryScope(nextScope);
         setSelectedOfferId(group.bestOffer.id);
+        setSelectedCategoryId(
+          nextScope === "offer"
+            ? (group.bestOffer.categoryId ?? group.categoryId)
+            : group.categoryId,
+        );
         setSelectedTargetProductId(otherProducts[0]?.productId ?? "");
       }
       return next;
@@ -87,10 +98,12 @@ export function OfferCorrectionControls({
     if (!selectedCategoryId || selectedCategoryId === currentScopeCategoryId) {
       return;
     }
-    if (categoryScope === "offer" && onReassignOfferCategory) {
+    if (effectiveCategoryScope === "offer" && onReassignOfferCategory) {
       await onReassignOfferCategory(selectedOffer.id, selectedCategoryId);
-    } else {
+    } else if (hasCanonicalProduct) {
       await onReassignCategory(group.productId, selectedCategoryId);
+    } else {
+      return;
     }
     setIsEditorOpen(false);
   };
@@ -131,7 +144,7 @@ export function OfferCorrectionControls({
         </div>
       ) : (
         <div className="correction-actions">
-          {otherProducts.length > 0 ? (
+          {hasCanonicalProduct && otherProducts.length > 0 ? (
             <button
               type="button"
               className="correction-button"
@@ -146,7 +159,7 @@ export function OfferCorrectionControls({
               Sammensmelt
             </button>
           ) : null}
-          {categories.length > 0 || otherProducts.length > 0 ? (
+          {(categories.length > 0 && (hasCanonicalProduct || Boolean(onReassignOfferCategory))) || otherProducts.length > 0 ? (
             <button
               type="button"
               className="correction-button"
@@ -162,23 +175,28 @@ export function OfferCorrectionControls({
 
       {isEditorOpen && !mergeSourceProduct ? (
         <div className="correction-editor">
-          {categories.length > 0 ? (
+          {categories.length > 0 && (hasCanonicalProduct || Boolean(onReassignOfferCategory)) ? (
             <form
               className="correction-form"
               onSubmit={(event) => void handleSaveCategory(event)}
             >
-              {onReassignOfferCategory ? (
+              {onReassignOfferCategory && hasCanonicalProduct ? (
                 <label className="correction-label">
                   <span>Gælder for</span>
                   <select
                     className="correction-select"
                     aria-label="Gælder for"
-                    value={categoryScope}
-                    onChange={(event) =>
-                      setCategoryScope(
-                        event.target.value === "offer" ? "offer" : "product",
-                      )
-                    }
+                    value={effectiveCategoryScope}
+                    onChange={(event) => {
+                      const nextScope =
+                        event.target.value === "offer" ? "offer" : "product";
+                      setCategoryScope(nextScope);
+                      setSelectedCategoryId(
+                        nextScope === "offer"
+                          ? (selectedOffer.categoryId ?? group.categoryId)
+                          : group.categoryId,
+                      );
+                    }}
                     disabled={isSubmitting}
                   >
                     <option value="product">Hele produktet</option>
@@ -186,14 +204,23 @@ export function OfferCorrectionControls({
                   </select>
                 </label>
               ) : null}
-              {categoryScope === "offer" && allOffersInGroup.length > 1 ? (
+              {effectiveCategoryScope === "offer" && allOffersInGroup.length > 1 ? (
                 <label className="correction-label">
                   <span>Vælg tilbud</span>
                   <select
                     className="correction-select"
                     aria-label="Vælg tilbud"
                     value={selectedOfferId}
-                    onChange={(event) => setSelectedOfferId(event.target.value)}
+                    onChange={(event) => {
+                      const nextOfferId = event.target.value;
+                      setSelectedOfferId(nextOfferId);
+                      const matchedOffer = allOffersInGroup.find(
+                        (o) => o.id === nextOfferId,
+                      );
+                      setSelectedCategoryId(
+                        matchedOffer?.categoryId ?? group.categoryId,
+                      );
+                    }}
                     disabled={isSubmitting}
                   >
                     {allOffersInGroup.map((offer) => (
