@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "sync": "tsx src/server/cli/sync.ts"
+    "sync": "tsx src/server/cli/sync.ts",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",
