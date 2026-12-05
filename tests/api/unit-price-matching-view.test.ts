@@ -1226,4 +1226,192 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     db.close();
   });
+
+  it("prefers text-extracted multi-piece pack counts over under-reported 1 stk. rawQuantity and ignores purchase limits", async () => {
+    const now = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+
+    const baseOffer = {
+      source: "fake",
+      circularExternalId: "w49-stk-pack-sizes",
+      chainExternalId: "rema-1000",
+      prePrice: null,
+      currency: "DKK",
+      imageUrl: null,
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T11:00:00.000Z",
+      circularPage: 1,
+    };
+
+    const onePieceRawQuantity = {
+      unitSymbol: "stk",
+      siUnitSymbol: "stk",
+      siFactor: 1,
+      sizeFrom: 1,
+      sizeTo: 1,
+      piecesFrom: 1,
+      piecesTo: 1,
+      piecesMin: null,
+      piecesMax: null,
+    };
+
+    const offersFixture: ExternalOffer[] = [
+      {
+        ...baseOffer,
+        externalId: "rema-mikrotabs",
+        title: "REMA 1000 Mikrotabs maskinopvask",
+        description: "40 stk. 0.50 pr. stk.",
+        totalPrice: 20,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "rema-rengoeringsservietter",
+        title: "REMA 1000 Rengøringsservietter",
+        description: "32 stk. 0.31 pr. stk.",
+        totalPrice: 10,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "rema-batterier",
+        title: "REMA 1000 Batterier",
+        description: "3-10-pak Max. 6.67 pr. stk.",
+        totalPrice: 20,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "netto-livol",
+        title: "Livol",
+        description: "150 stk. Pr. stk. 0,53",
+        totalPrice: 79,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "netto-juletraeslys",
+        title: "Juletræslys",
+        description: "20-pak. 1,2 x 11 cm. Pr. stk. 1,00",
+        totalPrice: 20,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "netto-bagepapir",
+        title: "Le Chef bagepapir i ark",
+        description: "30 ark. Pr. stk. 0,17",
+        totalPrice: 5.21,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "netto-servietter",
+        title: "Servietter",
+        description: "40-pak. 40 x 40 cm. 3-lags. Pr. stk. 0,43",
+        totalPrice: 17,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+      {
+        ...baseOffer,
+        externalId: "purchase-limit-guard",
+        title: "Lurpak Smørbar",
+        description: "Max. 6 stk. pr. kunde pr. dag",
+        totalPrice: 15,
+        rawQuantity: onePieceRawQuantity,
+        rawSnapshot: {},
+      },
+    ];
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "w49-stk-pack-sizes",
+              chainExternalId: "rema-1000",
+              label: "Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: offersFixture.length,
+              rawSnapshot: {},
+            },
+          ],
+        },
+        {
+          "w49-stk-pack-sizes": offersFixture,
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+    const res = await app.request("/api/offers");
+    const body = (await res.json()) as {
+      offers: Array<{
+        externalId: string;
+        unitPriceMin: number | null;
+        unitPriceMax: number | null;
+        standardUnit: string | null;
+        packSizeDisplay: string | null;
+      }>;
+    };
+
+    const byExtId = new Map(body.offers.map((o) => [o.externalId, o]));
+
+    expect(byExtId.get("rema-mikrotabs")).toMatchObject({
+      unitPriceMin: 0.5,
+      standardUnit: "stk",
+      packSizeDisplay: "40 stk.",
+    });
+    expect(byExtId.get("rema-rengoeringsservietter")).toMatchObject({
+      unitPriceMin: 0.31,
+      standardUnit: "stk",
+      packSizeDisplay: "32 stk.",
+    });
+    expect(byExtId.get("rema-batterier")).toMatchObject({
+      unitPriceMax: 6.67,
+      standardUnit: "stk",
+      packSizeDisplay: "3–10-pak",
+    });
+    expect(byExtId.get("netto-livol")).toMatchObject({
+      unitPriceMin: 0.53,
+      standardUnit: "stk",
+      packSizeDisplay: "150 stk.",
+    });
+    expect(byExtId.get("netto-juletraeslys")).toMatchObject({
+      unitPriceMin: 1,
+      standardUnit: "stk",
+      packSizeDisplay: "20-pak",
+    });
+    expect(byExtId.get("netto-bagepapir")).toMatchObject({
+      unitPriceMin: 0.17,
+      standardUnit: "stk",
+      packSizeDisplay: "30 ark",
+    });
+    expect(byExtId.get("netto-servietter")).toMatchObject({
+      unitPriceMin: 0.43,
+      standardUnit: "stk",
+      packSizeDisplay: "40-pak",
+    });
+    expect(byExtId.get("purchase-limit-guard")).toMatchObject({
+      unitPriceMin: 15,
+      standardUnit: "stk",
+      packSizeDisplay: "1 stk.",
+    });
+
+    db.close();
+  });
 });
