@@ -87,3 +87,81 @@ describe("DeterministicOfferClassifier (#12)", () => {
     }
   });
 });
+
+function toExistingProduct(result: ReturnType<typeof classifyTitle>) {
+  return {
+    id: result.productId,
+    name: result.productName,
+    normalizedKey: result.normalizedKey,
+    brand: result.brand,
+    categoryId: result.categoryId,
+  };
+}
+
+describe("DeterministicOfferClassifier (#14)", () => {
+  it("keeps 'Tulip bacon' and 'Tulip bacon postej' in separate Products and classifies postej under paalaeg-og-koel", () => {
+    const bacon = classifyTitle("Tulip bacon");
+    expect(bacon.categoryId).toBe("koed-og-fjerkrae");
+
+    const postej = classifyTitle("Tulip bacon postej", {
+      chainId: "netto",
+      existingProducts: [toExistingProduct(bacon)],
+    });
+
+    expect(postej.categoryId).toBe("paalaeg-og-koel");
+    expect(postej.matchedExistingProduct).toBe(false);
+    expect(postej.productId).not.toBe(bacon.productId);
+  });
+
+  it("does not fuzzy-merge generic 'MERRILD Kaffe' into 'Merrild original formalet kaffe 3-pak'", () => {
+    const ground = classifyTitle("Merrild original formalet kaffe 3-pak");
+    const generic = classifyTitle("MERRILD Kaffe", {
+      chainId: "netto",
+      existingProducts: [toExistingProduct(ground)],
+    });
+
+    expect(generic.matchedExistingProduct).toBe(false);
+    expect(generic.productId).not.toBe(ground.productId);
+  });
+
+  it("blocks fuzzy merging when product-type discriminator tokens mismatch", () => {
+    const ground = classifyTitle("Merrild original formalet kaffe 3-pak");
+    const groundCandidate = toExistingProduct(ground);
+
+    const mismatchTitles = [
+      "Merrild instant eller formalet kaffe",
+      "Merrild frysetørret formalet kaffe",
+      "Merrild hele bønner formalet kaffe",
+      "Merrild kapsler formalet kaffe",
+      "Merrild koffeinfri formalet kaffe",
+    ];
+
+    for (const title of mismatchTitles) {
+      const result = classifyTitle(title, {
+        chainId: "netto",
+        existingProducts: [groundCandidate],
+      });
+      expect(result.matchedExistingProduct, title).toBe(false);
+      expect(result.productId, title).not.toBe(ground.productId);
+    }
+  });
+
+  it("still merges genuine cross-chain Product matches", () => {
+    const pairs: Array<[string, string]> = [
+      ["Wasa Knækbrød 275 g", "Wasa Knækbrød 200-275 g"],
+      ["Arla Kærgården Original 200 g", "Kærgården 200 g"],
+      ["Heinz Ketchup 570 g", "Heinz Ketchup 1 kg"],
+      ["Heinz Tomat Ketchup 570 g", "Heinz Tomat Ketchup Mild 570 g"],
+    ];
+
+    for (const [firstTitle, secondTitle] of pairs) {
+      const first = classifyTitle(firstTitle, { chainId: "rema-1000" });
+      const second = classifyTitle(secondTitle, {
+        chainId: "netto",
+        existingProducts: [toExistingProduct(first)],
+      });
+      expect(second.matchedExistingProduct, `${firstTitle} vs ${secondTitle}`).toBe(true);
+      expect(second.productId, `${firstTitle} vs ${secondTitle}`).toBe(first.productId);
+    }
+  });
+});

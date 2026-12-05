@@ -431,6 +431,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
     categoryId: "paalaeg-og-koel",
     keywords: [
       "leverpostej",
+      "postej",
       "stryhns",
       "spegepølse",
       "3-stjernet",
@@ -1104,6 +1105,46 @@ export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
   return { cleanedTitle, brand, remainder, normalizedKey };
 }
 
+const PRODUCT_TYPE_DISCRIMINATOR_TOKENS = new Set([
+  "postej",
+  "leverpostej",
+  "instant",
+  "frysetoerret",
+  "boenner",
+  "kaffeboenner",
+  "kapsler",
+  "kaffekapsler",
+  "koffeinfri",
+]);
+
+function hasDiscriminatorMismatch(
+  tokensA: readonly string[],
+  tokensB: readonly string[],
+): boolean {
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+  for (const token of PRODUCT_TYPE_DISCRIMINATOR_TOKENS) {
+    if (setA.has(token) !== setB.has(token)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractNonBrandTokens(
+  normalizedKey: string,
+  brand: string | null,
+): string[] {
+  const brandSlug = brand ? slugifyDanish(brand) : "";
+  const strippedKey =
+    brandSlug && normalizedKey.startsWith(`${brandSlug}-`)
+      ? normalizedKey.slice(brandSlug.length + 1)
+      : brandSlug && normalizedKey === brandSlug
+        ? ""
+        : normalizedKey;
+  return strippedKey.split("-").filter((t) => t.length >= 2);
+}
+
 export class DeterministicOfferClassifier implements OfferClassifier {
   classify(input: OfferClassificationInput): OfferClassificationResult {
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
@@ -1148,14 +1189,17 @@ export class DeterministicOfferClassifier implements OfferClassifier {
         continue;
       }
 
-      const candidateTokens = candidate.normalizedKey
-        .split("-")
-        .filter((t) => t.length >= 2);
-      const inputKeyParts = normalizedKey
-        .split("-")
-        .filter((t) => t.length >= 2);
+      const candidateTokens = extractNonBrandTokens(
+        candidate.normalizedKey,
+        candidate.brand,
+      );
+      const inputTokens = extractNonBrandTokens(normalizedKey, brand);
 
-      const score = jaccardSimilarity(inputKeyParts, candidateTokens);
+      if (hasDiscriminatorMismatch(inputTokens, candidateTokens)) {
+        continue;
+      }
+
+      const score = jaccardSimilarity(inputTokens, candidateTokens);
       const threshold = inputBrand ? 0.65 : 0.85;
 
       if (score >= threshold && (!bestFuzzy || score > bestFuzzy.score)) {
