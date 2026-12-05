@@ -283,7 +283,9 @@ export class SyncService {
                   validTo: offer.validTo,
                   publishedAt: offer.publishedAt,
                   circularPage: offer.circularPage,
-                  isNonFood: isNonFoodCategory(classification.categoryId),
+                  isNonFood:
+                    circular.isNonFood ||
+                    isNonFoodCategory(classification.categoryId),
                   productId: resolvedProductId,
                   categoryId: classification.categoryId,
                   brand: classification.brand,
@@ -312,7 +314,9 @@ export class SyncService {
                     validTo: offer.validTo,
                     publishedAt: offer.publishedAt,
                     circularPage: offer.circularPage,
-                    isNonFood: isNonFoodCategory(classification.categoryId),
+                    isNonFood:
+                      circular.isNonFood ||
+                      isNonFoodCategory(classification.categoryId),
                     productId: resolvedProductId,
                     categoryId: classification.categoryId,
                     brand: classification.brand,
