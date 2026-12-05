@@ -97,6 +97,9 @@ export class SettingsService {
   }
 
   updateSettings(patch: UpdateAppSettingsRequest): AppSettingsDto {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new SettingsValidationError("Ugyldig forespørgsel");
+    }
     const current = this.getSettings();
     const allChains = this.db.db
       .select()

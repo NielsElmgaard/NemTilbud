@@ -258,6 +258,7 @@ export function createDatabase(dbPath: string): AppDatabase {
 
   const sqlite = new Database(dbPath);
   sqlite.pragma("foreign_keys = ON");
+  sqlite.pragma("busy_timeout = 5000");
   if (dbPath !== ":memory:") {
     sqlite.pragma("journal_mode = WAL");
   }

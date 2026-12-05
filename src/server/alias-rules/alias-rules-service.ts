@@ -160,6 +160,9 @@ export class AliasRulesService {
   }
 
   mergeProducts(req: MergeProductsRequest): AliasRuleMutationResponse {
+    if (!req || typeof req !== "object" || Array.isArray(req)) {
+      throw new AliasRuleValidationError("Ugyldig forespørgsel.");
+    }
     const sourceProductId =
       typeof req.sourceProductId === "string" ? req.sourceProductId.trim() : "";
     const targetProductId =
@@ -339,6 +342,9 @@ export class AliasRulesService {
   }
 
   reassign(req: ReassignAliasRuleRequest): AliasRuleMutationResponse {
+    if (!req || typeof req !== "object" || Array.isArray(req)) {
+      throw new AliasRuleValidationError("Ugyldig forespørgsel.");
+    }
     const offerId =
       typeof req.offerId === "string" ? req.offerId.trim() : "";
     const productId =

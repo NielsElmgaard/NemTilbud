@@ -48,7 +48,10 @@ export class TripPlanService {
   }
 
   optimize(request: OptimizeTripPlanRequest = {}): OptimizeTripPlanResponse {
-    if (request !== undefined && (typeof request !== "object" || request === null)) {
+    if (
+      request !== undefined &&
+      (typeof request !== "object" || request === null || Array.isArray(request))
+    ) {
       throw new TripPlanValidationError("Ugyldig forespørgsel");
     }
 

@@ -256,7 +256,7 @@ export class ShoppingListService {
     body: CreateShoppingListEntryRequest,
     context?: ShoppingListWarningContext,
   ): { entry: ShoppingListEntryDto; created: boolean } {
-    if (!body || typeof body !== "object") {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new ShoppingListValidationError("Ugyldig forespørgsel");
     }
 
@@ -303,7 +303,7 @@ export class ShoppingListService {
       );
     }
 
-    if (!patch || typeof patch !== "object") {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
       throw new ShoppingListValidationError("Ugyldig opdatering");
     }
 

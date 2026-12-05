@@ -1372,7 +1372,7 @@ export function App({ fetchImpl }: AppProps) {
       });
     }
     for (const group of groups) {
-      if (!byId.has(group.productId)) {
+      if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
         byId.set(group.productId, {
           productId: group.productId,
           productName: group.productName,
@@ -1395,7 +1395,7 @@ export function App({ fetchImpl }: AppProps) {
       });
     }
     for (const group of groups) {
-      if (!byId.has(group.productId)) {
+      if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
         byId.set(group.productId, {
           productId: group.productId,
           productName: group.productName,
