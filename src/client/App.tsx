@@ -1,8 +1,6 @@
 import {
   type QueryClient,
   QueryClientProvider,
-  useQuery,
-  useQueryClient,
 } from "@tanstack/react-query";
 import {
   useCallback,
@@ -14,27 +12,16 @@ import {
 } from "react";
 import { filterAndSortProductGroups } from "../shared/offer-filtering.js";
 import type {
-  AliasRuleDto,
-  AliasRulesResponse,
-  AppSettingsDto,
   CategoryDto,
   ChainDto,
   ClearShoppingListScope,
   CreateWatchRequest,
   OfferDto,
   OfferSortMode,
-  OffersResponse,
-  OptimizeTripPlanResponse,
   ProductOfferGroupDto,
-  ProductsResponse,
-  ProductSummaryDto,
-  ShoppingListResponse,
-  SyncStatusResponse,
   TripPlanPriorityMode,
   UpdateWatchRequest,
   WatchDto,
-  WatchesResponse,
-  WatchMatchesResponse,
 } from "../shared/types.js";
 import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import { ChainFilterBar } from "./components/ChainFilterBar.js";
@@ -52,7 +39,46 @@ import {
 } from "./components/WatchesPanel.js";
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { formatSyncTimestamp } from "./format.js";
-import { createAppQueryClient, offersQueryKey } from "./query-client.js";
+import { createAppQueryClient } from "./query-client.js";
+import {
+  useAliasRulesQuery,
+  useDeleteAliasRuleMutation,
+  useMergeProductsMutation,
+  useReassignAliasRuleMutation,
+} from "./queries/use-alias-rules-queries.js";
+import {
+  useOffersQuery,
+  useProductsQuery,
+} from "./queries/use-offers-and-products-queries.js";
+import {
+  EMPTY_SHOPPING_LIST,
+  useAddFreeTextEntryMutation,
+  useAddOfferToShoppingListMutation,
+  useClearShoppingListMutation,
+  useDeleteShoppingListEntryMutation,
+  useShoppingListQuery,
+  useUpdateShoppingListEntryMutation,
+} from "./queries/use-shopping-list-queries.js";
+import {
+  useCategoriesQuery,
+  useChainsQuery,
+  useSettingsQuery,
+  useSyncMutation,
+  useSyncStatusQuery,
+  useUpdateSettingsMutation,
+} from "./queries/use-sync-and-reference-queries.js";
+import { useTripPlanQuery } from "./queries/use-trip-plan-query.js";
+import {
+  EMPTY_WATCH_MATCHES,
+  useConvertWatchMatchToShoppingListMutation,
+  useCreateWatchMutation,
+  useDeleteWatchMutation,
+  useMarkAllWatchMatchesSeenMutation,
+  useMarkWatchMatchSeenMutation,
+  useUpdateWatchMutation,
+  useWatchesQuery,
+  useWatchMatchesQuery,
+} from "./queries/use-watches-queries.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
@@ -61,44 +87,18 @@ export interface AppProps {
 
 type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
 
+const EMPTY_CHAINS: ChainDto[] = [];
+const EMPTY_CATEGORIES: CategoryDto[] = [];
 const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
-
-const EMPTY_WATCH_MATCHES: WatchMatchesResponse = {
-  matches: [],
-  unreadCount: 0,
-  totalCount: 0,
-};
-
-const EMPTY_SHOPPING_LIST: ShoppingListResponse = {
-  entries: [],
-  summary: {
-    totalEntries: 0,
-    uncheckedEntries: 0,
-    checkedEntries: 0,
-    offerEntries: 0,
-    freeTextEntries: 0,
-    warningCount: 0,
-  },
-};
 
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
 
-function buildOffersQueryUrl(params: {
-  window: ViewWindow;
-  chainIds: string[] | null;
-  includeNonFood: boolean;
-}): string {
-  const searchParams = new URLSearchParams();
-  searchParams.set("window", params.window);
-  searchParams.set(
-    "includeNonFood",
-    params.includeNonFood ? "true" : "false",
-  );
-  if (params.chainIds !== null) {
-    searchParams.set("chainIds", params.chainIds.join(","));
-  }
-  return `/api/offers?${searchParams.toString()}`;
+function extractErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  return error instanceof Error ? error.message : fallback;
 }
 
 export function App({ fetchImpl, queryClient }: AppProps) {
@@ -115,17 +115,6 @@ export function App({ fetchImpl, queryClient }: AppProps) {
 
 function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const fetcher = fetchImpl ?? defaultFetch;
-  const queryClient = useQueryClient();
-
-  const [chains, setChains] = useState<ChainDto[]>([]);
-  const [categories, setCategories] = useState<CategoryDto[]>([]);
-  const [defaultChainIds, setDefaultChainIds] = useState<string[]>([]);
-  const [defaultIncludeNonFood, setDefaultIncludeNonFood] =
-    useState<boolean>(false);
-  const [defaultTripPlanPriorityMode, setDefaultTripPlanPriorityMode] =
-    useState<TripPlanPriorityMode>("max_coverage_then_lowest_total");
-  const [defaultTripPlanMaxChains, setDefaultTripPlanMaxChains] =
-    useState<number>(2);
 
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
   const [activeWindow, setActiveWindow] = useState<ViewWindow>("current");
@@ -136,83 +125,208 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<AppViewTab>("offers");
-  const [shoppingList, setShoppingList] =
-    useState<ShoppingListResponse>(EMPTY_SHOPPING_LIST);
-  const [addingOfferId, setAddingOfferId] = useState<string | null>(null);
-  const [isUpdatingShoppingList, setIsUpdatingShoppingList] =
-    useState<boolean>(false);
-
   const [tripPlanEligibleChainIds, setTripPlanEligibleChainIds] = useState<
     string[] | null
   >(null);
   const [tripPlanMaxChains, setTripPlanMaxChains] = useState<number>(2);
   const [tripPlanPriorityMode, setTripPlanPriorityMode] =
     useState<TripPlanPriorityMode>("max_coverage_then_lowest_total");
-  const [tripPlan, setTripPlan] = useState<OptimizeTripPlanResponse | null>(
-    null,
-  );
-  const [isLoadingTripPlan, setIsLoadingTripPlan] = useState<boolean>(false);
-  const [isSavingTripPlanDefaults, setIsSavingTripPlanDefaults] =
-    useState<boolean>(false);
 
-  const [watches, setWatches] = useState<WatchDto[]>([]);
-  const [watchMatches, setWatchMatches] =
-    useState<WatchMatchesResponse>(EMPTY_WATCH_MATCHES);
-  const [isUpdatingWatches, setIsUpdatingWatches] = useState<boolean>(false);
-  const [convertingMatchId, setConvertingMatchId] = useState<number | null>(
-    null,
-  );
-
-  const [allProducts, setAllProducts] = useState<ProductSummaryDto[]>([]);
-  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
   const [isBootstrapped, setIsBootstrapped] = useState<boolean>(false);
-  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(true);
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [hasOpenedCorrectionControls, setHasOpenedCorrectionControls] =
+    useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
   const [historyTarget, setHistoryTarget] = useState<{
     productId: string;
     productName: string;
   } | null>(null);
   const [isAliasRulesOpen, setIsAliasRulesOpen] = useState<boolean>(false);
-  const [aliasRules, setAliasRules] = useState<AliasRuleDto[]>([]);
-  const [isLoadingAliasRules, setIsLoadingAliasRules] =
-    useState<boolean>(false);
-  const [deletingRuleId, setDeletingRuleId] = useState<number | null>(null);
   const [mergeSourceProduct, setMergeSourceProduct] = useState<{
     productId: string;
     productName: string;
   } | null>(null);
-  const [isCorrectionSubmitting, setIsCorrectionSubmitting] =
-    useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const hasInitializedSettingsRef = useRef(false);
   const hasAutoCheckedRef = useRef(false);
-  const lastShoppingListKeyRef = useRef<string | null>(null);
 
-  const offersQuery = useQuery({
-    queryKey: offersQueryKey({
+  // Reference & sync status queries (run immediately on mount)
+  const syncStatusQuery = useSyncStatusQuery(fetcher);
+  const chainsQuery = useChainsQuery(fetcher);
+  const categoriesQuery = useCategoriesQuery(fetcher);
+  const settingsQuery = useSettingsQuery(fetcher);
+
+  const syncMutation = useSyncMutation(fetcher);
+  const saveSettingsMutation = useUpdateSettingsMutation(fetcher);
+  const saveTripPlanDefaultsMutation = useUpdateSettingsMutation(fetcher);
+  const runAutoSync = syncMutation.mutateAsync;
+
+  const chains = chainsQuery.data ?? EMPTY_CHAINS;
+  const categories = categoriesQuery.data ?? EMPTY_CATEGORIES;
+  const settingsData = settingsQuery.data ?? null;
+
+  const defaultChainIds = useMemo(
+    () => settingsData?.defaultChainIds ?? chains.map((c) => c.id),
+    [settingsData, chains],
+  );
+  const defaultIncludeNonFood = settingsData?.includeNonFood ?? false;
+  const defaultTripPlanPriorityMode: TripPlanPriorityMode =
+    settingsData?.tripPlanPriorityMode ?? "max_coverage_then_lowest_total";
+  const defaultTripPlanMaxChains = settingsData?.tripPlanMaxChains ?? 2;
+
+  const isReferenceReady =
+    !syncStatusQuery.isPending &&
+    !chainsQuery.isPending &&
+    !categoriesQuery.isPending &&
+    !settingsQuery.isPending;
+
+  // Bootstrap initial filter state from settings/chains and run auto-sync if stale
+  useEffect(() => {
+    if (isBootstrapped || !isReferenceReady || syncStatusQuery.isError) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function finalizeBootstrap() {
+      if (!hasInitializedSettingsRef.current) {
+        hasInitializedSettingsRef.current = true;
+        const initialChainIds = settingsData
+          ? settingsData.defaultChainIds
+          : chains.length > 0
+            ? chains.map((c) => c.id)
+            : null;
+        const initialIncludeNonFood = settingsData?.includeNonFood ?? false;
+        const initialPriorityMode: TripPlanPriorityMode =
+          settingsData?.tripPlanPriorityMode ?? "max_coverage_then_lowest_total";
+        const initialMaxChains = settingsData?.tripPlanMaxChains ?? 2;
+
+        setActiveChainIds(initialChainIds);
+        setIncludeNonFood(initialIncludeNonFood);
+        setTripPlanEligibleChainIds(initialChainIds);
+        setTripPlanPriorityMode(initialPriorityMode);
+        setTripPlanMaxChains(initialMaxChains);
+      }
+
+      if (!hasAutoCheckedRef.current) {
+        hasAutoCheckedRef.current = true;
+        if (syncStatusQuery.data?.isStale) {
+          try {
+            await runAutoSync("auto");
+          } catch (err) {
+            if (!cancelled) {
+              setErrorMessage(
+                extractErrorMessage(
+                  err,
+                  "Der opstod en fejl under opdatering af tilbud.",
+                ),
+              );
+            }
+          }
+        }
+      }
+
+      if (!cancelled) {
+        setIsBootstrapped(true);
+      }
+    }
+
+    void finalizeBootstrap();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    chains,
+    isBootstrapped,
+    isReferenceReady,
+    runAutoSync,
+    settingsData,
+    syncStatusQuery.data?.isStale,
+    syncStatusQuery.isError,
+  ]);
+
+  // Domain server-state queries (enabled after bootstrap)
+  const offersQuery = useOffersQuery(
+    fetcher,
+    {
       window: activeWindow,
       chainIds: activeChainIds,
       includeNonFood,
-    }),
-    queryFn: async ({ signal }) => {
-      const url = buildOffersQueryUrl({
-        window: activeWindow,
-        chainIds: activeChainIds,
-        includeNonFood,
-      });
-      const offersRes = await fetcher(url, { signal });
-      if (!offersRes.ok) {
-        throw new Error(`Kunne ikke hente tilbud (${offersRes.status})`);
-      }
-      const data = (await offersRes.json()) as Partial<OffersResponse>;
-      return Array.isArray(data.groups) ? data.groups : EMPTY_GROUPS;
     },
-    enabled: isBootstrapped,
-  });
+    isBootstrapped,
+  );
+
+  const productsQuery = useProductsQuery(
+    fetcher,
+    isBootstrapped &&
+      (activeTab === "watch-matches" || hasOpenedCorrectionControls),
+  );
+
+  const shoppingListQuery = useShoppingListQuery(
+    fetcher,
+    { chainIds: activeChainIds, includeNonFood },
+    isBootstrapped,
+  );
+
+  const watchesQuery = useWatchesQuery(fetcher, isBootstrapped);
+  const watchMatchesQuery = useWatchMatchesQuery(fetcher, isBootstrapped);
+  const aliasRulesQuery = useAliasRulesQuery(
+    fetcher,
+    isBootstrapped && isAliasRulesOpen,
+  );
+  const tripPlanQuery = useTripPlanQuery(
+    fetcher,
+    {
+      eligibleChainIds: tripPlanEligibleChainIds,
+      maxChains: tripPlanMaxChains,
+      priorityMode: tripPlanPriorityMode,
+      includeNonFood,
+    },
+    isBootstrapped && activeTab === "trip-plan",
+  );
+
+  // Domain mutations
+  const shoppingListContext = useMemo(
+    () => ({ chainIds: activeChainIds, includeNonFood }),
+    [activeChainIds, includeNonFood],
+  );
+  const addOfferMutation = useAddOfferToShoppingListMutation(
+    fetcher,
+    shoppingListContext,
+  );
+  const addFreeTextMutation = useAddFreeTextEntryMutation(fetcher);
+  const updateShoppingListMutation = useUpdateShoppingListEntryMutation(
+    fetcher,
+    shoppingListContext,
+  );
+  const deleteShoppingListMutation =
+    useDeleteShoppingListEntryMutation(fetcher);
+  const clearShoppingListMutation = useClearShoppingListMutation(fetcher);
+
+  const createWatchMutation = useCreateWatchMutation(fetcher);
+  const updateWatchMutation = useUpdateWatchMutation(fetcher);
+  const deleteWatchMutation = useDeleteWatchMutation(fetcher);
+  const markWatchMatchSeenMutation = useMarkWatchMatchSeenMutation(fetcher);
+  const markAllWatchMatchesSeenMutation =
+    useMarkAllWatchMatchesSeenMutation(fetcher);
+  const convertWatchMatchMutation = useConvertWatchMatchToShoppingListMutation(
+    fetcher,
+    shoppingListContext,
+  );
+
+  const mergeProductsMutation = useMergeProductsMutation(fetcher);
+  const reassignAliasRuleMutation = useReassignAliasRuleMutation(fetcher);
+  const deleteAliasRuleMutation = useDeleteAliasRuleMutation(fetcher);
 
   const rawGroups = offersQuery.data ?? EMPTY_GROUPS;
+  const allProducts = productsQuery.data ?? [];
+  const shoppingList = shoppingListQuery.data ?? EMPTY_SHOPPING_LIST;
+  const watches = watchesQuery.data ?? [];
+  const watchMatches = watchMatchesQuery.data ?? EMPTY_WATCH_MATCHES;
+  const aliasRules = aliasRulesQuery.data ?? [];
+  const syncStatus = syncStatusQuery.data ?? null;
+  const tripPlan = tripPlanQuery.data ?? null;
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const deferredCategoryId = useDeferredValue(selectedCategoryId);
@@ -236,380 +350,18 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     ],
   );
 
-  const buildShoppingListQuery = useCallback(
-    (chainIds: string[] | null, includeNonFoodFlag: boolean): string => {
-      const params = new URLSearchParams();
-      if (chainIds !== null) {
-        params.set("chainIds", chainIds.join(","));
-      }
-      params.set("includeNonFood", includeNonFoodFlag ? "true" : "false");
-      return `?${params.toString()}`;
-    },
-    [],
-  );
-
-  const fetchShoppingList = useCallback(
-    async (
-      params: { chainIds: string[] | null; includeNonFood: boolean },
-      options?: { ignoreNotFound?: boolean },
-    ) => {
-      const query = buildShoppingListQuery(
-        params.chainIds,
-        params.includeNonFood,
-      );
-      const res = await fetcher(`/api/shopping-list${query}`);
-      if (!res.ok) {
-        if (options?.ignoreNotFound && res.status === 404) {
-          return;
-        }
-        throw new Error(`Kunne ikke hente indkøbsliste (${res.status})`);
-      }
-      const data = (await res.json()) as ShoppingListResponse;
-      setShoppingList(data);
-    },
-    [buildShoppingListQuery, fetcher],
-  );
-
-  const fetchSyncStatus = useCallback(async (): Promise<SyncStatusResponse> => {
-    const statusRes = await fetcher("/api/sync/status");
-    if (!statusRes.ok) {
-      throw new Error(
-        `Kunne ikke hente synkroniseringsstatus (${statusRes.status})`,
+  const handleManualRefresh = async () => {
+    setErrorMessage(null);
+    try {
+      await syncMutation.mutateAsync("manual");
+    } catch (err) {
+      setErrorMessage(
+        extractErrorMessage(
+          err,
+          "Der opstod en fejl under opdatering af tilbud.",
+        ),
       );
     }
-    const statusData = (await statusRes.json()) as SyncStatusResponse;
-    setSyncStatus(statusData);
-    return statusData;
-  }, [fetcher]);
-
-  const fetchProducts = useCallback(
-    async (options?: { ignoreNotFound?: boolean }) => {
-      const res = await fetcher("/api/products");
-      if (!res.ok) {
-        if (options?.ignoreNotFound && res.status === 404) {
-          return;
-        }
-        throw new Error(`Kunne ikke hente produkter (${res.status})`);
-      }
-      const data = (await res.json()) as ProductsResponse;
-      setAllProducts(data.products ?? []);
-    },
-    [fetcher],
-  );
-
-  const fetchWatches = useCallback(
-    async (options?: { ignoreNotFound?: boolean }) => {
-      const res = await fetcher("/api/watches");
-      if (!res.ok) {
-        if (options?.ignoreNotFound && res.status === 404) {
-          return;
-        }
-        throw new Error(`Kunne ikke hente overvågninger (${res.status})`);
-      }
-      const data = (await res.json()) as WatchesResponse;
-      setWatches(data.watches ?? []);
-    },
-    [fetcher],
-  );
-
-  const fetchWatchMatches = useCallback(
-    async (options?: { ignoreNotFound?: boolean }) => {
-      const res = await fetcher("/api/watch-matches");
-      if (!res.ok) {
-        if (options?.ignoreNotFound && res.status === 404) {
-          return;
-        }
-        throw new Error(`Kunne ikke hente nye fund (${res.status})`);
-      }
-      const data = (await res.json()) as WatchMatchesResponse;
-      setWatchMatches({
-        matches: data.matches ?? [],
-        unreadCount: data.unreadCount ?? 0,
-        totalCount: data.totalCount ?? 0,
-      });
-    },
-    [fetcher],
-  );
-
-  const triggerSync = useCallback(
-    async (
-      trigger: "manual" | "auto",
-      params: {
-        chainIds: string[] | null;
-        includeNonFood: boolean;
-      },
-    ) => {
-      setIsSyncing(true);
-      setErrorMessage(null);
-      try {
-        const res = await fetcher("/api/sync", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ trigger }),
-        });
-
-        if (!res.ok) {
-          throw new Error(`Opdatering af tilbud fejlede (${res.status})`);
-        }
-
-        await Promise.all([
-          fetchSyncStatus(),
-          queryClient.invalidateQueries({ queryKey: ["offers"] }),
-          fetchProducts({ ignoreNotFound: true }),
-          fetchShoppingList(
-            {
-              chainIds: params.chainIds,
-              includeNonFood: params.includeNonFood,
-            },
-            { ignoreNotFound: true },
-          ),
-          fetchWatchMatches({ ignoreNotFound: true }),
-        ]);
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Der opstod en fejl under opdatering af tilbud.",
-        );
-      } finally {
-        setIsSyncing(false);
-      }
-    },
-    [
-      fetcher,
-      fetchProducts,
-      fetchShoppingList,
-      fetchSyncStatus,
-      fetchWatchMatches,
-      queryClient,
-    ],
-  );
-
-  // Initial bootstrap: sync status, chains, categories, settings
-  useEffect(() => {
-    let cancelled = false;
-
-    async function bootstrap() {
-      setIsBootstrapping(true);
-      setErrorMessage(null);
-      try {
-        const [statusRes, chainsRes, categoriesRes, settingsRes] =
-          await Promise.all([
-            fetcher("/api/sync/status"),
-            fetcher("/api/chains"),
-            fetcher("/api/categories"),
-            fetcher("/api/settings"),
-          ]);
-
-        if (!statusRes.ok) {
-          throw new Error(
-            `Kunne ikke hente synkroniseringsstatus (${statusRes.status})`,
-          );
-        }
-
-        const statusData = (await statusRes.json()) as SyncStatusResponse;
-        let loadedChains: ChainDto[] = [];
-        if (chainsRes.ok) {
-          const chainsBody = (await chainsRes.json()) as { chains: ChainDto[] };
-          loadedChains = chainsBody.chains ?? [];
-        }
-
-        let loadedCategories: CategoryDto[] = [];
-        if (categoriesRes.ok) {
-          const catBody = (await categoriesRes.json()) as {
-            categories: CategoryDto[];
-          };
-          loadedCategories = catBody.categories ?? [];
-        }
-
-        let loadedSettings: AppSettingsDto | null = null;
-        if (settingsRes.ok) {
-          loadedSettings = (await settingsRes.json()) as AppSettingsDto;
-        }
-
-        const initialChainIds = loadedSettings
-          ? loadedSettings.defaultChainIds
-          : loadedChains.length > 0
-            ? loadedChains.map((c) => c.id)
-            : null;
-        const initialIncludeNonFood = loadedSettings?.includeNonFood ?? false;
-        const initialTripPlanPriorityMode: TripPlanPriorityMode =
-          loadedSettings?.tripPlanPriorityMode ??
-          "max_coverage_then_lowest_total";
-        const initialTripPlanMaxChains =
-          loadedSettings?.tripPlanMaxChains ?? 2;
-
-        if (!cancelled) {
-          lastShoppingListKeyRef.current = JSON.stringify({
-            chainIds: initialChainIds,
-            includeNonFood: initialIncludeNonFood,
-          });
-          setSyncStatus(statusData);
-          setChains(loadedChains);
-          setCategories(loadedCategories);
-          setDefaultChainIds(initialChainIds ?? []);
-          setDefaultIncludeNonFood(initialIncludeNonFood);
-          setDefaultTripPlanPriorityMode(initialTripPlanPriorityMode);
-          setDefaultTripPlanMaxChains(initialTripPlanMaxChains);
-          setActiveChainIds(initialChainIds);
-          setIncludeNonFood(initialIncludeNonFood);
-          setTripPlanEligibleChainIds(initialChainIds);
-          setTripPlanPriorityMode(initialTripPlanPriorityMode);
-          setTripPlanMaxChains(initialTripPlanMaxChains);
-        }
-
-        await Promise.all([
-          fetchProducts({ ignoreNotFound: true }),
-          fetchShoppingList(
-            {
-              chainIds: initialChainIds,
-              includeNonFood: initialIncludeNonFood,
-            },
-            { ignoreNotFound: true },
-          ),
-          fetchWatches({ ignoreNotFound: true }),
-          fetchWatchMatches({ ignoreNotFound: true }),
-        ]);
-
-        if (
-          !cancelled &&
-          !hasAutoCheckedRef.current &&
-          statusData.isStale
-        ) {
-          hasAutoCheckedRef.current = true;
-          await triggerSync("auto", {
-            chainIds: initialChainIds,
-            includeNonFood: initialIncludeNonFood,
-          });
-        } else {
-          hasAutoCheckedRef.current = true;
-        }
-
-        if (!cancelled) {
-          setIsBootstrapped(true);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : "Kunne ikke indlæse tilbud.",
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setIsBootstrapping(false);
-        }
-      }
-    }
-
-    void bootstrap();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    fetcher,
-    fetchProducts,
-    fetchShoppingList,
-    fetchWatches,
-    fetchWatchMatches,
-    triggerSync,
-  ]);
-
-  // Refetch Shopping List only when activeChainIds or includeNonFood change after bootstrap
-  useEffect(() => {
-    if (!isBootstrapped) {
-      return;
-    }
-
-    const nextKey = JSON.stringify({
-      chainIds: activeChainIds,
-      includeNonFood,
-    });
-    if (lastShoppingListKeyRef.current === nextKey) {
-      return;
-    }
-    lastShoppingListKeyRef.current = nextKey;
-
-    void fetchShoppingList(
-      { chainIds: activeChainIds, includeNonFood },
-      { ignoreNotFound: true },
-    );
-  }, [isBootstrapped, activeChainIds, includeNonFood, fetchShoppingList]);
-
-  const fetchTripPlan = useCallback(
-    async (params: {
-      eligibleChainIds: string[] | null;
-      maxChains: number;
-      priorityMode: TripPlanPriorityMode;
-      includeNonFood: boolean;
-    }) => {
-      setIsLoadingTripPlan(true);
-      setErrorMessage(null);
-      try {
-        const res = await fetcher("/api/trip-plan/optimize", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            ...(params.eligibleChainIds && params.eligibleChainIds.length > 0
-              ? { eligibleChainIds: params.eligibleChainIds }
-              : {}),
-            maxChains: params.maxChains,
-            priorityMode: params.priorityMode,
-            includeNonFood: params.includeNonFood,
-          }),
-        });
-        if (!res.ok) {
-          const errBody = (await res.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(
-            errBody.error ?? `Kunne ikke beregne indkøbsplan (${res.status})`,
-          );
-        }
-        const data = (await res.json()) as OptimizeTripPlanResponse;
-        setTripPlan(data);
-      } catch (err) {
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke beregne indkøbsplan.",
-        );
-      } finally {
-        setIsLoadingTripPlan(false);
-      }
-    },
-    [fetcher],
-  );
-
-  // Optimize Trip Plan whenever the Indkøbsplan tab is active and inputs change
-  useEffect(() => {
-    if (!isBootstrapped || activeTab !== "trip-plan") {
-      return;
-    }
-    void fetchTripPlan({
-      eligibleChainIds: tripPlanEligibleChainIds,
-      maxChains: tripPlanMaxChains,
-      priorityMode: tripPlanPriorityMode,
-      includeNonFood,
-    });
-  }, [
-    isBootstrapped,
-    activeTab,
-    tripPlanEligibleChainIds,
-    tripPlanMaxChains,
-    tripPlanPriorityMode,
-    includeNonFood,
-    shoppingList,
-    fetchTripPlan,
-  ]);
-
-  const handleManualRefresh = () => {
-    void triggerSync("manual", {
-      chainIds: activeChainIds,
-      includeNonFood,
-    });
   };
 
   const handleToggleChain = (chainId: string) => {
@@ -639,36 +391,19 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   };
 
   const handleSaveTripPlanDefaults = async () => {
-    setIsSavingTripPlanDefaults(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/settings", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          tripPlanPriorityMode,
-          tripPlanMaxChains,
-        }),
+      await saveTripPlanDefaultsMutation.mutateAsync({
+        tripPlanPriorityMode,
+        tripPlanMaxChains,
       });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke gemme indstillinger (${res.status})`,
-        );
-      }
-      const saved = (await res.json()) as AppSettingsDto;
-      setDefaultTripPlanPriorityMode(saved.tripPlanPriorityMode);
-      setDefaultTripPlanMaxChains(saved.tripPlanMaxChains);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Kunne ikke gemme standarder for indkøbsplan.",
+        extractErrorMessage(
+          err,
+          "Kunne ikke gemme standarder for indkøbsplan.",
+        ),
       );
-    } finally {
-      setIsSavingTripPlanDefaults(false);
     }
   };
 
@@ -678,27 +413,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     tripPlanPriorityMode: TripPlanPriorityMode;
     tripPlanMaxChains: number;
   }) => {
-    setIsSavingSettings(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/settings", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(next),
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke gemme indstillinger (${res.status})`,
-        );
-      }
-      const saved = (await res.json()) as AppSettingsDto;
-      setDefaultChainIds(saved.defaultChainIds);
-      setDefaultIncludeNonFood(saved.includeNonFood);
-      setDefaultTripPlanPriorityMode(saved.tripPlanPriorityMode);
-      setDefaultTripPlanMaxChains(saved.tripPlanMaxChains);
+      const saved = await saveSettingsMutation.mutateAsync(next);
       setActiveChainIds(saved.defaultChainIds);
       setIncludeNonFood(saved.includeNonFood);
       setTripPlanEligibleChainIds(saved.defaultChainIds);
@@ -707,283 +424,143 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       setIsSettingsOpen(false);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Kunne ikke gemme indstillinger.",
+        extractErrorMessage(err, "Kunne ikke gemme indstillinger."),
       );
-    } finally {
-      setIsSavingSettings(false);
     }
   };
 
   const handleAddOfferToShoppingList = useCallback(
     async (offer: OfferDto) => {
-      setAddingOfferId(offer.id);
       setErrorMessage(null);
       try {
-        const query = buildShoppingListQuery(activeChainIds, includeNonFood);
-        const res = await fetcher(`/api/shopping-list${query}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            kind: "offer",
-            selectedOfferId: offer.id,
-          }),
-        });
-        if (!res.ok) {
-          throw new Error(
-            `Kunne ikke tilføje tilbud til indkøbsliste (${res.status})`,
-          );
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
-        });
+        await addOfferMutation.mutateAsync(offer);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke tilføje tilbud til indkøbsliste.",
+          extractErrorMessage(
+            err,
+            "Kunne ikke tilføje tilbud til indkøbsliste.",
+          ),
         );
-      } finally {
-        setAddingOfferId(null);
       }
     },
-    [
-      activeChainIds,
-      buildShoppingListQuery,
-      fetcher,
-      fetchShoppingList,
-      includeNonFood,
-    ],
+    [addOfferMutation],
   );
 
   const handleAddFreeTextEntry = useCallback(
     async (label: string) => {
-      setIsUpdatingShoppingList(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher("/api/shopping-list", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ kind: "free_text", label }),
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke tilføje vare (${res.status})`);
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
-        });
+        await addFreeTextMutation.mutateAsync(label);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke tilføje vare til indkøbsliste.",
+          extractErrorMessage(
+            err,
+            "Kunne ikke tilføje vare til indkøbsliste.",
+          ),
         );
-      } finally {
-        setIsUpdatingShoppingList(false);
       }
     },
-    [activeChainIds, fetcher, fetchShoppingList, includeNonFood],
+    [addFreeTextMutation],
   );
 
   const handleUpdateShoppingListQuantity = useCallback(
     async (id: number, quantity: number) => {
-      setIsUpdatingShoppingList(true);
       setErrorMessage(null);
       try {
-        const query = buildShoppingListQuery(activeChainIds, includeNonFood);
-        const res = await fetcher(`/api/shopping-list/${id}${query}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ quantity }),
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke opdatere antal (${res.status})`);
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
+        await updateShoppingListMutation.mutateAsync({
+          id,
+          patch: { quantity },
         });
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke opdatere antal på indkøbsliste.",
+          extractErrorMessage(
+            err,
+            "Kunne ikke opdatere antal på indkøbsliste.",
+          ),
         );
-      } finally {
-        setIsUpdatingShoppingList(false);
       }
     },
-    [
-      activeChainIds,
-      buildShoppingListQuery,
-      fetcher,
-      fetchShoppingList,
-      includeNonFood,
-    ],
+    [updateShoppingListMutation],
   );
 
   const handleToggleShoppingListChecked = useCallback(
     async (id: number, checked: boolean) => {
-      setIsUpdatingShoppingList(true);
       setErrorMessage(null);
       try {
-        const query = buildShoppingListQuery(activeChainIds, includeNonFood);
-        const res = await fetcher(`/api/shopping-list/${id}${query}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ checked }),
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke opdatere status (${res.status})`);
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
+        await updateShoppingListMutation.mutateAsync({
+          id,
+          patch: { checked },
         });
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke opdatere indkøbsliste.",
+          extractErrorMessage(err, "Kunne ikke opdatere indkøbsliste."),
         );
-      } finally {
-        setIsUpdatingShoppingList(false);
       }
     },
-    [
-      activeChainIds,
-      buildShoppingListQuery,
-      fetcher,
-      fetchShoppingList,
-      includeNonFood,
-    ],
+    [updateShoppingListMutation],
   );
 
   const handleDeleteShoppingListEntry = useCallback(
     async (id: number) => {
-      setIsUpdatingShoppingList(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher(`/api/shopping-list/${id}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke fjerne vare (${res.status})`);
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
-        });
+        await deleteShoppingListMutation.mutateAsync(id);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke fjerne vare fra indkøbsliste.",
+          extractErrorMessage(
+            err,
+            "Kunne ikke fjerne vare fra indkøbsliste.",
+          ),
         );
-      } finally {
-        setIsUpdatingShoppingList(false);
       }
     },
-    [activeChainIds, fetcher, fetchShoppingList, includeNonFood],
+    [deleteShoppingListMutation],
   );
 
   const handleClearShoppingList = useCallback(
     async (scope: ClearShoppingListScope) => {
-      setIsUpdatingShoppingList(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher(`/api/shopping-list?scope=${scope}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke rydde indkøbsliste (${res.status})`);
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
-        });
+        await clearShoppingListMutation.mutateAsync(scope);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke rydde indkøbsliste.",
+          extractErrorMessage(err, "Kunne ikke rydde indkøbsliste."),
         );
-      } finally {
-        setIsUpdatingShoppingList(false);
       }
     },
-    [activeChainIds, fetcher, fetchShoppingList, includeNonFood],
+    [clearShoppingListMutation],
   );
 
   const handleCreateWatch = useCallback(
     async (payload: CreateWatchRequest): Promise<boolean> => {
-      setIsUpdatingWatches(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher("/api/watches", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const errBody = (await res.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(
-            errBody.error ?? `Kunne ikke oprette overvågning (${res.status})`,
-          );
-        }
-        await fetchWatches();
+        await createWatchMutation.mutateAsync(payload);
         return true;
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke oprette overvågning.",
+          extractErrorMessage(err, "Kunne ikke oprette overvågning."),
         );
         return false;
-      } finally {
-        setIsUpdatingWatches(false);
       }
     },
-    [fetcher, fetchWatches],
+    [createWatchMutation],
   );
 
   const handleUpdateWatch = useCallback(
     async (id: number, payload: UpdateWatchRequest): Promise<boolean> => {
-      setIsUpdatingWatches(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher(`/api/watches/${id}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const errBody = (await res.json().catch(() => ({}))) as {
-            error?: string;
-          };
-          throw new Error(
-            errBody.error ?? `Kunne ikke opdatere overvågning (${res.status})`,
-          );
-        }
-        await fetchWatches();
+        await updateWatchMutation.mutateAsync({ id, payload });
         return true;
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke opdatere overvågning.",
+          extractErrorMessage(err, "Kunne ikke opdatere overvågning."),
         );
         return false;
-      } finally {
-        setIsUpdatingWatches(false);
       }
     },
-    [fetcher, fetchWatches],
+    [updateWatchMutation],
   );
 
   const handleToggleWatchActive = useCallback(
@@ -995,112 +572,58 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   const handleDeleteWatch = useCallback(
     async (id: number) => {
-      setIsUpdatingWatches(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher(`/api/watches/${id}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke slette overvågning (${res.status})`);
-        }
-        await Promise.all([fetchWatches(), fetchWatchMatches()]);
+        await deleteWatchMutation.mutateAsync(id);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke slette overvågning.",
+          extractErrorMessage(err, "Kunne ikke slette overvågning."),
         );
-      } finally {
-        setIsUpdatingWatches(false);
       }
     },
-    [fetcher, fetchWatches, fetchWatchMatches],
+    [deleteWatchMutation],
   );
 
   const handleMarkWatchMatchSeen = useCallback(
     async (matchId: number) => {
-      setIsUpdatingWatches(true);
       setErrorMessage(null);
       try {
-        const res = await fetcher(`/api/watch-matches/${matchId}/seen`, {
-          method: "PATCH",
-        });
-        if (!res.ok) {
-          throw new Error(`Kunne ikke markere fund som set (${res.status})`);
-        }
-        await fetchWatchMatches();
+        await markWatchMatchSeenMutation.mutateAsync(matchId);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke markere fund som set.",
+          extractErrorMessage(err, "Kunne ikke markere fund som set."),
         );
-      } finally {
-        setIsUpdatingWatches(false);
       }
     },
-    [fetcher, fetchWatchMatches],
+    [markWatchMatchSeenMutation],
   );
 
   const handleMarkAllWatchMatchesSeen = useCallback(async () => {
-    setIsUpdatingWatches(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/watch-matches/mark-all-seen", {
-        method: "POST",
-      });
-      if (!res.ok) {
-        throw new Error(`Kunne ikke markere alle som set (${res.status})`);
-      }
-      await fetchWatchMatches();
+      await markAllWatchMatchesSeenMutation.mutateAsync();
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Kunne ikke markere alle fund som set.",
+        extractErrorMessage(err, "Kunne ikke markere alle fund som set."),
       );
-    } finally {
-      setIsUpdatingWatches(false);
     }
-  }, [fetcher, fetchWatchMatches]);
+  }, [markAllWatchMatchesSeenMutation]);
 
   const handleAddWatchMatchToShoppingList = useCallback(
     async (matchId: number) => {
-      setConvertingMatchId(matchId);
       setErrorMessage(null);
       try {
-        const query = buildShoppingListQuery(activeChainIds, includeNonFood);
-        const res = await fetcher(
-          `/api/watch-matches/${matchId}/to-shopping-list${query}`,
-          { method: "POST" },
-        );
-        if (!res.ok) {
-          throw new Error(
-            `Kunne ikke tilføje fund til indkøbsliste (${res.status})`,
-          );
-        }
-        await fetchShoppingList({
-          chainIds: activeChainIds,
-          includeNonFood,
-        });
+        await convertWatchMatchMutation.mutateAsync(matchId);
       } catch (err) {
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Kunne ikke tilføje fund til indkøbsliste.",
+          extractErrorMessage(
+            err,
+            "Kunne ikke tilføje fund til indkøbsliste.",
+          ),
         );
-      } finally {
-        setConvertingMatchId(null);
       }
     },
-    [
-      activeChainIds,
-      buildShoppingListQuery,
-      fetcher,
-      fetchShoppingList,
-      includeNonFood,
-    ],
+    [convertWatchMatchMutation],
   );
 
   const shoppingListQuantitiesByOfferId = useMemo(() => {
@@ -1116,89 +639,25 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     return map;
   }, [shoppingList.entries]);
 
-  const fetchAliasRules = useCallback(async () => {
-    setIsLoadingAliasRules(true);
-    try {
-      const res = await fetcher("/api/alias-rules");
-      if (!res.ok) {
-        throw new Error(`Kunne ikke hente aliasregler (${res.status})`);
-      }
-      const body = (await res.json()) as AliasRulesResponse;
-      setAliasRules(body.rules ?? []);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Kunne ikke hente gemte aliasregler.",
-      );
-    } finally {
-      setIsLoadingAliasRules(false);
-    }
-  }, [fetcher]);
-
   const handleToggleAliasRules = () => {
-    setIsAliasRulesOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        void fetchAliasRules();
-      }
-      return next;
-    });
+    setIsAliasRulesOpen((prev) => !prev);
   };
-
-  const reloadCurrentOffers = useCallback(async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["offers"] }),
-      fetchProducts({ ignoreNotFound: true }),
-      fetchShoppingList(
-        { chainIds: activeChainIds, includeNonFood },
-        { ignoreNotFound: true },
-      ),
-    ]);
-  }, [
-    activeChainIds,
-    includeNonFood,
-    fetchProducts,
-    fetchShoppingList,
-    queryClient,
-  ]);
 
   const handleConfirmMerge = async (targetProductId: string) => {
     if (!mergeSourceProduct) {
       return;
     }
-    setIsCorrectionSubmitting(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/alias-rules/merge-products", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          sourceProductId: mergeSourceProduct.productId,
-          targetProductId,
-        }),
+      await mergeProductsMutation.mutateAsync({
+        sourceProductId: mergeSourceProduct.productId,
+        targetProductId,
       });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke sammensmelte produkter (${res.status})`,
-        );
-      }
       setMergeSourceProduct(null);
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Kunne ikke sammensmelte produkter.",
+        extractErrorMessage(err, "Kunne ikke sammensmelte produkter."),
       );
-    } finally {
-      setIsCorrectionSubmitting(false);
     }
   };
 
@@ -1206,32 +665,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     productId: string,
     targetCategoryId: string,
   ) => {
-    setIsCorrectionSubmitting(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/alias-rules/reassign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ productId, targetCategoryId }),
+      await reassignAliasRuleMutation.mutateAsync({
+        productId,
+        targetCategoryId,
       });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
-        );
-      }
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
+      setErrorMessage(extractErrorMessage(err, "Kunne ikke skifte kategori."));
     }
   };
 
@@ -1239,32 +680,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     offerId: string,
     targetCategoryId: string,
   ) => {
-    setIsCorrectionSubmitting(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/alias-rules/reassign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ offerId, targetCategoryId }),
+      await reassignAliasRuleMutation.mutateAsync({
+        offerId,
+        targetCategoryId,
       });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
-        );
-      }
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
+      setErrorMessage(extractErrorMessage(err, "Kunne ikke skifte kategori."));
     }
   };
 
@@ -1272,57 +695,23 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     offerId: string,
     targetProductId: string,
   ) => {
-    setIsCorrectionSubmitting(true);
     setErrorMessage(null);
     try {
-      const res = await fetcher("/api/alias-rules/reassign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ offerId, targetProductId }),
+      await reassignAliasRuleMutation.mutateAsync({
+        offerId,
+        targetProductId,
       });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke flytte tilbud (${res.status})`,
-        );
-      }
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke flytte tilbud.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
+      setErrorMessage(extractErrorMessage(err, "Kunne ikke flytte tilbud."));
     }
   };
 
   const handleDeleteAliasRule = async (ruleId: number) => {
-    setDeletingRuleId(ruleId);
     setErrorMessage(null);
     try {
-      const res = await fetcher(`/api/alias-rules/${ruleId}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke slette aliasregel (${res.status})`,
-        );
-      }
-      setAliasRules((prev) => prev.filter((rule) => rule.id !== ruleId));
+      await deleteAliasRuleMutation.mutateAsync(ruleId);
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke slette aliasregel.",
-      );
-    } finally {
-      setDeletingRuleId(null);
+      setErrorMessage(extractErrorMessage(err, "Kunne ikke slette aliasregel."));
     }
   };
 
@@ -1399,19 +788,56 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     return sections;
   }, [groups, sortMode, selectedCategoryId]);
 
+  const handleOpenCorrectionControls = useCallback(() => {
+    setHasOpenedCorrectionControls(true);
+  }, []);
+
   const headingLabel =
     activeWindow === "upcoming"
       ? `Kommende tilbud (${groups.length})`
       : `Aktuelle tilbud (${groups.length})`;
 
+  const isBootstrapping = !isBootstrapped && !syncStatusQuery.isError;
   const isLoading = isBootstrapping || offersQuery.isPending;
+  const isSyncing = syncMutation.isPending;
+  const isSavingSettings = saveSettingsMutation.isPending;
+  const isSavingTripPlanDefaults = saveTripPlanDefaultsMutation.isPending;
+  const addingOfferId = addOfferMutation.isPending
+    ? (addOfferMutation.variables?.id ?? null)
+    : null;
+  const isUpdatingShoppingList =
+    addFreeTextMutation.isPending ||
+    updateShoppingListMutation.isPending ||
+    deleteShoppingListMutation.isPending ||
+    clearShoppingListMutation.isPending;
+  const isUpdatingWatches =
+    createWatchMutation.isPending ||
+    updateWatchMutation.isPending ||
+    deleteWatchMutation.isPending ||
+    markWatchMatchSeenMutation.isPending ||
+    markAllWatchMatchesSeenMutation.isPending;
+  const convertingMatchId = convertWatchMatchMutation.isPending
+    ? (convertWatchMatchMutation.variables ?? null)
+    : null;
+  const isLoadingAliasRules = aliasRulesQuery.isPending;
+  const deletingRuleId = deleteAliasRuleMutation.isPending
+    ? (deleteAliasRuleMutation.variables ?? null)
+    : null;
+  const isCorrectionSubmitting =
+    mergeProductsMutation.isPending || reassignAliasRuleMutation.isPending;
+  const isLoadingTripPlan = tripPlanQuery.isFetching;
+
+  const queryError =
+    syncStatusQuery.error ??
+    offersQuery.error ??
+    tripPlanQuery.error ??
+    (isAliasRulesOpen ? aliasRulesQuery.error : null);
+
   const displayedError =
     errorMessage ??
-    (offersQuery.error instanceof Error
-      ? offersQuery.error.message
-      : offersQuery.error
-        ? "Kunne ikke hente tilbud."
-        : null);
+    (queryError
+      ? extractErrorMessage(queryError, "Kunne ikke indlæse tilbud.")
+      : null);
 
   return (
     <div className="app-shell">
@@ -1451,7 +877,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           <button
             type="button"
             className="refresh-button"
-            onClick={handleManualRefresh}
+            onClick={() => void handleManualRefresh()}
             disabled={isSyncing}
           >
             {isSyncing ? "Opdaterer..." : "Opdater tilbud"}
@@ -1595,14 +1021,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             onToggleEligibleChain={handleToggleTripPlanChain}
             onMaxChainsChange={setTripPlanMaxChains}
             onPriorityModeChange={setTripPlanPriorityMode}
-            onRefreshPlan={() =>
-              void fetchTripPlan({
-                eligibleChainIds: tripPlanEligibleChainIds,
-                maxChains: tripPlanMaxChains,
-                priorityMode: tripPlanPriorityMode,
-                includeNonFood,
-              })
-            }
+            onRefreshPlan={() => void tripPlanQuery.refetch()}
             onSaveDefaults={handleSaveTripPlanDefaults}
           />
         ) : (
@@ -1703,6 +1122,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
                           onReassignOfferToProduct={
                             handleReassignOfferToProduct
                           }
+                          onOpenCorrectionControls={
+                            handleOpenCorrectionControls
+                          }
                         />
                       ))}
                     </div>
@@ -1733,6 +1155,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
                     onReassignCategory={handleReassignCategory}
                     onReassignOfferCategory={handleReassignOfferCategory}
                     onReassignOfferToProduct={handleReassignOfferToProduct}
+                    onOpenCorrectionControls={handleOpenCorrectionControls}
                   />
                 ))}
               </div>

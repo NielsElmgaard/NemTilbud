@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { ProductPriceHistoryResponse } from "../../shared/types.js";
+import { useEffect } from "react";
+import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
 import {
   formatDanishPrice,
   formatShortDate,
@@ -21,48 +21,15 @@ export function ProductHistoryModal({
   fetcher,
   onClose,
 }: ProductHistoryModalProps) {
-  const [history, setHistory] = useState<ProductPriceHistoryResponse | null>(
-    null,
-  );
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const res = await fetcher(
-          `/api/products/${encodeURIComponent(productId)}/history`,
-        );
-        if (!res.ok) {
-          throw new Error(`Kunne ikke hente prishistorik (${res.status})`);
-        }
-        const data = (await res.json()) as ProductPriceHistoryResponse;
-        if (!cancelled) {
-          setHistory(data);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Kunne ikke indlæse prishistorik.",
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [fetcher, productId]);
+  const historyQuery = useProductHistoryQuery(fetcher, productId);
+  const history = historyQuery.data ?? null;
+  const isLoading = historyQuery.isPending;
+  const error =
+    historyQuery.error instanceof Error
+      ? historyQuery.error.message
+      : historyQuery.error
+        ? "Kunne ikke indlæse prishistorik."
+        : null;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

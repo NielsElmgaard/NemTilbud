@@ -604,5 +604,21 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     expect(
       await within(merrildDialog).findByText(/mindst 3.*målinger/i),
     ).toBeInTheDocument();
+    expect(historyRequests).toHaveLength(2);
+
+    // Close Merrild modal and reopen Lurpak Smør -> served immediately from cache without refetching
+    await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Prishistorik for Lurpak Smør/i }),
+    );
+    const reopenedLurpakDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    expect(
+      within(reopenedLurpakDialog).getByText("65,00 kr/kg"),
+    ).toBeInTheDocument();
+    expect(historyRequests).toHaveLength(2);
   });
 });

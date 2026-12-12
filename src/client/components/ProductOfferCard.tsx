@@ -42,6 +42,7 @@ export interface ProductOfferCardProps {
     offerId: string,
     targetProductId: string,
   ) => Promise<void>;
+  onOpenCorrectionControls?: () => void;
 }
 
 export function ProductOfferCard({
@@ -60,6 +61,7 @@ export function ProductOfferCard({
   onReassignCategory,
   onReassignOfferCategory,
   onReassignOfferToProduct,
+  onOpenCorrectionControls,
 }: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const { bestOffer, alternativeOffers } = group;
@@ -303,6 +305,7 @@ export function ProductOfferCard({
             onReassignCategory={onReassignCategory}
             onReassignOfferCategory={onReassignOfferCategory}
             onReassignOfferToProduct={onReassignOfferToProduct}
+            onOpenCorrectionControls={onOpenCorrectionControls}
           />
         ) : null}
       </div>

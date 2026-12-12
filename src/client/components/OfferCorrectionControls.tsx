@@ -28,6 +28,7 @@ export interface OfferCorrectionControlsProps {
     offerId: string,
     targetProductId: string,
   ) => Promise<void>;
+  onOpenCorrectionControls?: () => void;
 }
 
 export function OfferCorrectionControls({
@@ -42,6 +43,7 @@ export function OfferCorrectionControls({
   onReassignCategory,
   onReassignOfferCategory,
   onReassignOfferToProduct,
+  onOpenCorrectionControls,
 }: OfferCorrectionControlsProps) {
   const hasCanonicalProduct =
     Boolean(group.productId) && !group.productId.startsWith("offer:");
@@ -58,6 +60,11 @@ export function OfferCorrectionControls({
   const otherProducts = availableTargetProducts.filter(
     (p) => p.productId !== group.productId,
   );
+  const effectiveTargetProductId = otherProducts.some(
+    (p) => p.productId === selectedTargetProductId,
+  )
+    ? selectedTargetProductId
+    : (otherProducts[0]?.productId ?? "");
   const allOffersInGroup = [group.bestOffer, ...group.alternativeOffers];
   const selectedOffer =
     allOffersInGroup.find((o) => o.id === selectedOfferId) ?? group.bestOffer;
@@ -79,6 +86,7 @@ export function OfferCorrectionControls({
     setIsEditorOpen((prev) => {
       const next = !prev;
       if (next) {
+        onOpenCorrectionControls?.();
         const nextScope = hasCanonicalProduct ? "product" : "offer";
         setCategoryScope(nextScope);
         setSelectedOfferId(group.bestOffer.id);
@@ -110,10 +118,10 @@ export function OfferCorrectionControls({
 
   const handleReassignOffer = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selectedOfferId || !selectedTargetProductId) {
+    if (!selectedOfferId || !effectiveTargetProductId) {
       return;
     }
-    await onReassignOfferToProduct(selectedOfferId, selectedTargetProductId);
+    await onReassignOfferToProduct(selectedOfferId, effectiveTargetProductId);
     setIsEditorOpen(false);
   };
 
@@ -291,7 +299,7 @@ export function OfferCorrectionControls({
                 <select
                   className="correction-select"
                   aria-label="Flyt tilbud til produkt"
-                  value={selectedTargetProductId}
+                  value={effectiveTargetProductId}
                   onChange={(event) =>
                     setSelectedTargetProductId(event.target.value)
                   }
@@ -307,7 +315,7 @@ export function OfferCorrectionControls({
               <button
                 type="submit"
                 className="correction-submit"
-                disabled={isSubmitting || !selectedTargetProductId}
+                disabled={isSubmitting || !effectiveTargetProductId}
               >
                 Flyt tilbud
               </button>
