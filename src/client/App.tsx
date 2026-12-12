@@ -6,13 +6,11 @@ import {
 } from "@tanstack/react-query";
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { filterAndSortProductGroups } from "../shared/offer-filtering.js";
 import type {
   AliasRuleDto,
   AliasRulesResponse,
@@ -22,10 +20,7 @@ import type {
   ClearShoppingListScope,
   CreateWatchRequest,
   OfferDto,
-  OfferSortMode,
-  OffersResponse,
   OptimizeTripPlanResponse,
-  ProductOfferGroupDto,
   ProductsResponse,
   ProductSummaryDto,
   ShoppingListResponse,
@@ -37,11 +32,12 @@ import type {
   WatchMatchesResponse,
 } from "../shared/types.js";
 import { AliasRulesModal } from "./components/AliasRulesModal.js";
-import { ChainFilterBar } from "./components/ChainFilterBar.js";
-import { FilterToolbar, type ViewWindow } from "./components/FilterToolbar.js";
-import type { TargetProductOption } from "./components/OfferCorrectionControls.js";
+import {
+  DEFAULT_OFFERS_FILTER_STATE,
+  OffersView,
+  type OffersViewFilterState,
+} from "./components/OffersView.js";
 import { ProductHistoryModal } from "./components/ProductHistoryModal.js";
-import { ProductOfferCard } from "./components/ProductOfferCard.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
@@ -52,7 +48,12 @@ import {
 } from "./components/WatchesPanel.js";
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { formatSyncTimestamp } from "./format.js";
-import { createAppQueryClient, offersQueryKey } from "./query-client.js";
+import {
+  createAppQueryClient,
+  EMPTY_OFFER_GROUPS,
+  fetchOffersGroups,
+  offersQueryKey,
+} from "./query-client.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
@@ -60,8 +61,6 @@ export interface AppProps {
 }
 
 type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
-
-const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
 
 const EMPTY_WATCH_MATCHES: WatchMatchesResponse = {
   matches: [],
@@ -83,23 +82,6 @@ const EMPTY_SHOPPING_LIST: ShoppingListResponse = {
 
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
-
-function buildOffersQueryUrl(params: {
-  window: ViewWindow;
-  chainIds: string[] | null;
-  includeNonFood: boolean;
-}): string {
-  const searchParams = new URLSearchParams();
-  searchParams.set("window", params.window);
-  searchParams.set(
-    "includeNonFood",
-    params.includeNonFood ? "true" : "false",
-  );
-  if (params.chainIds !== null) {
-    searchParams.set("chainIds", params.chainIds.join(","));
-  }
-  return `/api/offers?${searchParams.toString()}`;
-}
 
 export function App({ fetchImpl, queryClient }: AppProps) {
   const [internalQueryClient] = useState(
@@ -128,11 +110,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     useState<number>(2);
 
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
-  const [activeWindow, setActiveWindow] = useState<ViewWindow>("current");
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [sortMode, setSortMode] = useState<OfferSortMode>("category");
-  const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(false);
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<AppViewTab>("offers");
@@ -179,62 +156,36 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [isLoadingAliasRules, setIsLoadingAliasRules] =
     useState<boolean>(false);
   const [deletingRuleId, setDeletingRuleId] = useState<number | null>(null);
-  const [mergeSourceProduct, setMergeSourceProduct] = useState<{
-    productId: string;
-    productName: string;
-  } | null>(null);
   const [isCorrectionSubmitting, setIsCorrectionSubmitting] =
     useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasAutoCheckedRef = useRef(false);
   const lastShoppingListKeyRef = useRef<string | null>(null);
+  const isAliasRulesOpenRef = useRef(isAliasRulesOpen);
+  isAliasRulesOpenRef.current = isAliasRulesOpen;
+  const offersFilterStateRef = useRef<OffersViewFilterState>({
+    ...DEFAULT_OFFERS_FILTER_STATE,
+  });
 
-  const offersQuery = useQuery({
+  const watchFallbackOffersQuery = useQuery({
     queryKey: offersQueryKey({
-      window: activeWindow,
+      window: "current",
       chainIds: activeChainIds,
       includeNonFood,
     }),
-    queryFn: async ({ signal }) => {
-      const url = buildOffersQueryUrl({
-        window: activeWindow,
+    queryFn: ({ signal }) =>
+      fetchOffersGroups(fetcher, {
+        window: "current",
         chainIds: activeChainIds,
         includeNonFood,
-      });
-      const offersRes = await fetcher(url, { signal });
-      if (!offersRes.ok) {
-        throw new Error(`Kunne ikke hente tilbud (${offersRes.status})`);
-      }
-      const data = (await offersRes.json()) as Partial<OffersResponse>;
-      return Array.isArray(data.groups) ? data.groups : EMPTY_GROUPS;
-    },
-    enabled: isBootstrapped,
+        signal,
+      }),
+    enabled: isBootstrapped && activeTab === "watch-matches",
   });
 
-  const rawGroups = offersQuery.data ?? EMPTY_GROUPS;
-
-  const deferredSearchQuery = useDeferredValue(searchQuery);
-  const deferredCategoryId = useDeferredValue(selectedCategoryId);
-  const deferredGoodOffersOnly = useDeferredValue(goodOffersOnly);
-  const deferredSortMode = useDeferredValue(sortMode);
-
-  const groups = useMemo(
-    () =>
-      filterAndSortProductGroups(rawGroups, {
-        q: deferredSearchQuery,
-        categoryId: deferredCategoryId,
-        goodOffersOnly: deferredGoodOffersOnly,
-        sort: deferredSortMode,
-      }),
-    [
-      rawGroups,
-      deferredSearchQuery,
-      deferredCategoryId,
-      deferredGoodOffersOnly,
-      deferredSortMode,
-    ],
-  );
+  const watchFallbackGroups =
+    watchFallbackOffersQuery.data ?? EMPTY_OFFER_GROUPS;
 
   const buildShoppingListQuery = useCallback(
     (chainIds: string[] | null, includeNonFoodFlag: boolean): string => {
@@ -612,18 +563,28 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     });
   };
 
-  const handleToggleChain = (chainId: string) => {
-    setActiveChainIds((prev) => {
-      const current = prev ?? chains.map((c) => c.id);
-      return current.includes(chainId)
-        ? current.filter((id) => id !== chainId)
-        : [...current, chainId];
-    });
-  };
+  const handleToggleChain = useCallback(
+    (chainId: string) => {
+      setActiveChainIds((prev) => {
+        const current = prev ?? chains.map((c) => c.id);
+        return current.includes(chainId)
+          ? current.filter((id) => id !== chainId)
+          : [...current, chainId];
+      });
+    },
+    [chains],
+  );
 
-  const handleResetChains = () => {
+  const handleResetChains = useCallback(() => {
     setActiveChainIds([...defaultChainIds]);
-  };
+  }, [defaultChainIds]);
+
+  const handleOpenHistory = useCallback(
+    (productId: string, productName: string) => {
+      setHistoryTarget({ productId, productName });
+    },
+    [],
+  );
 
   const handleToggleTripPlanChain = (chainId: string) => {
     setTripPlanEligibleChainIds((prev) => {
@@ -1163,143 +1124,148 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     queryClient,
   ]);
 
-  const handleConfirmMerge = async (targetProductId: string) => {
-    if (!mergeSourceProduct) {
-      return;
-    }
-    setIsCorrectionSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await fetcher("/api/alias-rules/merge-products", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          sourceProductId: mergeSourceProduct.productId,
-          targetProductId,
-        }),
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke sammensmelte produkter (${res.status})`,
+  const handleConfirmMerge = useCallback(
+    async (
+      sourceProductId: string,
+      targetProductId: string,
+    ): Promise<boolean> => {
+      setIsCorrectionSubmitting(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher("/api/alias-rules/merge-products", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sourceProductId,
+            targetProductId,
+          }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ??
+              `Kunne ikke sammensmelte produkter (${res.status})`,
+          );
+        }
+        await reloadCurrentOffers();
+        if (isAliasRulesOpenRef.current) {
+          await fetchAliasRules();
+        }
+        return true;
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Kunne ikke sammensmelte produkter.",
         );
+        return false;
+      } finally {
+        setIsCorrectionSubmitting(false);
       }
-      setMergeSourceProduct(null);
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Kunne ikke sammensmelte produkter.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
-    }
-  };
+    },
+    [fetchAliasRules, fetcher, reloadCurrentOffers],
+  );
 
-  const handleReassignCategory = async (
-    productId: string,
-    targetCategoryId: string,
-  ) => {
-    setIsCorrectionSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await fetcher("/api/alias-rules/reassign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ productId, targetCategoryId }),
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
+  const handleReassignCategory = useCallback(
+    async (productId: string, targetCategoryId: string) => {
+      setIsCorrectionSubmitting(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher("/api/alias-rules/reassign", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ productId, targetCategoryId }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
+          );
+        }
+        await reloadCurrentOffers();
+        if (isAliasRulesOpenRef.current) {
+          await fetchAliasRules();
+        }
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
         );
+      } finally {
+        setIsCorrectionSubmitting(false);
       }
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
-    }
-  };
+    },
+    [fetchAliasRules, fetcher, reloadCurrentOffers],
+  );
 
-  const handleReassignOfferCategory = async (
-    offerId: string,
-    targetCategoryId: string,
-  ) => {
-    setIsCorrectionSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await fetcher("/api/alias-rules/reassign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ offerId, targetCategoryId }),
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
+  const handleReassignOfferCategory = useCallback(
+    async (offerId: string, targetCategoryId: string) => {
+      setIsCorrectionSubmitting(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher("/api/alias-rules/reassign", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ offerId, targetCategoryId }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ?? `Kunne ikke skifte kategori (${res.status})`,
+          );
+        }
+        await reloadCurrentOffers();
+        if (isAliasRulesOpenRef.current) {
+          await fetchAliasRules();
+        }
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
         );
+      } finally {
+        setIsCorrectionSubmitting(false);
       }
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke skifte kategori.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
-    }
-  };
+    },
+    [fetchAliasRules, fetcher, reloadCurrentOffers],
+  );
 
-  const handleReassignOfferToProduct = async (
-    offerId: string,
-    targetProductId: string,
-  ) => {
-    setIsCorrectionSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await fetcher("/api/alias-rules/reassign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ offerId, targetProductId }),
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errBody.error ?? `Kunne ikke flytte tilbud (${res.status})`,
+  const handleReassignOfferToProduct = useCallback(
+    async (offerId: string, targetProductId: string) => {
+      setIsCorrectionSubmitting(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetcher("/api/alias-rules/reassign", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ offerId, targetProductId }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            errBody.error ?? `Kunne ikke flytte tilbud (${res.status})`,
+          );
+        }
+        await reloadCurrentOffers();
+        if (isAliasRulesOpenRef.current) {
+          await fetchAliasRules();
+        }
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : "Kunne ikke flytte tilbud.",
         );
+      } finally {
+        setIsCorrectionSubmitting(false);
       }
-      await reloadCurrentOffers();
-      if (isAliasRulesOpen) {
-        await fetchAliasRules();
-      }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Kunne ikke flytte tilbud.",
-      );
-    } finally {
-      setIsCorrectionSubmitting(false);
-    }
-  };
+    },
+    [fetchAliasRules, fetcher, reloadCurrentOffers],
+  );
 
   const handleDeleteAliasRule = async (ruleId: number) => {
     setDeletingRuleId(ruleId);
@@ -1326,29 +1292,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     }
   };
 
-  const availableTargetProducts: TargetProductOption[] = useMemo(() => {
-    const byId = new Map<string, TargetProductOption>();
-    for (const product of allProducts) {
-      byId.set(product.id, {
-        productId: product.id,
-        productName: product.name,
-        categoryName: product.categoryName,
-      });
-    }
-    for (const group of rawGroups) {
-      if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
-        byId.set(group.productId, {
-          productId: group.productId,
-          productName: group.productName,
-          categoryName: group.categoryName,
-        });
-      }
-    }
-    return [...byId.values()].sort((a, b) =>
-      a.productName.localeCompare(b.productName, "da-DK"),
-    );
-  }, [allProducts, rawGroups]);
-
   const watchProductOptions: WatchProductOption[] = useMemo(() => {
     const byId = new Map<string, WatchProductOption>();
     for (const product of allProducts) {
@@ -1358,7 +1301,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         brand: product.brand,
       });
     }
-    for (const group of rawGroups) {
+    for (const group of watchFallbackGroups) {
       if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
         byId.set(group.productId, {
           productId: group.productId,
@@ -1370,48 +1313,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     return [...byId.values()].sort((a, b) =>
       a.productName.localeCompare(b.productName, "da-DK"),
     );
-  }, [allProducts, rawGroups]);
+  }, [allProducts, watchFallbackGroups]);
 
-  const groupedByCategory = useMemo(() => {
-    if (sortMode !== "category" || selectedCategoryId) {
-      return null;
-    }
-    const sections: Array<{
-      categoryId: string;
-      categoryName: string;
-      items: ProductOfferGroupDto[];
-    }> = [];
-    const byId = new Map<string, (typeof sections)[number]>();
-    for (const group of groups) {
-      const existing = byId.get(group.categoryId);
-      if (existing) {
-        existing.items.push(group);
-      } else {
-        const section = {
-          categoryId: group.categoryId,
-          categoryName: group.categoryName,
-          items: [group],
-        };
-        byId.set(group.categoryId, section);
-        sections.push(section);
-      }
-    }
-    return sections;
-  }, [groups, sortMode, selectedCategoryId]);
-
-  const headingLabel =
-    activeWindow === "upcoming"
-      ? `Kommende tilbud (${groups.length})`
-      : `Aktuelle tilbud (${groups.length})`;
-
-  const isLoading = isBootstrapping || offersQuery.isPending;
-  const displayedError =
-    errorMessage ??
-    (offersQuery.error instanceof Error
-      ? offersQuery.error.message
-      : offersQuery.error
-        ? "Kunne ikke hente tilbud."
-        : null);
+  const displayedError = errorMessage;
 
   return (
     <div className="app-shell">
@@ -1606,138 +1510,31 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             onSaveDefaults={handleSaveTripPlanDefaults}
           />
         ) : (
-          <>
-            <ChainFilterBar
-              chains={chains}
-              activeChainIds={activeChainIds ?? chains.map((c) => c.id)}
-              defaultChainIds={defaultChainIds}
-              onToggleChain={handleToggleChain}
-              onResetToDefaults={handleResetChains}
-            />
-
-            <FilterToolbar
-              window={activeWindow}
-              onWindowChange={setActiveWindow}
-              searchQuery={searchQuery}
-              onSearchQueryChange={setSearchQuery}
-              categories={categories}
-              selectedCategoryId={selectedCategoryId}
-              onCategoryChange={setSelectedCategoryId}
-              sortMode={sortMode}
-              onSortChange={setSortMode}
-              goodOffersOnly={goodOffersOnly}
-              onGoodOffersOnlyChange={setGoodOffersOnly}
-              includeNonFood={includeNonFood}
-              onIncludeNonFoodChange={setIncludeNonFood}
-            />
-
-            <div className="toolbar">
-              <h2 className="section-heading">{headingLabel}</h2>
-            </div>
-
-            {mergeSourceProduct ? (
-              <div className="merge-banner" role="status">
-                <span>
-                  Vælg et produkt at sammensmelte{" "}
-                  <strong>&quot;{mergeSourceProduct.productName}&quot;</strong>{" "}
-                  med.
-                </span>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => setMergeSourceProduct(null)}
-                  disabled={isCorrectionSubmitting}
-                >
-                  Annuller
-                </button>
-              </div>
-            ) : null}
-
-            {isLoading && groups.length === 0 ? (
-              <div className="empty-state">Henter tilbud...</div>
-            ) : groups.length === 0 ? (
-              <div className="empty-state">
-                {activeChainIds !== null && activeChainIds.length === 0
-                  ? "Ingen kæder valgt. Slå en eller flere kæder til ovenfor for at se tilbud."
-                  : activeWindow === "upcoming"
-                    ? "Ingen kommende tilbud fundet for dine valgte filtre."
-                    : 'Ingen aktuelle tilbud fundet. Prøv at justere dine filtre eller klik på "Opdater tilbud".'}
-              </div>
-            ) : groupedByCategory && groupedByCategory.length > 1 ? (
-              <div className="category-sections">
-                {groupedByCategory.map((section) => (
-                  <section
-                    key={section.categoryId}
-                    className="category-section"
-                  >
-                    <h3 className="category-section-heading">
-                      {section.categoryName}{" "}
-                      <span className="category-count">
-                        ({section.items.length})
-                      </span>
-                    </h3>
-                    <div className="offers-grid">
-                      {section.items.map((group) => (
-                        <ProductOfferCard
-                          key={group.productId}
-                          group={group}
-                          onAddOfferToShoppingList={
-                            handleAddOfferToShoppingList
-                          }
-                          shoppingListQuantitiesByOfferId={
-                            shoppingListQuantitiesByOfferId
-                          }
-                          addingOfferId={addingOfferId}
-                          onOpenHistory={(productId, productName) =>
-                            setHistoryTarget({ productId, productName })
-                          }
-                          categories={categories}
-                          availableTargetProducts={availableTargetProducts}
-                          mergeSourceProduct={mergeSourceProduct}
-                          isCorrectionSubmitting={isCorrectionSubmitting}
-                          onStartMerge={setMergeSourceProduct}
-                          onConfirmMerge={handleConfirmMerge}
-                          onCancelMerge={() => setMergeSourceProduct(null)}
-                          onReassignCategory={handleReassignCategory}
-                          onReassignOfferCategory={handleReassignOfferCategory}
-                          onReassignOfferToProduct={
-                            handleReassignOfferToProduct
-                          }
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <div className="offers-grid">
-                {groups.map((group) => (
-                  <ProductOfferCard
-                    key={group.productId}
-                    group={group}
-                    onAddOfferToShoppingList={handleAddOfferToShoppingList}
-                    shoppingListQuantitiesByOfferId={
-                      shoppingListQuantitiesByOfferId
-                    }
-                    addingOfferId={addingOfferId}
-                    onOpenHistory={(productId, productName) =>
-                      setHistoryTarget({ productId, productName })
-                    }
-                    categories={categories}
-                    availableTargetProducts={availableTargetProducts}
-                    mergeSourceProduct={mergeSourceProduct}
-                    isCorrectionSubmitting={isCorrectionSubmitting}
-                    onStartMerge={setMergeSourceProduct}
-                    onConfirmMerge={handleConfirmMerge}
-                    onCancelMerge={() => setMergeSourceProduct(null)}
-                    onReassignCategory={handleReassignCategory}
-                    onReassignOfferCategory={handleReassignOfferCategory}
-                    onReassignOfferToProduct={handleReassignOfferToProduct}
-                  />
-                ))}
-              </div>
-            )}
-          </>
+          <OffersView
+            fetcher={fetcher}
+            isBootstrapped={isBootstrapped}
+            isBootstrapping={isBootstrapping}
+            chains={chains}
+            categories={categories}
+            defaultChainIds={defaultChainIds}
+            activeChainIds={activeChainIds}
+            includeNonFood={includeNonFood}
+            allProducts={allProducts}
+            shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+            addingOfferId={addingOfferId}
+            isCorrectionSubmitting={isCorrectionSubmitting}
+            hasGlobalError={Boolean(errorMessage)}
+            persistedStateRef={offersFilterStateRef}
+            onToggleChain={handleToggleChain}
+            onResetChains={handleResetChains}
+            onIncludeNonFoodChange={setIncludeNonFood}
+            onAddOfferToShoppingList={handleAddOfferToShoppingList}
+            onOpenHistory={handleOpenHistory}
+            onConfirmMerge={handleConfirmMerge}
+            onReassignCategory={handleReassignCategory}
+            onReassignOfferCategory={handleReassignOfferCategory}
+            onReassignOfferToProduct={handleReassignOfferToProduct}
+          />
         )}
       </main>
 
