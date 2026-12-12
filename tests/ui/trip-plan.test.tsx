@@ -414,7 +414,6 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
       if (url.pathname === "/api/offers") {
         const res: OffersResponse = {
           groups: [],
-          offers: [],
           meta: { window: "current", sort: "category", totalGroups: 0, totalOffers: 0 },
         };
         return jsonResponse(res);

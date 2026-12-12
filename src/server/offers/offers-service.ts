@@ -26,7 +26,6 @@ export interface QueryOffersParams {
   includeNonFood?: boolean;
   goodOffersOnly?: boolean;
   sort?: OfferSortMode;
-  sortExplicit?: boolean;
 }
 
 interface SortableOfferView {
@@ -182,7 +181,6 @@ export class OffersService {
     const nowIso = now.toISOString();
     const offerWindow: OfferWindow = params.window ?? "current";
     const sortMode: OfferSortMode = params.sort ?? "category";
-    const sortExplicit = params.sortExplicit ?? params.sort !== undefined;
     const includeNonFood = params.includeNonFood ?? true;
     const goodOffersOnly = params.goodOffersOnly ?? false;
     const activeChainIds = params.chainIds;
@@ -191,7 +189,6 @@ export class OffersService {
     if (activeChainIds !== undefined && activeChainIds.length === 0) {
       return {
         groups: [],
-        offers: [],
         meta: {
           window: offerWindow,
           sort: sortMode,
@@ -225,11 +222,45 @@ export class OffersService {
 
     const baseQuery = this.db.db
       .select({
-        offer: offers,
-        chain: chains,
-        circular: circulars,
-        product: products,
-        category: categories,
+        offer: {
+          id: offers.id,
+          externalId: offers.externalId,
+          title: offers.title,
+          description: offers.description,
+          totalPrice: offers.totalPrice,
+          prePrice: offers.prePrice,
+          currency: offers.currency,
+          imageUrl: offers.imageUrl,
+          validFrom: offers.validFrom,
+          validTo: offers.validTo,
+          isNonFood: offers.isNonFood,
+          productId: offers.productId,
+          brand: offers.brand,
+          categoryId: offers.categoryId,
+          unitPriceMin: offers.unitPriceMin,
+          unitPriceMax: offers.unitPriceMax,
+          standardUnit: offers.standardUnit,
+          minBuyQuantity: offers.minBuyQuantity,
+          packSizeDisplay: offers.packSizeDisplay,
+        },
+        chain: {
+          id: chains.id,
+          name: chains.name,
+          color: chains.color,
+        },
+        circular: {
+          id: circulars.id,
+          label: circulars.label,
+        },
+        product: {
+          name: products.name,
+          brand: products.brand,
+          categoryId: products.categoryId,
+        },
+        category: {
+          name: categories.name,
+          sortOrder: categories.sortOrder,
+        },
       })
       .from(offers)
       .innerJoin(chains, eq(offers.chainId, chains.id))
@@ -408,36 +439,14 @@ export class OffersService {
       ),
     );
 
-    const sortedRows = sortExplicit
-      ? [...filteredRows].sort((a, b) =>
-          compareBySortMode(
-            {
-              offer: a.dto,
-              priceVerdict: a.dto.priceVerdict ?? null,
-              categorySortOrder: a.categorySortOrder,
-            },
-            {
-              offer: b.dto,
-              priceVerdict: b.dto.priceVerdict ?? null,
-              categorySortOrder: b.categorySortOrder,
-            },
-            sortMode,
-            () => compareOffersForBest(a.dto, b.dto),
-          ),
-        )
-      : filteredRows;
-
-    const flatOffers = sortedRows.map((r) => r.dto);
-
     return {
       groups,
-      offers: flatOffers,
       meta: {
         window: offerWindow,
         sort: sortMode,
         goodOffersOnly,
         totalGroups: groups.length,
-        totalOffers: flatOffers.length,
+        totalOffers: filteredRows.length,
       },
     };
   }

@@ -3,7 +3,12 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
-import type { OfferDto, SyncStatusResponse } from "../../src/shared/types.js";
+import type {
+  OfferDto,
+  OffersResponse,
+  ProductOfferGroupDto,
+  SyncStatusResponse,
+} from "../../src/shared/types.js";
 
 afterEach(() => {
   cleanup();
@@ -42,6 +47,33 @@ const sampleOffers: OfferDto[] = [
     packSizeDisplay: "0,5 kg",
   },
 ];
+
+const sampleGroups: ProductOfferGroupDto[] = [
+  {
+    productId: "prod:rema-1000-dansk-ovnklar-flaeskesteg",
+    productName: "REMA 1000 Dansk ovnklar flæskesteg",
+    brand: "REMA 1000",
+    categoryId: "koed-og-fjerkrae",
+    categoryName: "Kød & fjerkræ",
+    categorySortOrder: 1,
+    bestOffer: sampleOffers[0]!,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+  },
+];
+
+function makeOffersResponse(groups: ProductOfferGroupDto[]): OffersResponse {
+  return {
+    groups,
+    meta: {
+      window: "current",
+      sort: "category",
+      totalGroups: groups.length,
+      totalOffers: groups.reduce((sum, g) => sum + g.offerCount, 0),
+    },
+  };
+}
 
 const freshStatusWithPartialError: SyncStatusResponse = {
   lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
@@ -89,7 +121,7 @@ describe("NemTilbud Danish UI seam", () => {
       }
 
       if (url.startsWith("/api/offers")) {
-        return new Response(JSON.stringify({ offers: sampleOffers }), {
+        return new Response(JSON.stringify(makeOffersResponse(sampleGroups)), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -143,23 +175,34 @@ describe("NemTilbud Danish UI seam", () => {
       }
 
       if (url.startsWith("/api/offers")) {
-        const currentOffers = synced
+        const currentGroups = synced
           ? [
-              ...sampleOffers,
+              ...sampleGroups,
               {
-                ...sampleOffers[0]!,
-                id: "lidl:tjek:rychyFmb:offer-2",
-                chainId: "lidl",
-                chainName: "Lidl",
-                chainColor: "#0347A1",
-                title: "HENRIETTELUND Skrabeæg",
                 productId: "prod:henriettelund-skrabeaeg",
                 productName: "HENRIETTELUND Skrabeæg",
-                totalPrice: 10,
+                brand: "HENRIETTELUND",
+                categoryId: "koed-og-fjerkrae",
+                categoryName: "Kød & fjerkræ",
+                categorySortOrder: 1,
+                bestOffer: {
+                  ...sampleOffers[0]!,
+                  id: "lidl:tjek:rychyFmb:offer-2",
+                  chainId: "lidl",
+                  chainName: "Lidl",
+                  chainColor: "#0347A1",
+                  title: "HENRIETTELUND Skrabeæg",
+                  productId: "prod:henriettelund-skrabeaeg",
+                  productName: "HENRIETTELUND Skrabeæg",
+                  totalPrice: 10,
+                },
+                alternativeOffers: [],
+                offerCount: 1,
+                chainCount: 1,
               },
             ]
-          : sampleOffers;
-        return new Response(JSON.stringify({ offers: currentOffers }), {
+          : sampleGroups;
+        return new Response(JSON.stringify(makeOffersResponse(currentGroups)), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -218,7 +261,7 @@ describe("NemTilbud Danish UI seam", () => {
 
       if (url.startsWith("/api/offers")) {
         return new Response(
-          JSON.stringify({ offers: isStale ? [] : sampleOffers }),
+          JSON.stringify(makeOffersResponse(isStale ? [] : sampleGroups)),
           {
             status: 200,
             headers: { "content-type": "application/json" },

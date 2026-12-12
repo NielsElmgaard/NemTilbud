@@ -206,11 +206,13 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
     ).json()) as OffersResponse;
 
     const findOffer = (chainId: string, titlePart: string) => {
-      const offer = offersBody.offers.find(
-        (o) =>
-          o.chainId === chainId &&
-          o.title.toLowerCase().includes(titlePart.toLowerCase()),
-      );
+      const offer = offersBody.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .find(
+          (o) =>
+            o.chainId === chainId &&
+            o.title.toLowerCase().includes(titlePart.toLowerCase()),
+        );
       expect(offer).toBeDefined();
       return offer!;
     };
@@ -444,11 +446,13 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
     ).json()) as OffersResponse;
 
     const findOffer = (chainId: string, titlePart: string) =>
-      offersBody.offers.find(
-        (o) =>
-          o.chainId === chainId &&
-          o.title.toLowerCase().includes(titlePart.toLowerCase()),
-      )!;
+      offersBody.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .find(
+          (o) =>
+            o.chainId === chainId &&
+            o.title.toLowerCase().includes(titlePart.toLowerCase()),
+        )!;
 
     for (const offer of [
       findOffer("meny", "lurpak"),
@@ -677,9 +681,13 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
     const offersBody = (await (
       await app.request("/api/offers?window=current&includeNonFood=true")
     ).json()) as OffersResponse;
-    const remaPasta = offersBody.offers.find(
-      (o) => o.chainId === "rema-1000" && o.title.toLowerCase().includes("barilla"),
-    )!;
+    const remaPasta = offersBody.groups
+      .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+      .find(
+        (o) =>
+          o.chainId === "rema-1000" &&
+          o.title.toLowerCase().includes("barilla"),
+      )!;
     expect(remaPasta.minBuyQuantity).toBe(3);
 
     // Add REMA's "3 for 30 kr." pasta with quantity = 1
@@ -759,9 +767,9 @@ describe("NemTilbud Ticket #9 Configurable K-Chain Trip Plan Optimizer API + SQL
     });
 
     // Also verify includeNonFood filtering: add Bordlampe (non-food) to Shopping List
-    const remaLamp = offersBody.offers.find((o) =>
-      o.title.toLowerCase().includes("bordlampe"),
-    )!;
+    const remaLamp = offersBody.groups
+      .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+      .find((o) => o.title.toLowerCase().includes("bordlampe"))!;
     const lampEntry = (await (
       await app.request("/api/shopping-list", {
         method: "POST",

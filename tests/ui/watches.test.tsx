@@ -366,7 +366,6 @@ function createStatefulWatchesFetch(
       if (url.pathname === "/api/offers") {
         const res: OffersResponse = {
           groups: groupsFixture,
-          offers: [lurpakOffer, eggsOffer],
           meta: {
             window: "current",
             sort: "category",
@@ -767,7 +766,6 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
           // Simulate Offers view filtered down to empty!
           return jsonResponse({
             groups: [],
-            offers: [],
             meta: {
               window: "current",
               sort: "category",

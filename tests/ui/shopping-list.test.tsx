@@ -335,7 +335,6 @@ function createStatefulStubFetch() {
     if (url.pathname === "/api/offers") {
       const response: OffersResponse = {
         groups: groupsFixture,
-        offers: allOffersFixture,
         meta: {
           window: "current",
           sort: "category",

@@ -399,7 +399,6 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
 
         const response: OffersResponse = {
           groups,
-          offers: groups.map((g) => g.bestOffer),
           meta: {
             window: "current",
             sort: sort as OffersResponse["meta"]["sort"],
@@ -549,7 +548,6 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: allGroups,
-          offers: allGroups.map((g) => g.bestOffer),
           meta: {
             window: "current",
             sort: "category",

@@ -196,9 +196,9 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
     expect(incrementedEntry.quantity).toBe(3);
 
     // Add a multi-buy Offer
-    const pastaOffer = offersBody.offers.find((o) =>
-      o.title.toLowerCase().includes("barilla"),
-    );
+    const pastaOffer = offersBody.groups
+      .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+      .find((o) => o.title.toLowerCase().includes("barilla"));
     expect(pastaOffer).toBeDefined();
     expect(pastaOffer?.minBuyQuantity).toBe(3);
     const addPastaRes = await app.request("/api/shopping-list", {
@@ -305,7 +305,7 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
     const offersBody = (await (
       await app.request("/api/offers?window=current")
     ).json()) as OffersResponse;
-    const milkOffer = offersBody.offers[0]!;
+    const milkOffer = offersBody.groups[0]!.bestOffer;
 
     // Add offer entry + two free-text entries
     const milkEntry = (await (
@@ -606,10 +606,14 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
     const offersBody = (await (
       await app.request("/api/offers?window=current")
     ).json()) as OffersResponse;
-    const lurpakOffer = offersBody.offers.find((o) =>
+    const allOffers = offersBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const lurpakOffer = allOffers.find((o) =>
       o.title.toLowerCase().includes("lurpak"),
     )!;
-    const merrildOffer = offersBody.offers.find((o) =>
+    const merrildOffer = allOffers.find((o) =>
       o.title.toLowerCase().includes("merrild"),
     )!;
 

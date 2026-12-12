@@ -236,10 +236,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         const response: OffersResponse = {
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [
-            g.bestOffer,
-            ...g.alternativeOffers,
-          ]),
           meta: {
             window: "current",
             sort: "category",
@@ -541,7 +537,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
           meta: {
             window: "current",
             sort: "category",
@@ -667,7 +662,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
           meta: {
             window: "current",
             sort: "category",
@@ -791,7 +785,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
           meta: {
             window: "current",
             sort: "category",

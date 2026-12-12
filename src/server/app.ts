@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { asc, desc, eq, isNotNull } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import type {
   CreateShoppingListEntryRequest,
@@ -23,7 +23,7 @@ import {
   AliasRuleValidationError,
 } from "./alias-rules/alias-rules-service.js";
 import type { AppDatabase } from "./db/client.js";
-import { categories, chains, offers, products } from "./db/schema.js";
+import { categories, chains } from "./db/schema.js";
 import type {
   CircularDataSource,
   Clock,
@@ -97,23 +97,19 @@ function parseOfferWindow(raw: string | undefined): OfferWindow {
   return "current";
 }
 
-function parseOfferSort(raw: string | undefined): {
-  mode: OfferSortMode;
-  explicit: boolean;
-} {
+function parseOfferSort(raw: string | undefined): OfferSortMode {
   if (
     raw === "category" ||
     raw === "price_verdict" ||
     raw === "unit_price" ||
     raw === "total_price"
   ) {
-    return { mode: raw, explicit: true };
+    return raw;
   }
-  return { mode: "category", explicit: false };
+  return "category";
 }
 
 function parseOffersQuery(query: (name: string) => string | undefined): QueryOffersParams {
-  const sort = parseOfferSort(query("sort"));
   const chainIdsParam = query("chainIds");
   const chainIds =
     chainIdsParam !== undefined
@@ -130,8 +126,7 @@ function parseOffersQuery(query: (name: string) => string | undefined): QueryOff
     q: query("q") ?? undefined,
     includeNonFood: query("includeNonFood") !== "false",
     goodOffersOnly: query("goodOffersOnly") === "true",
-    sort: sort.mode,
-    sortExplicit: sort.explicit,
+    sort: parseOfferSort(query("sort")),
   };
 }
 
@@ -275,50 +270,48 @@ export function createApp(options: CreateAppOptions): Hono {
   });
 
   app.get("/api/products", (c) => {
-    const productRows = db.db
-      .select({
-        id: products.id,
-        name: products.name,
-        brand: products.brand,
-        categoryId: products.categoryId,
-        categoryName: categories.name,
-      })
-      .from(products)
-      .leftJoin(categories, eq(products.categoryId, categories.id))
-      .orderBy(asc(products.name))
+    const productRows = db.sqlite
+      .prepare<
+        [],
+        {
+          id: string;
+          name: string;
+          brand: string | null;
+          categoryId: string;
+          categoryName: string;
+          standardUnit: string | null;
+        }
+      >(
+        `SELECT
+          p.id AS id,
+          p.name AS name,
+          p.brand AS brand,
+          p.category_id AS categoryId,
+          COALESCE(c.name, p.category_id) AS categoryName,
+          latest_units.standard_unit AS standardUnit
+        FROM products p
+        LEFT JOIN categories c ON p.category_id = c.id
+        LEFT JOIN (
+          SELECT
+            product_id,
+            standard_unit,
+            MAX(valid_to)
+          FROM offers
+          WHERE product_id IS NOT NULL
+            AND standard_unit IS NOT NULL
+          GROUP BY product_id
+        ) latest_units ON latest_units.product_id = p.id
+        ORDER BY p.name ASC`,
+      )
       .all();
-
-    const unitRows = db.db
-      .select({
-        productId: offers.productId,
-        standardUnit: offers.standardUnit,
-      })
-      .from(offers)
-      .where(isNotNull(offers.standardUnit))
-      .orderBy(desc(offers.validTo))
-      .all();
-
-    const standardUnitByProductId = new Map<string, StandardUnit>();
-    for (const row of unitRows) {
-      if (
-        row.productId &&
-        row.standardUnit &&
-        !standardUnitByProductId.has(row.productId)
-      ) {
-        standardUnitByProductId.set(
-          row.productId,
-          row.standardUnit as StandardUnit,
-        );
-      }
-    }
 
     const result: ProductSummaryDto[] = productRows.map((row) => ({
       id: row.id,
       name: row.name,
       brand: row.brand,
       categoryId: row.categoryId,
-      categoryName: row.categoryName ?? row.categoryId,
-      standardUnit: standardUnitByProductId.get(row.id) ?? null,
+      categoryName: row.categoryName,
+      standardUnit: (row.standardUnit as StandardUnit | null) ?? null,
     }));
 
     return c.json({ products: result });

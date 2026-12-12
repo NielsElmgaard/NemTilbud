@@ -176,9 +176,31 @@ export class NextWeekWarningService {
 
     const rows = this.db.db
       .select({
-        offer: offers,
-        chain: chains,
-        product: products,
+        offer: {
+          id: offers.id,
+          title: offers.title,
+          productId: offers.productId,
+          brand: offers.brand,
+          categoryId: offers.categoryId,
+          validFrom: offers.validFrom,
+          validTo: offers.validTo,
+          totalPrice: offers.totalPrice,
+          unitPriceMin: offers.unitPriceMin,
+          unitPriceMax: offers.unitPriceMax,
+          standardUnit: offers.standardUnit,
+          packSizeDisplay: offers.packSizeDisplay,
+          minBuyQuantity: offers.minBuyQuantity,
+        },
+        chain: {
+          id: chains.id,
+          name: chains.name,
+          color: chains.color,
+        },
+        product: {
+          name: products.name,
+          brand: products.brand,
+          categoryId: products.categoryId,
+        },
       })
       .from(offers)
       .innerJoin(chains, eq(offers.chainId, chains.id))

@@ -66,21 +66,6 @@ const EMPTY_SHOPPING_LIST: ShoppingListResponse = {
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
 
-function fallbackGroupsFromOffers(offers: OfferDto[]): ProductOfferGroupDto[] {
-  return offers.map((offer) => ({
-    productId: offer.productId ?? offer.id,
-    productName: offer.productName ?? offer.title,
-    brand: offer.brand ?? null,
-    categoryId: offer.categoryId ?? "kolonial-og-konserves",
-    categoryName: offer.categoryName ?? "Tilbud",
-    categorySortOrder: 999,
-    bestOffer: offer,
-    alternativeOffers: [],
-    offerCount: 1,
-    chainCount: 1,
-  }));
-}
-
 export function App({ fetchImpl }: AppProps) {
   const fetcher = fetchImpl ?? defaultFetch;
 
@@ -192,17 +177,8 @@ export function App({ fetchImpl }: AppProps) {
         throw new Error(`Kunne ikke hente tilbud (${offersRes.status})`);
       }
 
-      const data = (await offersRes.json()) as Partial<OffersResponse> & {
-        offers?: OfferDto[];
-      };
-
-      if (Array.isArray(data.groups)) {
-        setGroups(data.groups);
-      } else if (Array.isArray(data.offers)) {
-        setGroups(fallbackGroupsFromOffers(data.offers));
-      } else {
-        setGroups([]);
-      }
+      const data = (await offersRes.json()) as Partial<OffersResponse>;
+      setGroups(Array.isArray(data.groups) ? data.groups : []);
     },
     [fetcher],
   );

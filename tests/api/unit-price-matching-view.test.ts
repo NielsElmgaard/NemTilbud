@@ -14,6 +14,7 @@ import {
   DeterministicOfferClassifier,
   type OfferClassifier,
 } from "../../src/server/matching/offer-classifier.js";
+import type { OffersResponse } from "../../src/shared/types.js";
 
 function createFakeDataSource(
   circularsByChain: Record<string, ExternalCircular[]>,
@@ -443,19 +444,13 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     const offersRes = await app.request("/api/offers");
     expect(offersRes.status).toBe(200);
-    const body = (await offersRes.json()) as {
-      offers: Array<{
-        externalId: string;
-        totalPrice: number;
-        unitPriceMin: number | null;
-        unitPriceMax: number | null;
-        standardUnit: string | null;
-        minBuyQuantity: number;
-        packSizeDisplay: string | null;
-      }>;
-    };
+    const body = (await offersRes.json()) as OffersResponse;
+    const allOffers = body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
 
-    const byExtId = new Map(body.offers.map((o) => [o.externalId, o]));
+    const byExtId = new Map(allOffers.map((o) => [o.externalId, o]));
 
     expect(byExtId.get("multipack-explicit")).toMatchObject({
       unitPriceMin: 8.21,
@@ -1198,17 +1193,13 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     await app.request("/api/sync", { method: "POST" });
     const res = await app.request("/api/offers");
-    const body = (await res.json()) as {
-      offers: Array<{
-        externalId: string;
-        unitPriceMin: number | null;
-        unitPriceMax: number | null;
-        standardUnit: string | null;
-        minBuyQuantity: number;
-      }>;
-    };
+    const body = (await res.json()) as OffersResponse;
+    const allOffers = body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
 
-    const cola = body.offers.find((o) => o.externalId === "cola-2x15l");
+    const cola = allOffers.find((o) => o.externalId === "cola-2x15l");
     expect(cola).toMatchObject({
       unitPriceMin: 10,
       unitPriceMax: 10,
@@ -1216,7 +1207,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       minBuyQuantity: 2,
     });
 
-    const pepsi = body.offers.find((o) => o.externalId === "pepsi-2-for-6pack");
+    const pepsi = allOffers.find((o) => o.externalId === "pepsi-2-for-6pack");
     expect(pepsi).toMatchObject({
       unitPriceMin: 12.63,
       unitPriceMax: 12.63,
@@ -1359,17 +1350,13 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     await app.request("/api/sync", { method: "POST" });
     const res = await app.request("/api/offers");
-    const body = (await res.json()) as {
-      offers: Array<{
-        externalId: string;
-        unitPriceMin: number | null;
-        unitPriceMax: number | null;
-        standardUnit: string | null;
-        packSizeDisplay: string | null;
-      }>;
-    };
+    const body = (await res.json()) as OffersResponse;
+    const allOffers = body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
 
-    const byExtId = new Map(body.offers.map((o) => [o.externalId, o]));
+    const byExtId = new Map(allOffers.map((o) => [o.externalId, o]));
 
     expect(byExtId.get("rema-mikrotabs")).toMatchObject({
       unitPriceMin: 0.5,

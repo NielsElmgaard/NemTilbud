@@ -311,7 +311,6 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
       if (url.startsWith("/api/offers")) {
         const response: OffersResponse = {
           groups: currentGroups,
-          offers: [avocadoMultiBuy, kohbergRange, lurpakNetto, lurpakRema],
           meta: {
             window: "current",
             sort: "category",
@@ -405,7 +404,6 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
         );
         return jsonResponse({
           groups: filteredGroups,
-          offers: filteredGroups.map((g) => g.bestOffer),
           meta: {
             window: "current",
             sort: "category",
@@ -473,7 +471,6 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
         const groups = win === "upcoming" ? upcomingGroups : currentGroups;
         return jsonResponse({
           groups,
-          offers: groups.map((g) => g.bestOffer),
           meta: {
             window: win === "upcoming" ? "upcoming" : "current",
             sort: "category",
