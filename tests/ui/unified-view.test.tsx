@@ -887,8 +887,12 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     expect(
       screen.getByRole("heading", { name: "Aktuelle tilbud (24)" }),
     ).toBeInTheDocument();
-    expect(document.querySelectorAll(".category-section")).toHaveLength(3);
-    expect(document.querySelectorAll("article.offer-card")).toHaveLength(24);
+    for (const cat of targetCategories) {
+      expect(
+        screen.getByRole("heading", { level: 3, name: `${cat.name} (8)` }),
+      ).toBeInTheDocument();
+    }
+    expect(screen.getAllByRole("article")).toHaveLength(24);
     expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
 
     // Expand an alternative offer, open & close Settings modal -> expanded card state stays intact
@@ -903,7 +907,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     const searchInput = screen.getByLabelText("Søg i tilbud");
     await user.type(searchInput, "Bulk Vare 24");
     await waitFor(() => {
-      expect(document.querySelectorAll("article.offer-card")).toHaveLength(1);
+      expect(screen.getAllByRole("article")).toHaveLength(1);
     });
     expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
     expect(screen.queryByText("Bulk Vare 01")).not.toBeInTheDocument();
@@ -915,13 +919,13 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
 
     await user.click(screen.getByRole("tab", { name: "Tilbud" }));
     expect(screen.getByLabelText("Søg i tilbud")).toHaveValue("Bulk Vare 24");
-    expect(document.querySelectorAll("article.offer-card")).toHaveLength(1);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
 
     // Clearing search restores all 24 cards in the Category grid
     await user.clear(screen.getByLabelText("Søg i tilbud"));
     await waitFor(() => {
-      expect(document.querySelectorAll("article.offer-card")).toHaveLength(24);
+      expect(screen.getAllByRole("article")).toHaveLength(24);
     });
     expect(offerRequests).toHaveLength(1);
   });

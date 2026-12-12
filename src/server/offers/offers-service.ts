@@ -1,10 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, lte } from "drizzle-orm";
 import {
   buildProductOfferGroups,
-  isGoodPriceVerdict,
-  matchesOfferSearch,
-  sortProductOfferGroups,
-  tokenizeSearchQuery,
+  filterAndSortProductGroups,
 } from "../../shared/offer-filtering.js";
 import type {
   OfferDto,
@@ -92,9 +89,17 @@ export class OffersService {
       conditions.push(inArray(offers.chainId, [...activeChainIds]));
     }
 
-    if (params.categoryId && params.categoryId.trim().length > 0) {
-      conditions.push(eq(offers.categoryId, params.categoryId.trim()));
-    }
+    const categoriesById = new Map(
+      this.db.db
+        .select({
+          id: categories.id,
+          name: categories.name,
+          sortOrder: categories.sortOrder,
+        })
+        .from(categories)
+        .all()
+        .map((c) => [c.id, c]),
+    );
 
     const baseQuery = this.db.db
       .select({
@@ -133,16 +138,11 @@ export class OffersService {
           brand: products.brand,
           categoryId: products.categoryId,
         },
-        category: {
-          name: categories.name,
-          sortOrder: categories.sortOrder,
-        },
       })
       .from(offers)
       .innerJoin(chains, eq(offers.chainId, chains.id))
       .innerJoin(circulars, eq(offers.circularId, circulars.id))
-      .leftJoin(products, eq(offers.productId, products.id))
-      .leftJoin(categories, eq(offers.categoryId, categories.id));
+      .leftJoin(products, eq(offers.productId, products.id));
 
     const rows = (
       conditions.length > 0 ? baseQuery.where(and(...conditions)) : baseQuery
@@ -150,14 +150,18 @@ export class OffersService {
       .orderBy(asc(offers.title), asc(offers.totalPrice))
       .all();
 
-    const searchTokens = tokenizeSearchQuery(params.q);
-
     const mappedRows: Array<{
       offer: OfferDto;
       categorySortOrder: number;
     }> = [];
 
     for (const row of rows) {
+      const resolvedCategoryId =
+        row.offer.categoryId ?? row.product?.categoryId ?? null;
+      const resolvedCategory = resolvedCategoryId
+        ? categoriesById.get(resolvedCategoryId)
+        : undefined;
+
       const dto: OfferDto = {
         id: row.offer.id,
         chainId: row.chain.id,
@@ -180,8 +184,8 @@ export class OffersService {
         productId: row.offer.productId,
         productName: row.product?.name ?? null,
         brand: row.offer.brand ?? row.product?.brand ?? null,
-        categoryId: row.offer.categoryId ?? row.product?.categoryId ?? null,
-        categoryName: row.category?.name ?? null,
+        categoryId: resolvedCategoryId,
+        categoryName: resolvedCategory?.name ?? null,
         unitPriceMin: row.offer.unitPriceMin,
         unitPriceMax: row.offer.unitPriceMax,
         standardUnit: (row.offer.standardUnit as StandardUnit | null) ?? null,
@@ -189,12 +193,10 @@ export class OffersService {
         packSizeDisplay: row.offer.packSizeDisplay,
       };
 
-      if (matchesOfferSearch(dto, searchTokens)) {
-        mappedRows.push({
-          offer: dto,
-          categorySortOrder: row.category?.sortOrder ?? 999,
-        });
-      }
+      mappedRows.push({
+        offer: dto,
+        categorySortOrder: resolvedCategory?.sortOrder ?? 999,
+      });
     }
 
     const verdictsByOfferId = this.priceHistoryService.computeVerdictsForOffers(
@@ -221,13 +223,14 @@ export class OffersService {
       row.offer.nextWeekWarning = warningsByOfferId.get(row.offer.id) ?? null;
     }
 
-    const filteredRows = goodOffersOnly
-      ? mappedRows.filter((row) => isGoodPriceVerdict(row.offer.priceVerdict))
-      : mappedRows;
-
-    const groups = sortProductOfferGroups(
-      buildProductOfferGroups(filteredRows),
-      sortMode,
+    const groups = filterAndSortProductGroups(
+      buildProductOfferGroups(mappedRows),
+      {
+        q: params.q,
+        categoryId: params.categoryId,
+        goodOffersOnly,
+        sort: sortMode,
+      },
     );
 
     return {
@@ -237,7 +240,7 @@ export class OffersService {
         sort: sortMode,
         goodOffersOnly,
         totalGroups: groups.length,
-        totalOffers: filteredRows.length,
+        totalOffers: groups.reduce((sum, group) => sum + group.offerCount, 0),
       },
     };
   }

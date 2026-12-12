@@ -1,3 +1,13 @@
+async function readApiErrorMessage(
+  res: Response,
+  fallbackErrorMessage: string,
+): Promise<string> {
+  const errBody = (await res.json().catch(() => ({}))) as {
+    error?: string;
+  } | null;
+  return errBody?.error ?? `${fallbackErrorMessage} (${res.status})`;
+}
+
 /** Fetch a JSON endpoint, throwing an informative Danish error on non-OK responses. */
 export async function fetchJson<T>(
   fetcher: typeof fetch,
@@ -7,12 +17,7 @@ export async function fetchJson<T>(
 ): Promise<T> {
   const res = await fetcher(url, init);
   if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as {
-      error?: string;
-    };
-    throw new Error(
-      errBody.error ?? `${fallbackErrorMessage} (${res.status})`,
-    );
+    throw new Error(await readApiErrorMessage(res, fallbackErrorMessage));
   }
   return (await res.json()) as T;
 }
@@ -30,12 +35,7 @@ export async function fetchJsonOrNotFound<T>(
     return fallbackValue;
   }
   if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as {
-      error?: string;
-    };
-    throw new Error(
-      errBody.error ?? `${fallbackErrorMessage} (${res.status})`,
-    );
+    throw new Error(await readApiErrorMessage(res, fallbackErrorMessage));
   }
   return (await res.json()) as T;
 }

@@ -17,6 +17,7 @@ import type {
   ProductOfferGroupDto,
   ProductSummaryDto,
 } from "../../shared/types.js";
+import { buildMergedProductOptions } from "../product-options.js";
 import { useOffersQuery } from "../queries/use-offers-and-products-queries.js";
 import { syncOfferUrlState } from "../url-state.js";
 import { ChainFilterBar } from "./ChainFilterBar.js";
@@ -37,81 +38,8 @@ export interface OffersViewFilterState {
 interface CategorySection {
   categoryId: string;
   categoryName: string;
-  items: ProductOfferGroupDto[];
+  groups: ProductOfferGroupDto[];
 }
-
-interface OffersGridProps {
-  items: readonly ProductOfferGroupDto[];
-  categories: readonly CategoryDto[];
-  availableTargetProducts: readonly TargetProductOption[];
-  shoppingListQuantitiesByOfferId: ReadonlyMap<string, number>;
-  addingOfferId: string | null;
-  mergeSourceProduct: { productId: string; productName: string } | null;
-  isCorrectionSubmitting: boolean;
-  onAddOfferToShoppingList: (offer: OfferDto) => void | Promise<void>;
-  onOpenHistory: (productId: string, productName: string) => void;
-  onStartMerge: (source: { productId: string; productName: string }) => void;
-  onConfirmMerge: (targetProductId: string) => Promise<void>;
-  onCancelMerge: () => void;
-  onReassignCategory: (
-    productId: string,
-    targetCategoryId: string,
-  ) => Promise<void>;
-  onReassignOfferCategory: (
-    offerId: string,
-    targetCategoryId: string,
-  ) => Promise<void>;
-  onReassignOfferToProduct: (
-    offerId: string,
-    targetProductId: string,
-  ) => Promise<void>;
-  onOpenCorrectionControls: () => void;
-}
-
-const OffersGrid = memo(function OffersGrid({
-  items,
-  categories,
-  availableTargetProducts,
-  shoppingListQuantitiesByOfferId,
-  addingOfferId,
-  mergeSourceProduct,
-  isCorrectionSubmitting,
-  onAddOfferToShoppingList,
-  onOpenHistory,
-  onStartMerge,
-  onConfirmMerge,
-  onCancelMerge,
-  onReassignCategory,
-  onReassignOfferCategory,
-  onReassignOfferToProduct,
-  onOpenCorrectionControls,
-}: OffersGridProps) {
-  return (
-    <div className="offers-grid">
-      {items.map((group) => (
-        <ProductOfferCard
-          key={group.productId}
-          group={group}
-          onAddOfferToShoppingList={onAddOfferToShoppingList}
-          shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
-          addingOfferId={addingOfferId}
-          onOpenHistory={onOpenHistory}
-          categories={categories}
-          availableTargetProducts={availableTargetProducts}
-          mergeSourceProduct={mergeSourceProduct}
-          isCorrectionSubmitting={isCorrectionSubmitting}
-          onStartMerge={onStartMerge}
-          onConfirmMerge={onConfirmMerge}
-          onCancelMerge={onCancelMerge}
-          onReassignCategory={onReassignCategory}
-          onReassignOfferCategory={onReassignOfferCategory}
-          onReassignOfferToProduct={onReassignOfferToProduct}
-          onOpenCorrectionControls={onOpenCorrectionControls}
-        />
-      ))}
-    </div>
-  );
-});
 
 interface OffersResultsProps {
   activeWindow: ViewWindow;
@@ -172,6 +100,32 @@ const OffersResults = memo(function OffersResults({
       ? `Kommende tilbud (${groups.length})`
       : `Aktuelle tilbud (${groups.length})`;
 
+  const renderOfferGrid = (sectionGroups: readonly ProductOfferGroupDto[]) => (
+    <div className="offers-grid">
+      {sectionGroups.map((group) => (
+        <ProductOfferCard
+          key={group.productId}
+          group={group}
+          onAddOfferToShoppingList={onAddOfferToShoppingList}
+          shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+          addingOfferId={addingOfferId}
+          onOpenHistory={onOpenHistory}
+          categories={categories}
+          availableTargetProducts={availableTargetProducts}
+          mergeSourceProduct={mergeSourceProduct}
+          isCorrectionSubmitting={isCorrectionSubmitting}
+          onStartMerge={onStartMerge}
+          onConfirmMerge={onConfirmMerge}
+          onCancelMerge={onCancelMerge}
+          onReassignCategory={onReassignCategory}
+          onReassignOfferCategory={onReassignOfferCategory}
+          onReassignOfferToProduct={onReassignOfferToProduct}
+          onOpenCorrectionControls={onOpenCorrectionControls}
+        />
+      ))}
+    </div>
+  );
+
   return (
     <>
       <div className="toolbar">
@@ -211,50 +165,14 @@ const OffersResults = memo(function OffersResults({
             <section key={section.categoryId} className="category-section">
               <h3 className="category-section-heading">
                 {section.categoryName}{" "}
-                <span className="category-count">({section.items.length})</span>
+                <span className="category-count">({section.groups.length})</span>
               </h3>
-              <OffersGrid
-                items={section.items}
-                categories={categories}
-                availableTargetProducts={availableTargetProducts}
-                shoppingListQuantitiesByOfferId={
-                  shoppingListQuantitiesByOfferId
-                }
-                addingOfferId={addingOfferId}
-                mergeSourceProduct={mergeSourceProduct}
-                isCorrectionSubmitting={isCorrectionSubmitting}
-                onAddOfferToShoppingList={onAddOfferToShoppingList}
-                onOpenHistory={onOpenHistory}
-                onStartMerge={onStartMerge}
-                onConfirmMerge={onConfirmMerge}
-                onCancelMerge={onCancelMerge}
-                onReassignCategory={onReassignCategory}
-                onReassignOfferCategory={onReassignOfferCategory}
-                onReassignOfferToProduct={onReassignOfferToProduct}
-                onOpenCorrectionControls={onOpenCorrectionControls}
-              />
+              {renderOfferGrid(section.groups)}
             </section>
           ))}
         </div>
       ) : (
-        <OffersGrid
-          items={groups}
-          categories={categories}
-          availableTargetProducts={availableTargetProducts}
-          shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
-          addingOfferId={addingOfferId}
-          mergeSourceProduct={mergeSourceProduct}
-          isCorrectionSubmitting={isCorrectionSubmitting}
-          onAddOfferToShoppingList={onAddOfferToShoppingList}
-          onOpenHistory={onOpenHistory}
-          onStartMerge={onStartMerge}
-          onConfirmMerge={onConfirmMerge}
-          onCancelMerge={onCancelMerge}
-          onReassignCategory={onReassignCategory}
-          onReassignOfferCategory={onReassignOfferCategory}
-          onReassignOfferToProduct={onReassignOfferToProduct}
-          onOpenCorrectionControls={onOpenCorrectionControls}
-        />
+        renderOfferGrid(groups)
       )}
     </>
   );
@@ -419,12 +337,12 @@ export const OffersView = memo(function OffersView({
     for (const group of groups) {
       const existing = byId.get(group.categoryId);
       if (existing) {
-        existing.items.push(group);
+        existing.groups.push(group);
       } else {
         const section: CategorySection = {
           categoryId: group.categoryId,
           categoryName: group.categoryName,
-          items: [group],
+          groups: [group],
         };
         byId.set(group.categoryId, section);
         sections.push(section);
@@ -433,28 +351,10 @@ export const OffersView = memo(function OffersView({
     return sections;
   }, [groups, deferredSortMode, deferredCategoryId]);
 
-  const availableTargetProducts: TargetProductOption[] = useMemo(() => {
-    const byId = new Map<string, TargetProductOption>();
-    for (const product of allProducts) {
-      byId.set(product.id, {
-        productId: product.id,
-        productName: product.name,
-        categoryName: product.categoryName,
-      });
-    }
-    for (const group of rawGroups) {
-      if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
-        byId.set(group.productId, {
-          productId: group.productId,
-          productName: group.productName,
-          categoryName: group.categoryName,
-        });
-      }
-    }
-    return [...byId.values()].sort((a, b) =>
-      a.productName.localeCompare(b.productName, "da-DK"),
-    );
-  }, [allProducts, rawGroups]);
+  const availableTargetProducts: TargetProductOption[] = useMemo(
+    () => buildMergedProductOptions(allProducts, rawGroups),
+    [allProducts, rawGroups],
+  );
 
   const resolvedActiveChainIds = useMemo(
     () => activeChainIds ?? chains.map((c) => c.id),

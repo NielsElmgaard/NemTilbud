@@ -36,6 +36,7 @@ import {
 } from "./components/WatchesPanel.js";
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { formatSyncTimestamp } from "./format.js";
+import { buildMergedProductOptions } from "./product-options.js";
 import { createAppQueryClient } from "./query-client.js";
 import {
   useAliasRulesQuery,
@@ -351,18 +352,27 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const syncStatus = syncStatusQuery.data ?? null;
   const tripPlan = tripPlanQuery.data ?? null;
 
+  const runWithErrorBanner = useCallback(
+    async (
+      action: () => Promise<void>,
+      fallbackMessage: string,
+    ): Promise<boolean> => {
+      setErrorMessage(null);
+      try {
+        await action();
+        return true;
+      } catch (err) {
+        setErrorMessage(extractErrorMessage(err, fallbackMessage));
+        return false;
+      }
+    },
+    [],
+  );
+
   const handleManualRefresh = async () => {
-    setErrorMessage(null);
-    try {
+    await runWithErrorBanner(async () => {
       await syncMutation.mutateAsync("manual");
-    } catch (err) {
-      setErrorMessage(
-        extractErrorMessage(
-          err,
-          "Der opstod en fejl under opdatering af tilbud.",
-        ),
-      );
-    }
+    }, "Der opstod en fejl under opdatering af tilbud.");
   };
 
   const handleToggleChain = useCallback(
@@ -395,20 +405,12 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   };
 
   const handleSaveTripPlanDefaults = async () => {
-    setErrorMessage(null);
-    try {
+    await runWithErrorBanner(async () => {
       await saveTripPlanDefaultsMutation.mutateAsync({
         tripPlanPriorityMode,
         tripPlanMaxChains,
       });
-    } catch (err) {
-      setErrorMessage(
-        extractErrorMessage(
-          err,
-          "Kunne ikke gemme standarder for indkøbsplan.",
-        ),
-      );
-    }
+    }, "Kunne ikke gemme standarder for indkøbsplan.");
   };
 
   const handleSaveSettings = async (next: {
@@ -417,8 +419,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     tripPlanPriorityMode: TripPlanPriorityMode;
     tripPlanMaxChains: number;
   }) => {
-    setErrorMessage(null);
-    try {
+    await runWithErrorBanner(async () => {
       const saved = await saveSettingsMutation.mutateAsync(next);
       setActiveChainIds(saved.defaultChainIds);
       setIncludeNonFood(saved.includeNonFood);
@@ -426,145 +427,83 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       setTripPlanPriorityMode(saved.tripPlanPriorityMode);
       setTripPlanMaxChains(saved.tripPlanMaxChains);
       setIsSettingsOpen(false);
-    } catch (err) {
-      setErrorMessage(
-        extractErrorMessage(err, "Kunne ikke gemme indstillinger."),
-      );
-    }
+    }, "Kunne ikke gemme indstillinger.");
   };
 
   const handleAddOfferToShoppingList = useCallback(
     async (offer: OfferDto) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runAddOffer(offer);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(
-            err,
-            "Kunne ikke tilføje tilbud til indkøbsliste.",
-          ),
-        );
-      }
+      }, "Kunne ikke tilføje tilbud til indkøbsliste.");
     },
-    [runAddOffer],
+    [runAddOffer, runWithErrorBanner],
   );
 
   const handleAddFreeTextEntry = useCallback(
     async (label: string) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runAddFreeText(label);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(
-            err,
-            "Kunne ikke tilføje vare til indkøbsliste.",
-          ),
-        );
-      }
+      }, "Kunne ikke tilføje vare til indkøbsliste.");
     },
-    [runAddFreeText],
+    [runAddFreeText, runWithErrorBanner],
   );
 
   const handleUpdateShoppingListQuantity = useCallback(
     async (id: number, quantity: number) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runUpdateShoppingList({
           id,
           patch: { quantity },
         });
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(
-            err,
-            "Kunne ikke opdatere antal på indkøbsliste.",
-          ),
-        );
-      }
+      }, "Kunne ikke opdatere antal på indkøbsliste.");
     },
-    [runUpdateShoppingList],
+    [runUpdateShoppingList, runWithErrorBanner],
   );
 
   const handleToggleShoppingListChecked = useCallback(
     async (id: number, checked: boolean) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runUpdateShoppingList({
           id,
           patch: { checked },
         });
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke opdatere indkøbsliste."),
-        );
-      }
+      }, "Kunne ikke opdatere indkøbsliste.");
     },
-    [runUpdateShoppingList],
+    [runUpdateShoppingList, runWithErrorBanner],
   );
 
   const handleDeleteShoppingListEntry = useCallback(
     async (id: number) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runDeleteShoppingList(id);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(
-            err,
-            "Kunne ikke fjerne vare fra indkøbsliste.",
-          ),
-        );
-      }
+      }, "Kunne ikke fjerne vare fra indkøbsliste.");
     },
-    [runDeleteShoppingList],
+    [runDeleteShoppingList, runWithErrorBanner],
   );
 
   const handleClearShoppingList = useCallback(
     async (scope: ClearShoppingListScope) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runClearShoppingList(scope);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke rydde indkøbsliste."),
-        );
-      }
+      }, "Kunne ikke rydde indkøbsliste.");
     },
-    [runClearShoppingList],
+    [runClearShoppingList, runWithErrorBanner],
   );
 
   const handleCreateWatch = useCallback(
-    async (payload: CreateWatchRequest): Promise<boolean> => {
-      setErrorMessage(null);
-      try {
+    (payload: CreateWatchRequest): Promise<boolean> =>
+      runWithErrorBanner(async () => {
         await runCreateWatch(payload);
-        return true;
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke oprette overvågning."),
-        );
-        return false;
-      }
-    },
-    [runCreateWatch],
+      }, "Kunne ikke oprette overvågning."),
+    [runCreateWatch, runWithErrorBanner],
   );
 
   const handleUpdateWatch = useCallback(
-    async (id: number, payload: UpdateWatchRequest): Promise<boolean> => {
-      setErrorMessage(null);
-      try {
+    (id: number, payload: UpdateWatchRequest): Promise<boolean> =>
+      runWithErrorBanner(async () => {
         await runUpdateWatch({ id, payload });
-        return true;
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke opdatere overvågning."),
-        );
-        return false;
-      }
-    },
-    [runUpdateWatch],
+      }, "Kunne ikke opdatere overvågning."),
+    [runUpdateWatch, runWithErrorBanner],
   );
 
   const handleToggleWatchActive = useCallback(
@@ -576,58 +515,35 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   const handleDeleteWatch = useCallback(
     async (id: number) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runDeleteWatch(id);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke slette overvågning."),
-        );
-      }
+      }, "Kunne ikke slette overvågning.");
     },
-    [runDeleteWatch],
+    [runDeleteWatch, runWithErrorBanner],
   );
 
   const handleMarkWatchMatchSeen = useCallback(
     async (matchId: number) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runMarkWatchMatchSeen(matchId);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke markere fund som set."),
-        );
-      }
+      }, "Kunne ikke markere fund som set.");
     },
-    [runMarkWatchMatchSeen],
+    [runMarkWatchMatchSeen, runWithErrorBanner],
   );
 
   const handleMarkAllWatchMatchesSeen = useCallback(async () => {
-    setErrorMessage(null);
-    try {
+    await runWithErrorBanner(async () => {
       await runMarkAllWatchMatchesSeen();
-    } catch (err) {
-      setErrorMessage(
-        extractErrorMessage(err, "Kunne ikke markere alle fund som set."),
-      );
-    }
-  }, [runMarkAllWatchMatchesSeen]);
+    }, "Kunne ikke markere alle fund som set.");
+  }, [runMarkAllWatchMatchesSeen, runWithErrorBanner]);
 
   const handleAddWatchMatchToShoppingList = useCallback(
     async (matchId: number) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runConvertWatchMatch(matchId);
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(
-            err,
-            "Kunne ikke tilføje fund til indkøbsliste.",
-          ),
-        );
-      }
+      }, "Kunne ikke tilføje fund til indkøbsliste.");
     },
-    [runConvertWatchMatch],
+    [runConvertWatchMatch, runWithErrorBanner],
   );
 
   const shoppingListQuantitiesByOfferId = useMemo(() => {
@@ -648,85 +564,56 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   };
 
   const handleConfirmMerge = useCallback(
-    async (
-      sourceProductId: string,
-      targetProductId: string,
-    ): Promise<boolean> => {
-      setErrorMessage(null);
-      try {
+    (sourceProductId: string, targetProductId: string): Promise<boolean> =>
+      runWithErrorBanner(async () => {
         await runMergeProducts({
           sourceProductId,
           targetProductId,
         });
-        return true;
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke sammensmelte produkter."),
-        );
-        return false;
-      }
-    },
-    [runMergeProducts],
+      }, "Kunne ikke sammensmelte produkter."),
+    [runMergeProducts, runWithErrorBanner],
   );
 
   const handleReassignCategory = useCallback(
     async (productId: string, targetCategoryId: string) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runReassignAliasRule({
           productId,
           targetCategoryId,
         });
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke skifte kategori."),
-        );
-      }
+      }, "Kunne ikke skifte kategori.");
     },
-    [runReassignAliasRule],
+    [runReassignAliasRule, runWithErrorBanner],
   );
 
   const handleReassignOfferCategory = useCallback(
     async (offerId: string, targetCategoryId: string) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runReassignAliasRule({
           offerId,
           targetCategoryId,
         });
-      } catch (err) {
-        setErrorMessage(
-          extractErrorMessage(err, "Kunne ikke skifte kategori."),
-        );
-      }
+      }, "Kunne ikke skifte kategori.");
     },
-    [runReassignAliasRule],
+    [runReassignAliasRule, runWithErrorBanner],
   );
 
   const handleReassignOfferToProduct = useCallback(
     async (offerId: string, targetProductId: string) => {
-      setErrorMessage(null);
-      try {
+      await runWithErrorBanner(async () => {
         await runReassignAliasRule({
           offerId,
           targetProductId,
         });
-      } catch (err) {
-        setErrorMessage(extractErrorMessage(err, "Kunne ikke flytte tilbud."));
-      }
+      }, "Kunne ikke flytte tilbud.");
     },
-    [runReassignAliasRule],
+    [runReassignAliasRule, runWithErrorBanner],
   );
 
   const handleDeleteAliasRule = async (ruleId: number) => {
-    setErrorMessage(null);
-    try {
+    await runWithErrorBanner(async () => {
       await runDeleteAliasRule(ruleId);
-    } catch (err) {
-      setErrorMessage(
-        extractErrorMessage(err, "Kunne ikke slette aliasregel."),
-      );
-    }
+    }, "Kunne ikke slette aliasregel.");
   };
 
   const handleOpenHistory = useCallback(
@@ -740,28 +627,10 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     setHasOpenedCorrectionControls(true);
   }, []);
 
-  const watchProductOptions: WatchProductOption[] = useMemo(() => {
-    const byId = new Map<string, WatchProductOption>();
-    for (const product of allProducts) {
-      byId.set(product.id, {
-        productId: product.id,
-        productName: product.name,
-        brand: product.brand,
-      });
-    }
-    for (const group of watchFallbackGroups) {
-      if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
-        byId.set(group.productId, {
-          productId: group.productId,
-          productName: group.productName,
-          brand: group.brand,
-        });
-      }
-    }
-    return [...byId.values()].sort((a, b) =>
-      a.productName.localeCompare(b.productName, "da-DK"),
-    );
-  }, [allProducts, watchFallbackGroups]);
+  const watchProductOptions: WatchProductOption[] = useMemo(
+    () => buildMergedProductOptions(allProducts, watchFallbackGroups),
+    [allProducts, watchFallbackGroups],
+  );
 
   const isBootstrapping = !isBootstrapped && !syncStatusQuery.isError;
   const isSyncing = syncMutation.isPending;

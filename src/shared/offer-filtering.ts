@@ -66,7 +66,7 @@ export function matchesOfferSearch(
   return tokens.every((token) => haystack.includes(token));
 }
 
-/** Return true when a Price Verdict indicates a "great" or "good" historical deal. */
+/** Return true when a Price Verdict indicates a "great" or "good" historical Offer. */
 export function isGoodPriceVerdict(
   verdict: PriceVerdictDto | null | undefined,
 ): boolean {
@@ -179,7 +179,7 @@ function compareGroupsBySortMode(
 
 /** Group Offers by Product and compute bestOffer, alternatives, counts, verdict, and warning. */
 export function buildProductOfferGroups(
-  items: readonly GroupableOfferInput[],
+  entries: readonly GroupableOfferInput[],
 ): ProductOfferGroupDto[] {
   const groupsByProductId = new Map<
     string,
@@ -194,22 +194,22 @@ export function buildProductOfferGroups(
     }
   >();
 
-  for (const item of items) {
-    const dto = item.offer;
-    const groupKey = item.groupKey ?? dto.productId ?? `offer:${dto.id}`;
+  for (const entry of entries) {
+    const dto = entry.offer;
+    const groupKey = entry.groupKey ?? dto.productId ?? `offer:${dto.id}`;
     const existing = groupsByProductId.get(groupKey);
     if (existing) {
       existing.offers.push(dto);
     } else {
       groupsByProductId.set(groupKey, {
         productId: groupKey,
-        productName: item.productName ?? dto.productName ?? dto.title,
-        brand: item.brand !== undefined ? item.brand : dto.brand,
+        productName: entry.productName ?? dto.productName ?? dto.title,
+        brand: entry.brand !== undefined ? entry.brand : dto.brand,
         categoryId:
-          item.categoryId ?? dto.categoryId ?? "kolonial-og-konserves",
+          entry.categoryId ?? dto.categoryId ?? "kolonial-og-konserves",
         categoryName:
-          item.categoryName ?? dto.categoryName ?? "Kolonial & konserves",
-        categorySortOrder: item.categorySortOrder,
+          entry.categoryName ?? dto.categoryName ?? "Kolonial & konserves",
+        categorySortOrder: entry.categorySortOrder,
         offers: [dto],
       });
     }
@@ -272,7 +272,7 @@ export function filterAndSortProductGroups(
     return sortProductOfferGroups(groups, sortMode);
   }
 
-  const survivingItems: GroupableOfferInput[] = [];
+  const survivingEntries: GroupableOfferInput[] = [];
 
   for (const group of groups) {
     const groupOffers: OfferDto[] = [
@@ -309,7 +309,7 @@ export function filterAndSortProductGroups(
       if (goodOffersOnly && !isGoodPriceVerdict(offer.priceVerdict)) {
         continue;
       }
-      survivingItems.push({
+      survivingEntries.push({
         offer,
         categorySortOrder: group.categorySortOrder,
         groupKey: group.productId,
@@ -322,7 +322,7 @@ export function filterAndSortProductGroups(
   }
 
   return sortProductOfferGroups(
-    buildProductOfferGroups(survivingItems),
+    buildProductOfferGroups(survivingEntries),
     sortMode,
   );
 }
