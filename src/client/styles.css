@@ -996,6 +996,100 @@ body {
   color: var(--primary);
 }
 
+.toggle-with-tooltip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.info-tooltip-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.info-tooltip-trigger:hover,
+.info-tooltip-trigger:focus-visible,
+.info-tooltip-trigger[aria-expanded="true"] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.info-tooltip-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  width: min(280px, calc(100vw - 32px));
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
+  z-index: 40;
+}
+
+.info-tooltip-popover::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-top-color: var(--text);
+}
+
+.toggle-with-tooltip:hover .info-tooltip-popover,
+.info-tooltip-trigger:focus-visible + .info-tooltip-popover,
+.info-tooltip-popover.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+@media (max-width: 600px) {
+  .info-tooltip-popover {
+    left: 0;
+    width: min(280px, calc(100vw - 64px));
+    transform: translateY(4px);
+  }
+
+  .info-tooltip-popover::after {
+    left: 72px;
+    transform: none;
+  }
+
+  .toggle-with-tooltip:hover .info-tooltip-popover,
+  .info-tooltip-trigger:focus-visible + .info-tooltip-popover,
+  .info-tooltip-popover.is-open {
+    transform: translateY(0);
+  }
+}
+
 .offer-card-actions {
   display: flex;
   flex-wrap: wrap;

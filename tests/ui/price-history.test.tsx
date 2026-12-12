@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -421,8 +421,32 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     expect(screen.getByText(/\+18,2%.*median/i)).toBeInTheDocument();
     expect(screen.getByText(/For få prisdata/i)).toBeInTheDocument();
 
-    // Toggle "Kun gode tilbud"
+    // Toggle "Kun gode tilbud" and verify its explanatory tooltip
     const goodOffersToggle = screen.getByLabelText("Kun gode tilbud");
+    expect(goodOffersToggle).toHaveAccessibleDescription(
+      /under 12 mdr\. median.*mindst 3 målinger/i,
+    );
+
+    const tooltipTrigger = screen.getByRole("button", {
+      name: "Hvad betyder Kun gode tilbud?",
+    });
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      /under 12 mdr\. median.*mindst 3 målinger/i,
+    );
+    expect(tooltipTrigger).toHaveAttribute("aria-expanded", "false");
+
+    // Clicking the info trigger opens the tooltip without toggling the checkbox
+    await user.click(tooltipTrigger);
+    expect(tooltipTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(tooltip).toHaveClass("is-open");
+    expect(goodOffersToggle).not.toBeChecked();
+
+    // Pressing Escape dismisses the tooltip
+    await user.keyboard("{Escape}");
+    expect(tooltipTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(tooltip).not.toHaveClass("is-open");
+
     await user.click(goodOffersToggle);
 
     await waitFor(() => {
@@ -588,11 +612,12 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     await user.click(
       screen.getByRole("button", { name: /Prishistorik for Merrild Kaffe/i }),
     );
+    const merrildDialog = await screen.findByRole("dialog", {
+      name: /Merrild Kaffe/i,
+    });
+    expect(merrildDialog).toBeInTheDocument();
     expect(
-      await screen.findByRole("dialog", { name: /Merrild Kaffe/i }),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText(/mindst 3.*målinger/i),
+      await within(merrildDialog).findByText(/mindst 3.*målinger/i),
     ).toBeInTheDocument();
   });
 });
