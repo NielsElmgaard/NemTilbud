@@ -1,4 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type QueryClient,
+  QueryClientProvider,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { filterAndSortProductGroups } from "../shared/offer-filtering.js";
 import type {
   AliasRuleDto,
   AliasRulesResponse,
@@ -38,12 +52,16 @@ import {
 } from "./components/WatchesPanel.js";
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { formatSyncTimestamp } from "./format.js";
+import { createAppQueryClient, offersQueryKey } from "./query-client.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
+  queryClient?: QueryClient;
 }
 
 type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
+
+const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
 
 const EMPTY_WATCH_MATCHES: WatchMatchesResponse = {
   matches: [],
@@ -66,8 +84,38 @@ const EMPTY_SHOPPING_LIST: ShoppingListResponse = {
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
 
-export function App({ fetchImpl }: AppProps) {
+function buildOffersQueryUrl(params: {
+  window: ViewWindow;
+  chainIds: string[] | null;
+  includeNonFood: boolean;
+}): string {
+  const searchParams = new URLSearchParams();
+  searchParams.set("window", params.window);
+  searchParams.set(
+    "includeNonFood",
+    params.includeNonFood ? "true" : "false",
+  );
+  if (params.chainIds !== null) {
+    searchParams.set("chainIds", params.chainIds.join(","));
+  }
+  return `/api/offers?${searchParams.toString()}`;
+}
+
+export function App({ fetchImpl, queryClient }: AppProps) {
+  const [internalQueryClient] = useState(
+    () => queryClient ?? createAppQueryClient(),
+  );
+
+  return (
+    <QueryClientProvider client={internalQueryClient}>
+      <AppContent fetchImpl={fetchImpl} />
+    </QueryClientProvider>
+  );
+}
+
+function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const fetcher = fetchImpl ?? defaultFetch;
+  const queryClient = useQueryClient();
 
   const [chains, setChains] = useState<ChainDto[]>([]);
   const [categories, setCategories] = useState<CategoryDto[]>([]);
@@ -115,11 +163,10 @@ export function App({ fetchImpl }: AppProps) {
     null,
   );
 
-  const [groups, setGroups] = useState<ProductOfferGroupDto[]>([]);
   const [allProducts, setAllProducts] = useState<ProductSummaryDto[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
-  const [isInitialized, setIsInitialized] = useState<boolean>(false);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isBootstrapped, setIsBootstrapped] = useState<boolean>(false);
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
@@ -141,46 +188,52 @@ export function App({ fetchImpl }: AppProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasAutoCheckedRef = useRef(false);
+  const lastShoppingListKeyRef = useRef<string | null>(null);
 
-  const fetchOffers = useCallback(
-    async (params: {
-      window: ViewWindow;
-      chainIds: string[] | null;
-      categoryId: string;
-      q: string;
-      sort: OfferSortMode;
-      goodOffersOnly: boolean;
-      includeNonFood: boolean;
-    }) => {
-      const searchParams = new URLSearchParams();
-      searchParams.set("window", params.window);
-      searchParams.set(
-        "includeNonFood",
-        params.includeNonFood ? "true" : "false",
-      );
-      searchParams.set("sort", params.sort);
-      if (params.goodOffersOnly) {
-        searchParams.set("goodOffersOnly", "true");
-      }
-      if (params.chainIds !== null) {
-        searchParams.set("chainIds", params.chainIds.join(","));
-      }
-      if (params.categoryId) {
-        searchParams.set("categoryId", params.categoryId);
-      }
-      if (params.q.trim()) {
-        searchParams.set("q", params.q.trim());
-      }
-
-      const offersRes = await fetcher(`/api/offers?${searchParams.toString()}`);
+  const offersQuery = useQuery({
+    queryKey: offersQueryKey({
+      window: activeWindow,
+      chainIds: activeChainIds,
+      includeNonFood,
+    }),
+    queryFn: async ({ signal }) => {
+      const url = buildOffersQueryUrl({
+        window: activeWindow,
+        chainIds: activeChainIds,
+        includeNonFood,
+      });
+      const offersRes = await fetcher(url, { signal });
       if (!offersRes.ok) {
         throw new Error(`Kunne ikke hente tilbud (${offersRes.status})`);
       }
-
       const data = (await offersRes.json()) as Partial<OffersResponse>;
-      setGroups(Array.isArray(data.groups) ? data.groups : []);
+      return Array.isArray(data.groups) ? data.groups : EMPTY_GROUPS;
     },
-    [fetcher],
+    enabled: isBootstrapped,
+  });
+
+  const rawGroups = offersQuery.data ?? EMPTY_GROUPS;
+
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const deferredCategoryId = useDeferredValue(selectedCategoryId);
+  const deferredGoodOffersOnly = useDeferredValue(goodOffersOnly);
+  const deferredSortMode = useDeferredValue(sortMode);
+
+  const groups = useMemo(
+    () =>
+      filterAndSortProductGroups(rawGroups, {
+        q: deferredSearchQuery,
+        categoryId: deferredCategoryId,
+        goodOffersOnly: deferredGoodOffersOnly,
+        sort: deferredSortMode,
+      }),
+    [
+      rawGroups,
+      deferredSearchQuery,
+      deferredCategoryId,
+      deferredGoodOffersOnly,
+      deferredSortMode,
+    ],
   );
 
   const buildShoppingListQuery = useCallback(
@@ -281,13 +334,8 @@ export function App({ fetchImpl }: AppProps) {
   const triggerSync = useCallback(
     async (
       trigger: "manual" | "auto",
-      offerParams: {
-        window: ViewWindow;
+      params: {
         chainIds: string[] | null;
-        categoryId: string;
-        q: string;
-        sort: OfferSortMode;
-        goodOffersOnly: boolean;
         includeNonFood: boolean;
       },
     ) => {
@@ -306,12 +354,12 @@ export function App({ fetchImpl }: AppProps) {
 
         await Promise.all([
           fetchSyncStatus(),
-          fetchOffers(offerParams),
+          queryClient.invalidateQueries({ queryKey: ["offers"] }),
           fetchProducts({ ignoreNotFound: true }),
           fetchShoppingList(
             {
-              chainIds: offerParams.chainIds,
-              includeNonFood: offerParams.includeNonFood,
+              chainIds: params.chainIds,
+              includeNonFood: params.includeNonFood,
             },
             { ignoreNotFound: true },
           ),
@@ -329,11 +377,11 @@ export function App({ fetchImpl }: AppProps) {
     },
     [
       fetcher,
-      fetchOffers,
       fetchProducts,
       fetchShoppingList,
       fetchSyncStatus,
       fetchWatchMatches,
+      queryClient,
     ],
   );
 
@@ -342,7 +390,7 @@ export function App({ fetchImpl }: AppProps) {
     let cancelled = false;
 
     async function bootstrap() {
-      setIsLoading(true);
+      setIsBootstrapping(true);
       setErrorMessage(null);
       try {
         const [statusRes, chainsRes, categoriesRes, settingsRes] =
@@ -392,6 +440,10 @@ export function App({ fetchImpl }: AppProps) {
           loadedSettings?.tripPlanMaxChains ?? 2;
 
         if (!cancelled) {
+          lastShoppingListKeyRef.current = JSON.stringify({
+            chainIds: initialChainIds,
+            includeNonFood: initialIncludeNonFood,
+          });
           setSyncStatus(statusData);
           setChains(loadedChains);
           setCategories(loadedCategories);
@@ -406,18 +458,7 @@ export function App({ fetchImpl }: AppProps) {
           setTripPlanMaxChains(initialTripPlanMaxChains);
         }
 
-        const initialOfferParams = {
-          window: "current" as ViewWindow,
-          chainIds: initialChainIds,
-          categoryId: "",
-          q: "",
-          sort: "category" as OfferSortMode,
-          goodOffersOnly: false,
-          includeNonFood: initialIncludeNonFood,
-        };
-
         await Promise.all([
-          fetchOffers(initialOfferParams),
           fetchProducts({ ignoreNotFound: true }),
           fetchShoppingList(
             {
@@ -436,13 +477,16 @@ export function App({ fetchImpl }: AppProps) {
           statusData.isStale
         ) {
           hasAutoCheckedRef.current = true;
-          await triggerSync("auto", initialOfferParams);
+          await triggerSync("auto", {
+            chainIds: initialChainIds,
+            includeNonFood: initialIncludeNonFood,
+          });
         } else {
           hasAutoCheckedRef.current = true;
         }
 
         if (!cancelled) {
-          setIsInitialized(true);
+          setIsBootstrapped(true);
         }
       } catch (err) {
         if (!cancelled) {
@@ -454,7 +498,7 @@ export function App({ fetchImpl }: AppProps) {
         }
       } finally {
         if (!cancelled) {
-          setIsLoading(false);
+          setIsBootstrapping(false);
         }
       }
     }
@@ -466,7 +510,6 @@ export function App({ fetchImpl }: AppProps) {
     };
   }, [
     fetcher,
-    fetchOffers,
     fetchProducts,
     fetchShoppingList,
     fetchWatches,
@@ -474,63 +517,26 @@ export function App({ fetchImpl }: AppProps) {
     triggerSync,
   ]);
 
-  // Refetch offers whenever filters/sort/chains change after initial bootstrap
+  // Refetch Shopping List only when activeChainIds or includeNonFood change after bootstrap
   useEffect(() => {
-    if (!isInitialized) {
+    if (!isBootstrapped) {
       return;
     }
 
-    let cancelled = false;
-    async function reload() {
-      setIsLoading(true);
-      setErrorMessage(null);
-      try {
-        await Promise.all([
-          fetchOffers({
-            window: activeWindow,
-            chainIds: activeChainIds,
-            categoryId: selectedCategoryId,
-            q: searchQuery,
-            sort: sortMode,
-            goodOffersOnly,
-            includeNonFood,
-          }),
-          fetchShoppingList(
-            { chainIds: activeChainIds, includeNonFood },
-            { ignoreNotFound: true },
-          ),
-        ]);
-      } catch (err) {
-        if (!cancelled) {
-          setErrorMessage(
-            err instanceof Error
-              ? err.message
-              : "Kunne ikke hente tilbud.",
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      }
+    const nextKey = JSON.stringify({
+      chainIds: activeChainIds,
+      includeNonFood,
+    });
+    if (lastShoppingListKeyRef.current === nextKey) {
+      return;
     }
+    lastShoppingListKeyRef.current = nextKey;
 
-    void reload();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isInitialized,
-    activeWindow,
-    activeChainIds,
-    selectedCategoryId,
-    searchQuery,
-    sortMode,
-    goodOffersOnly,
-    includeNonFood,
-    fetchOffers,
-    fetchShoppingList,
-  ]);
+    void fetchShoppingList(
+      { chainIds: activeChainIds, includeNonFood },
+      { ignoreNotFound: true },
+    );
+  }, [isBootstrapped, activeChainIds, includeNonFood, fetchShoppingList]);
 
   const fetchTripPlan = useCallback(
     async (params: {
@@ -579,7 +585,7 @@ export function App({ fetchImpl }: AppProps) {
 
   // Optimize Trip Plan whenever the Indkøbsplan tab is active and inputs change
   useEffect(() => {
-    if (!isInitialized || activeTab !== "trip-plan") {
+    if (!isBootstrapped || activeTab !== "trip-plan") {
       return;
     }
     void fetchTripPlan({
@@ -589,7 +595,7 @@ export function App({ fetchImpl }: AppProps) {
       includeNonFood,
     });
   }, [
-    isInitialized,
+    isBootstrapped,
     activeTab,
     tripPlanEligibleChainIds,
     tripPlanMaxChains,
@@ -601,12 +607,7 @@ export function App({ fetchImpl }: AppProps) {
 
   const handleManualRefresh = () => {
     void triggerSync("manual", {
-      window: activeWindow,
       chainIds: activeChainIds,
-      categoryId: selectedCategoryId,
-      q: searchQuery,
-      sort: sortMode,
-      goodOffersOnly,
       includeNonFood,
     });
   };
@@ -1147,15 +1148,7 @@ export function App({ fetchImpl }: AppProps) {
 
   const reloadCurrentOffers = useCallback(async () => {
     await Promise.all([
-      fetchOffers({
-        window: activeWindow,
-        chainIds: activeChainIds,
-        categoryId: selectedCategoryId,
-        q: searchQuery,
-        sort: sortMode,
-        goodOffersOnly,
-        includeNonFood,
-      }),
+      queryClient.invalidateQueries({ queryKey: ["offers"] }),
       fetchProducts({ ignoreNotFound: true }),
       fetchShoppingList(
         { chainIds: activeChainIds, includeNonFood },
@@ -1163,16 +1156,11 @@ export function App({ fetchImpl }: AppProps) {
       ),
     ]);
   }, [
-    activeWindow,
     activeChainIds,
-    selectedCategoryId,
-    searchQuery,
-    sortMode,
-    goodOffersOnly,
     includeNonFood,
-    fetchOffers,
     fetchProducts,
     fetchShoppingList,
+    queryClient,
   ]);
 
   const handleConfirmMerge = async (targetProductId: string) => {
@@ -1347,7 +1335,7 @@ export function App({ fetchImpl }: AppProps) {
         categoryName: product.categoryName,
       });
     }
-    for (const group of groups) {
+    for (const group of rawGroups) {
       if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
         byId.set(group.productId, {
           productId: group.productId,
@@ -1359,7 +1347,7 @@ export function App({ fetchImpl }: AppProps) {
     return [...byId.values()].sort((a, b) =>
       a.productName.localeCompare(b.productName, "da-DK"),
     );
-  }, [allProducts, groups]);
+  }, [allProducts, rawGroups]);
 
   const watchProductOptions: WatchProductOption[] = useMemo(() => {
     const byId = new Map<string, WatchProductOption>();
@@ -1370,7 +1358,7 @@ export function App({ fetchImpl }: AppProps) {
         brand: product.brand,
       });
     }
-    for (const group of groups) {
+    for (const group of rawGroups) {
       if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
         byId.set(group.productId, {
           productId: group.productId,
@@ -1382,7 +1370,7 @@ export function App({ fetchImpl }: AppProps) {
     return [...byId.values()].sort((a, b) =>
       a.productName.localeCompare(b.productName, "da-DK"),
     );
-  }, [allProducts, groups]);
+  }, [allProducts, rawGroups]);
 
   const groupedByCategory = useMemo(() => {
     if (sortMode !== "category" || selectedCategoryId) {
@@ -1415,6 +1403,15 @@ export function App({ fetchImpl }: AppProps) {
     activeWindow === "upcoming"
       ? `Kommende tilbud (${groups.length})`
       : `Aktuelle tilbud (${groups.length})`;
+
+  const isLoading = isBootstrapping || offersQuery.isPending;
+  const displayedError =
+    errorMessage ??
+    (offersQuery.error instanceof Error
+      ? offersQuery.error.message
+      : offersQuery.error
+        ? "Kunne ikke hente tilbud."
+        : null);
 
   return (
     <div className="app-shell">
@@ -1462,9 +1459,9 @@ export function App({ fetchImpl }: AppProps) {
         </div>
       </header>
 
-      {errorMessage ? (
+      {displayedError ? (
         <div role="alert" className="alert-banner">
-          {errorMessage}
+          {displayedError}
         </div>
       ) : null}
 

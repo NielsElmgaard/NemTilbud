@@ -1,0 +1,328 @@
+import type {
+  OfferDto,
+  OfferSortMode,
+  PriceVerdictDto,
+  ProductOfferGroupDto,
+} from "./types.js";
+
+export interface GroupableOfferInput {
+  offer: OfferDto;
+  categorySortOrder: number;
+  groupKey?: string;
+  productName?: string;
+  brand?: string | null;
+  categoryId?: string;
+  categoryName?: string;
+}
+
+export interface ClientOfferFilters {
+  q?: string;
+  categoryId?: string;
+  goodOffersOnly?: boolean;
+  sort?: OfferSortMode;
+}
+
+function compareNullableAsc(a: number | null, b: number | null): number {
+  if (a === null && b === null) {
+    return 0;
+  }
+  if (a === null) {
+    return 1;
+  }
+  if (b === null) {
+    return -1;
+  }
+  return a - b;
+}
+
+/** Tokenize a free-text Offer search query into lowercased whitespace-delimited terms. */
+export function tokenizeSearchQuery(q?: string): string[] {
+  return (q ?? "")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** Return true when all search tokens appear across an Offer's searchable fields. */
+export function matchesOfferSearch(
+  offer: OfferDto,
+  tokens: readonly string[],
+): boolean {
+  if (tokens.length === 0) {
+    return true;
+  }
+  const haystack = [
+    offer.productName ?? "",
+    offer.brand ?? "",
+    offer.categoryName ?? "",
+    offer.title,
+    offer.description ?? "",
+    offer.chainName,
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  return tokens.every((token) => haystack.includes(token));
+}
+
+/** Return true when a Price Verdict indicates a "great" or "good" historical deal. */
+export function isGoodPriceVerdict(
+  verdict: PriceVerdictDto | null | undefined,
+): boolean {
+  return verdict?.status === "great" || verdict?.status === "good";
+}
+
+/** Rank competing Offers within a Product group to select the bestOffer first. */
+export function compareOffersForBest(a: OfferDto, b: OfferDto): number {
+  const minDiff = compareNullableAsc(a.unitPriceMin, b.unitPriceMin);
+  if (minDiff !== 0) {
+    return minDiff;
+  }
+  const maxDiff = compareNullableAsc(a.unitPriceMax, b.unitPriceMax);
+  if (maxDiff !== 0) {
+    return maxDiff;
+  }
+  const totalDiff = a.totalPrice - b.totalPrice;
+  if (totalDiff !== 0) {
+    return totalDiff;
+  }
+  const validDiff = a.validFrom.localeCompare(b.validFrom);
+  if (validDiff !== 0) {
+    return validDiff;
+  }
+  return a.chainName.localeCompare(b.chainName, "da-DK");
+}
+
+function compareGroupsBySortMode(
+  a: ProductOfferGroupDto,
+  b: ProductOfferGroupDto,
+  sortMode: OfferSortMode,
+): number {
+  const tieBreaker = () => {
+    const unitDiff = compareNullableAsc(
+      a.bestOffer.unitPriceMin,
+      b.bestOffer.unitPriceMin,
+    );
+    if (unitDiff !== 0) {
+      return unitDiff;
+    }
+    const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
+    if (totalDiff !== 0) {
+      return totalDiff;
+    }
+    return a.productName.localeCompare(b.productName, "da-DK");
+  };
+
+  switch (sortMode) {
+    case "price_verdict": {
+      const pctDiff = compareNullableAsc(
+        a.priceVerdict?.deltaPercent ?? null,
+        b.priceVerdict?.deltaPercent ?? null,
+      );
+      if (pctDiff !== 0) {
+        return pctDiff;
+      }
+      const absDiff = compareNullableAsc(
+        a.priceVerdict?.deltaAbsolute ?? null,
+        b.priceVerdict?.deltaAbsolute ?? null,
+      );
+      if (absDiff !== 0) {
+        return absDiff;
+      }
+      return tieBreaker();
+    }
+    case "unit_price": {
+      const minDiff = compareNullableAsc(
+        a.bestOffer.unitPriceMin,
+        b.bestOffer.unitPriceMin,
+      );
+      if (minDiff !== 0) {
+        return minDiff;
+      }
+      const maxDiff = compareNullableAsc(
+        a.bestOffer.unitPriceMax,
+        b.bestOffer.unitPriceMax,
+      );
+      if (maxDiff !== 0) {
+        return maxDiff;
+      }
+      const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
+      if (totalDiff !== 0) {
+        return totalDiff;
+      }
+      return tieBreaker();
+    }
+    case "total_price": {
+      const totalDiff = a.bestOffer.totalPrice - b.bestOffer.totalPrice;
+      if (totalDiff !== 0) {
+        return totalDiff;
+      }
+      const unitDiff = compareNullableAsc(
+        a.bestOffer.unitPriceMin,
+        b.bestOffer.unitPriceMin,
+      );
+      if (unitDiff !== 0) {
+        return unitDiff;
+      }
+      return tieBreaker();
+    }
+    case "category": {
+      const catDiff = a.categorySortOrder - b.categorySortOrder;
+      if (catDiff !== 0) {
+        return catDiff;
+      }
+      return tieBreaker();
+    }
+  }
+}
+
+/** Group Offers by Product and compute bestOffer, alternatives, counts, verdict, and warning. */
+export function buildProductOfferGroups(
+  items: readonly GroupableOfferInput[],
+): ProductOfferGroupDto[] {
+  const groupsByProductId = new Map<
+    string,
+    {
+      productId: string;
+      productName: string;
+      brand: string | null;
+      categoryId: string;
+      categoryName: string;
+      categorySortOrder: number;
+      offers: OfferDto[];
+    }
+  >();
+
+  for (const item of items) {
+    const dto = item.offer;
+    const groupKey = item.groupKey ?? dto.productId ?? `offer:${dto.id}`;
+    const existing = groupsByProductId.get(groupKey);
+    if (existing) {
+      existing.offers.push(dto);
+    } else {
+      groupsByProductId.set(groupKey, {
+        productId: groupKey,
+        productName: item.productName ?? dto.productName ?? dto.title,
+        brand: item.brand !== undefined ? item.brand : dto.brand,
+        categoryId:
+          item.categoryId ?? dto.categoryId ?? "kolonial-og-konserves",
+        categoryName:
+          item.categoryName ?? dto.categoryName ?? "Kolonial & konserves",
+        categorySortOrder: item.categorySortOrder,
+        offers: [dto],
+      });
+    }
+  }
+
+  const groups: ProductOfferGroupDto[] = [];
+  for (const group of groupsByProductId.values()) {
+    const sortedOffers = [...group.offers].sort(compareOffersForBest);
+    const bestOffer = sortedOffers[0];
+    if (!bestOffer) {
+      continue;
+    }
+    const distinctChains = new Set(sortedOffers.map((o) => o.chainId));
+    groups.push({
+      productId: group.productId,
+      productName: group.productName,
+      brand: group.brand,
+      categoryId: group.categoryId,
+      categoryName: group.categoryName,
+      categorySortOrder: group.categorySortOrder,
+      bestOffer,
+      alternativeOffers: sortedOffers.slice(1),
+      offerCount: sortedOffers.length,
+      chainCount: distinctChains.size,
+      priceVerdict: bestOffer.priceVerdict ?? null,
+      nextWeekWarning: bestOffer.nextWeekWarning ?? null,
+    });
+  }
+
+  return groups;
+}
+
+/** Sort ProductOfferGroupDto[] according to the active OfferSortMode. */
+export function sortProductOfferGroups(
+  groups: readonly ProductOfferGroupDto[],
+  sortMode: OfferSortMode = "category",
+): ProductOfferGroupDto[] {
+  return [...groups].sort((a, b) => compareGroupsBySortMode(a, b, sortMode));
+}
+
+/**
+ * Filter cached Product Offer groups by q, categoryId, and goodOffersOnly,
+ * recalculating each narrowed group's bestOffer, alternatives, counts,
+ * Price Verdict, and Next-Week Warning before sorting.
+ */
+export function filterAndSortProductGroups(
+  groups: readonly ProductOfferGroupDto[],
+  filters: ClientOfferFilters = {},
+): ProductOfferGroupDto[] {
+  const searchTokens = tokenizeSearchQuery(filters.q);
+  const categoryId = filters.categoryId?.trim() ?? "";
+  const goodOffersOnly = filters.goodOffersOnly ?? false;
+  const sortMode = filters.sort ?? "category";
+
+  if (
+    searchTokens.length === 0 &&
+    categoryId.length === 0 &&
+    !goodOffersOnly
+  ) {
+    return sortProductOfferGroups(groups, sortMode);
+  }
+
+  const survivingItems: GroupableOfferInput[] = [];
+
+  for (const group of groups) {
+    const groupOffers: OfferDto[] = [
+      group.bestOffer.priceVerdict === undefined &&
+      group.priceVerdict !== undefined
+        ? {
+            ...group.bestOffer,
+            priceVerdict: group.priceVerdict,
+            nextWeekWarning:
+              group.bestOffer.nextWeekWarning === undefined
+                ? group.nextWeekWarning
+                : group.bestOffer.nextWeekWarning,
+          }
+        : group.bestOffer.nextWeekWarning === undefined &&
+            group.nextWeekWarning !== undefined
+          ? {
+              ...group.bestOffer,
+              nextWeekWarning: group.nextWeekWarning,
+            }
+          : group.bestOffer,
+      ...group.alternativeOffers,
+    ];
+
+    for (const offer of groupOffers) {
+      if (categoryId.length > 0) {
+        const effectiveCategoryId = offer.categoryId ?? group.categoryId;
+        if (effectiveCategoryId !== categoryId) {
+          continue;
+        }
+      }
+      if (!matchesOfferSearch(offer, searchTokens)) {
+        continue;
+      }
+      if (goodOffersOnly && !isGoodPriceVerdict(offer.priceVerdict)) {
+        continue;
+      }
+      survivingItems.push({
+        offer,
+        categorySortOrder: group.categorySortOrder,
+        groupKey: group.productId,
+        productName: group.productName,
+        brand: group.brand,
+        categoryId: group.categoryId,
+        categoryName: group.categoryName,
+      });
+    }
+  }
+
+  return sortProductOfferGroups(
+    buildProductOfferGroups(survivingItems),
+    sortMode,
+  );
+}

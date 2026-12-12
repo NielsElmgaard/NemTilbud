@@ -378,33 +378,14 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
       if (url.startsWith("/api/settings")) return jsonResponse(defaultSettings);
       if (url.startsWith("/api/offers")) {
         offerRequests.push(url);
-        const parsed = new URL(url, "http://localhost");
-        const goodOnly = parsed.searchParams.get("goodOffersOnly") === "true";
-        const sort = parsed.searchParams.get("sort") ?? "category";
-        let groups = goodOnly
-          ? allGroups.filter(
-              (g) =>
-                g.priceVerdict?.status === "great" ||
-                g.priceVerdict?.status === "good",
-            )
-          : [...allGroups];
-
-        if (sort === "price_verdict") {
-          groups = [...groups].sort((a, b) => {
-            const da = a.priceVerdict?.deltaPercent ?? Infinity;
-            const db = b.priceVerdict?.deltaPercent ?? Infinity;
-            return da - db;
-          });
-        }
-
         const response: OffersResponse = {
-          groups,
+          groups: allGroups,
           meta: {
             window: "current",
-            sort: sort as OffersResponse["meta"]["sort"],
-            goodOffersOnly: goodOnly,
-            totalGroups: groups.length,
-            totalOffers: groups.length,
+            sort: "category",
+            goodOffersOnly: false,
+            totalGroups: allGroups.length,
+            totalOffers: allGroups.length,
           },
         };
         return jsonResponse(response);
@@ -416,6 +397,9 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
 
     // Cards display Price Verdict badges with +/- delta vs median & neutral insufficient-history state
     expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(offerRequests).toHaveLength(1);
+    });
     expect(screen.getByText(/-23,1%.*median/i)).toBeInTheDocument();
     expect(screen.getByText(/\+18,2%.*median/i)).toBeInTheDocument();
     expect(screen.getByText(/For få prisdata/i)).toBeInTheDocument();
@@ -449,15 +433,13 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     await user.click(goodOffersToggle);
 
     await waitFor(() => {
-      expect(
-        offerRequests.some((u) => u.includes("goodOffersOnly=true")),
-      ).toBe(true);
+      expect(screen.queryByText("Kohberg Rugbrød")).not.toBeInTheDocument();
+      expect(screen.queryByText("Merrild Kaffe")).not.toBeInTheDocument();
     });
     expect(screen.getByText("Lurpak Smør")).toBeInTheDocument();
-    expect(screen.queryByText("Kohberg Rugbrød")).not.toBeInTheDocument();
-    expect(screen.queryByText("Merrild Kaffe")).not.toBeInTheDocument();
+    expect(offerRequests).toHaveLength(1);
 
-    // Turn off "Kun gode tilbud" and sort by "Bedste prisvurdering"
+    // Turn off "Kun gode tilbud" and sort by "Bedste prisvurdering" client-side
     await user.click(goodOffersToggle);
     await user.selectOptions(
       screen.getByLabelText("Sortér efter"),
@@ -465,11 +447,16 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     );
 
     await waitFor(() => {
-      expect(
-        offerRequests.some((u) => u.includes("sort=price_verdict")),
-      ).toBe(true);
+      const headings = screen
+        .getAllByRole("heading", { level: 3 })
+        .map((el) => el.textContent);
+      expect(headings).toEqual([
+        "Lurpak Smør",
+        "Kohberg Rugbrød",
+        "Merrild Kaffe",
+      ]);
     });
-    expect(await screen.findByText("Merrild Kaffe")).toBeInTheDocument();
+    expect(offerRequests).toHaveLength(1);
   });
 
   it("opens Product detail modal showing interactive SVG Price History chart, 12-month median/min/max callouts, and Chain/date point details", async () => {
