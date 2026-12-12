@@ -53,13 +53,16 @@ import {
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { formatSyncTimestamp } from "./format.js";
 import { createAppQueryClient, offersQueryKey } from "./query-client.js";
+import {
+  type AppViewTab,
+  readOfferUrlState,
+  syncOfferUrlState,
+} from "./url-state.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
   queryClient?: QueryClient;
 }
-
-type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
 
 const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
 
@@ -127,15 +130,22 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [defaultTripPlanMaxChains, setDefaultTripPlanMaxChains] =
     useState<number>(2);
 
+  const [initialUrlState] = useState(readOfferUrlState);
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
-  const [activeWindow, setActiveWindow] = useState<ViewWindow>("current");
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [sortMode, setSortMode] = useState<OfferSortMode>("category");
-  const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(false);
+  const [activeWindow, setActiveWindow] = useState<ViewWindow>(
+    initialUrlState.window,
+  );
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
+    initialUrlState.categoryId,
+  );
+  const [searchQuery, setSearchQuery] = useState<string>(initialUrlState.q);
+  const [sortMode, setSortMode] = useState<OfferSortMode>(initialUrlState.sort);
+  const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(
+    initialUrlState.goodOffersOnly,
+  );
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<AppViewTab>("offers");
+  const [activeTab, setActiveTab] = useState<AppViewTab>(initialUrlState.tab);
   const [shoppingList, setShoppingList] =
     useState<ShoppingListResponse>(EMPTY_SHOPPING_LIST);
   const [addingOfferId, setAddingOfferId] = useState<string | null>(null);
@@ -189,6 +199,24 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   const hasAutoCheckedRef = useRef(false);
   const lastShoppingListKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    syncOfferUrlState({
+      tab: activeTab,
+      window: activeWindow,
+      q: searchQuery,
+      categoryId: selectedCategoryId,
+      goodOffersOnly,
+      sort: sortMode,
+    });
+  }, [
+    activeTab,
+    activeWindow,
+    searchQuery,
+    selectedCategoryId,
+    goodOffersOnly,
+    sortMode,
+  ]);
 
   const offersQuery = useQuery({
     queryKey: offersQueryKey({
