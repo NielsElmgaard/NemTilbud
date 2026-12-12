@@ -1,7 +1,11 @@
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   CategoryDto,
   OfferSortMode,
 } from "../../shared/types.js";
+
+export const GOOD_OFFERS_TOOLTIP_TEXT =
+  "Viser kun tilbud med enhedspris under 12 mdr. median (Godt eller Skarpt tilbud). Kræver mindst 3 målinger de seneste 12 mdr.";
 
 export type ViewWindow = "current" | "upcoming";
 
@@ -36,6 +40,38 @@ export function FilterToolbar({
   includeNonFood,
   onIncludeNonFoodChange,
 }: FilterToolbarProps) {
+  const goodOffersTooltipId = useId();
+  const [isGoodOffersTooltipOpen, setIsGoodOffersTooltipOpen] = useState(false);
+  const goodOffersTooltipRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isGoodOffersTooltipOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        goodOffersTooltipRef.current &&
+        !goodOffersTooltipRef.current.contains(event.target as Node)
+      ) {
+        setIsGoodOffersTooltipOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsGoodOffersTooltipOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isGoodOffersTooltipOpen]);
+
   return (
     <div className="filters-panel">
       <div className="filters-row">
@@ -107,14 +143,34 @@ export function FilterToolbar({
           </select>
         </label>
 
-        <label className="toggle-label toggle-good-offers">
-          <input
-            type="checkbox"
-            checked={goodOffersOnly}
-            onChange={(event) => onGoodOffersOnlyChange(event.target.checked)}
-          />
-          Kun gode tilbud
-        </label>
+        <div className="toggle-with-tooltip" ref={goodOffersTooltipRef}>
+          <label className="toggle-label toggle-good-offers">
+            <input
+              type="checkbox"
+              checked={goodOffersOnly}
+              aria-describedby={goodOffersTooltipId}
+              onChange={(event) => onGoodOffersOnlyChange(event.target.checked)}
+            />
+            Kun gode tilbud
+          </label>
+          <button
+            type="button"
+            className="info-tooltip-trigger"
+            aria-label="Hvad betyder Kun gode tilbud?"
+            aria-describedby={goodOffersTooltipId}
+            aria-expanded={isGoodOffersTooltipOpen}
+            onClick={() => setIsGoodOffersTooltipOpen((prev) => !prev)}
+          >
+            i
+          </button>
+          <span
+            id={goodOffersTooltipId}
+            role="tooltip"
+            className={`info-tooltip-popover${isGoodOffersTooltipOpen ? " is-open" : ""}`}
+          >
+            {GOOD_OFFERS_TOOLTIP_TEXT}
+          </span>
+        </div>
 
         <label className="toggle-label">
           <input
