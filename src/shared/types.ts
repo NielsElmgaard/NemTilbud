@@ -179,7 +179,6 @@ export interface ProductOfferGroupDto {
 
 export interface OffersResponse {
   groups: ProductOfferGroupDto[];
-  offers: OfferDto[];
   meta: {
     window: OfferWindow;
     sort: OfferSortMode;

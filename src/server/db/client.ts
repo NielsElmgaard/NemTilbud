@@ -267,6 +267,7 @@ export function createDatabase(dbPath: string): AppDatabase {
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
+    CREATE INDEX IF NOT EXISTS offers_product_valid_to_idx ON offers(product_id, valid_to);
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
   `);
 

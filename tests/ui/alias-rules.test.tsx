@@ -236,10 +236,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         const response: OffersResponse = {
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [
-            g.bestOffer,
-            ...g.alternativeOffers,
-          ]),
           meta: {
             window: "current",
             sort: "category",
@@ -541,7 +537,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
           meta: {
             window: "current",
             sort: "category",
@@ -667,7 +662,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
           meta: {
             window: "current",
             sort: "category",
@@ -791,7 +785,6 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       if (url.startsWith("/api/offers")) {
         return jsonResponse({
           groups: groupsState,
-          offers: groupsState.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
           meta: {
             window: "current",
             sort: "category",
@@ -860,5 +853,316 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
         },
       ]);
     });
+  });
+
+  it("loads GET /api/products lazily only when Alias Rule correction controls are opened and caches subsequent openings", async () => {
+    const user = userEvent.setup();
+    const productRequests: string[] = [];
+
+    const oatlyOffer = makeOffer({
+      id: "netto-oatly",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Oatly iKaffe",
+      totalPrice: 15,
+      productId: "prod:oatly-ikaffe",
+      productName: "Oatly iKaffe",
+      brand: "Oatly",
+      categoryId: "maelk-og-mejeri",
+      categoryName: "Mælk & mejeri",
+    });
+
+    const havreOffer = makeOffer({
+      id: "rema-havre",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Havredrik Barista",
+      totalPrice: 12,
+      productId: "prod:havredrik-barista",
+      productName: "Havredrik Barista",
+      categoryId: "maelk-og-mejeri",
+      categoryName: "Mælk & mejeri",
+    });
+
+    const groupsState: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:oatly-ikaffe",
+        productName: "Oatly iKaffe",
+        brand: "Oatly",
+        categoryId: "maelk-og-mejeri",
+        categoryName: "Mælk & mejeri",
+        categorySortOrder: 6,
+        bestOffer: oatlyOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+      {
+        productId: "prod:havredrik-barista",
+        productName: "Havredrik Barista",
+        brand: null,
+        categoryId: "maelk-og-mejeri",
+        categoryName: "Mælk & mejeri",
+        categorySortOrder: 6,
+        bestOffer: havreOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settingsFixture);
+      if (url.startsWith("/api/products")) {
+        productRequests.push(url);
+        return jsonResponse({
+          products: [
+            {
+              id: "prod:oatly-ikaffe",
+              name: "Oatly iKaffe",
+              brand: "Oatly",
+              categoryId: "maelk-og-mejeri",
+              categoryName: "Mælk & mejeri",
+              standardUnit: "l",
+            },
+            {
+              id: "prod:havredrik-barista",
+              name: "Havredrik Barista",
+              brand: null,
+              categoryId: "maelk-og-mejeri",
+              categoryName: "Mælk & mejeri",
+              standardUnit: "l",
+            },
+            {
+              id: "prod:arla-letmaelk",
+              name: "Arla Letmælk",
+              brand: "Arla",
+              categoryId: "maelk-og-mejeri",
+              categoryName: "Mælk & mejeri",
+              standardUnit: "l",
+            },
+          ],
+        });
+      }
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: groupsState,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsState.length,
+            totalOffers: 2,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Oatly iKaffe")).toBeInTheDocument();
+    // Initial load must NOT request GET /api/products
+    expect(productRequests).toHaveLength(0);
+
+    // Open Alias Rule correction controls on Oatly card -> triggers GET /api/products once
+    const oatlyCard = screen.getByText("Oatly iKaffe").closest("article")!;
+    await user.click(within(oatlyCard).getByRole("button", { name: "Ret match" }));
+
+    await waitFor(() => {
+      expect(productRequests).toHaveLength(1);
+    });
+    const targetSelect = within(oatlyCard).getByLabelText("Flyt tilbud til produkt");
+    expect(
+      await within(targetSelect).findByRole("option", {
+        name: /Arla Letmælk/,
+      }),
+    ).toBeInTheDocument();
+
+    // Close and open correction controls on another card -> served from cache (still 1 request)
+    await user.click(within(oatlyCard).getByRole("button", { name: "Luk ret match" }));
+    const havreCard = screen.getByText("Havredrik Barista").closest("article")!;
+    await user.click(within(havreCard).getByRole("button", { name: "Ret match" }));
+
+    const havreTargetSelect = within(havreCard).getByLabelText("Flyt tilbud til produkt");
+    expect(
+      within(havreTargetSelect).getByRole("option", { name: /Arla Letmælk/ }),
+    ).toBeInTheDocument();
+    expect(productRequests).toHaveLength(1);
+  });
+
+  it("lazily mounts correction controls only on the opened card, excludes self from target products, and unmounts cleanly on close or merge", async () => {
+    const user = userEvent.setup();
+
+    const milkOffer = makeOffer({
+      id: "rema-maelk",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Økologisk Sødmælk",
+      totalPrice: 12,
+      productId: "prod:soedmaelk",
+      productName: "Økologisk Sødmælk",
+      categoryId: "maelk-og-mejeri",
+      categoryName: "Mælk & mejeri",
+    });
+
+    const cheeseOffer = makeOffer({
+      id: "netto-ost",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Danbo Mellemlagret",
+      totalPrice: 35,
+      productId: "prod:danbo",
+      productName: "Danbo Mellemlagret",
+      categoryId: "ost",
+      categoryName: "Ost",
+    });
+
+    const groupsState: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:soedmaelk",
+        productName: "Økologisk Sødmælk",
+        brand: null,
+        categoryId: "maelk-og-mejeri",
+        categoryName: "Mælk & mejeri",
+        categorySortOrder: 6,
+        bestOffer: milkOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+      {
+        productId: "prod:danbo",
+        productName: "Danbo Mellemlagret",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: cheeseOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settingsFixture);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: groupsState,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsState.length,
+            totalOffers: groupsState.length,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Økologisk Sødmælk")).toBeInTheDocument();
+    expect(screen.getByText("Danbo Mellemlagret")).toBeInTheDocument();
+
+    // Closed cards must not mount any correction form controls
+    expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Flyt tilbud til produkt"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Gem kategori" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Flyt tilbud" }),
+    ).not.toBeInTheDocument();
+
+    const milkCard = screen.getByText("Økologisk Sødmælk").closest("article")!;
+    const cheeseCard = screen
+      .getByText("Danbo Mellemlagret")
+      .closest("article")!;
+
+    const milkToggle = within(milkCard).getByRole("button", {
+      name: "Ret match",
+    });
+    const cheeseToggle = within(cheeseCard).getByRole("button", {
+      name: "Ret match",
+    });
+    expect(milkToggle).toHaveAttribute("aria-expanded", "false");
+    expect(cheeseToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Open corrections only on milkCard
+    await user.click(milkToggle);
+    expect(milkToggle).toHaveAttribute("aria-expanded", "true");
+    expect(cheeseToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Correction editor mounted only inside milkCard, excluding self from target products
+    expect(within(milkCard).getByLabelText("Ny kategori")).toHaveValue(
+      "maelk-og-mejeri",
+    );
+    const targetProductSelect = within(milkCard).getByLabelText(
+      "Flyt tilbud til produkt",
+    );
+    expect(
+      within(targetProductSelect).queryByRole("option", {
+        name: /Økologisk Sødmælk/,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(targetProductSelect).getByRole("option", {
+        name: /Danbo Mellemlagret/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(cheeseCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+
+    // Modify category without saving, then close -> unmounts cleanly
+    await user.selectOptions(
+      within(milkCard).getByLabelText("Ny kategori"),
+      "ost",
+    );
+    await user.click(
+      within(milkCard).getByRole("button", { name: "Luk ret match" }),
+    );
+    expect(
+      within(milkCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(milkCard).getByRole("button", { name: "Ret match" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    // Reopening starts fresh at the card's current category
+    await user.click(
+      within(milkCard).getByRole("button", { name: "Ret match" }),
+    );
+    expect(within(milkCard).getByLabelText("Ny kategori")).toHaveValue(
+      "maelk-og-mejeri",
+    );
+
+    // Starting and cancelling a merge closes the correction editor cleanly
+    await user.click(
+      within(milkCard).getByRole("button", { name: "Sammensmelt" }),
+    );
+    expect(
+      within(milkCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+    await user.click(within(milkCard).getByRole("button", { name: "Annuller" }));
+    expect(
+      within(milkCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(milkCard).getByRole("button", { name: "Ret match" }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 });

@@ -14,6 +14,7 @@ import {
   DeterministicOfferClassifier,
   type OfferClassifier,
 } from "../../src/server/matching/offer-classifier.js";
+import type { OffersResponse } from "../../src/shared/types.js";
 
 function createFakeDataSource(
   circularsByChain: Record<string, ExternalCircular[]>,
@@ -443,19 +444,13 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     const offersRes = await app.request("/api/offers");
     expect(offersRes.status).toBe(200);
-    const body = (await offersRes.json()) as {
-      offers: Array<{
-        externalId: string;
-        totalPrice: number;
-        unitPriceMin: number | null;
-        unitPriceMax: number | null;
-        standardUnit: string | null;
-        minBuyQuantity: number;
-        packSizeDisplay: string | null;
-      }>;
-    };
+    const body = (await offersRes.json()) as OffersResponse;
+    const allOffers = body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
 
-    const byExtId = new Map(body.offers.map((o) => [o.externalId, o]));
+    const byExtId = new Map(allOffers.map((o) => [o.externalId, o]));
 
     expect(byExtId.get("multipack-explicit")).toMatchObject({
       unitPriceMin: 8.21,
@@ -1198,17 +1193,13 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     await app.request("/api/sync", { method: "POST" });
     const res = await app.request("/api/offers");
-    const body = (await res.json()) as {
-      offers: Array<{
-        externalId: string;
-        unitPriceMin: number | null;
-        unitPriceMax: number | null;
-        standardUnit: string | null;
-        minBuyQuantity: number;
-      }>;
-    };
+    const body = (await res.json()) as OffersResponse;
+    const allOffers = body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
 
-    const cola = body.offers.find((o) => o.externalId === "cola-2x15l");
+    const cola = allOffers.find((o) => o.externalId === "cola-2x15l");
     expect(cola).toMatchObject({
       unitPriceMin: 10,
       unitPriceMax: 10,
@@ -1216,7 +1207,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       minBuyQuantity: 2,
     });
 
-    const pepsi = body.offers.find((o) => o.externalId === "pepsi-2-for-6pack");
+    const pepsi = allOffers.find((o) => o.externalId === "pepsi-2-for-6pack");
     expect(pepsi).toMatchObject({
       unitPriceMin: 12.63,
       unitPriceMax: 12.63,
@@ -1359,17 +1350,13 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     await app.request("/api/sync", { method: "POST" });
     const res = await app.request("/api/offers");
-    const body = (await res.json()) as {
-      offers: Array<{
-        externalId: string;
-        unitPriceMin: number | null;
-        unitPriceMax: number | null;
-        standardUnit: string | null;
-        packSizeDisplay: string | null;
-      }>;
-    };
+    const body = (await res.json()) as OffersResponse;
+    const allOffers = body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
 
-    const byExtId = new Map(body.offers.map((o) => [o.externalId, o]));
+    const byExtId = new Map(allOffers.map((o) => [o.externalId, o]));
 
     expect(byExtId.get("rema-mikrotabs")).toMatchObject({
       unitPriceMin: 0.5,
@@ -1411,6 +1398,287 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       standardUnit: "stk",
       packSizeDisplay: "1 stk.",
     });
+
+    db.close();
+  });
+
+  it("recalculates narrowed Product groups (bestOffer, alternatives, counts, Price Verdict, Next-Week Warning) across GET /api/offers filters", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+
+    const makeCircular = (
+      chainExternalId: string,
+      externalId: string,
+      label: string,
+      validFrom: string,
+      validTo: string,
+      offerCount: number,
+    ): ExternalCircular => ({
+      source: "fake",
+      externalId,
+      chainExternalId,
+      label,
+      validFrom,
+      validTo,
+      publishedAt: validFrom,
+      isNonFood: false,
+      offerCount,
+      rawSnapshot: {},
+    });
+
+    const makeExternalOffer = (
+      chainExternalId: string,
+      circularExternalId: string,
+      externalId: string,
+      title: string,
+      description: string,
+      totalPrice: number,
+      validFrom: string,
+      validTo: string,
+      grams: number,
+    ): ExternalOffer => ({
+      source: "fake",
+      externalId,
+      circularExternalId,
+      chainExternalId,
+      title,
+      description,
+      totalPrice,
+      prePrice: null,
+      currency: "DKK",
+      imageUrl: null,
+      validFrom,
+      validTo,
+      publishedAt: validFrom,
+      circularPage: 1,
+      rawQuantity: {
+        unitSymbol: "g",
+        siUnitSymbol: "kg",
+        siFactor: 0.001,
+        sizeFrom: grams,
+        sizeTo: grams,
+        piecesFrom: 1,
+        piecesTo: 1,
+        piecesMin: null,
+        piecesMax: null,
+      },
+      rawSnapshot: {},
+    });
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            makeCircular("rema-1000", "rema-w45", "Uge 45", "2026-11-02T00:00:00.000Z", "2026-11-08T23:59:59.000Z", 1),
+            makeCircular("rema-1000", "rema-w46", "Uge 46", "2026-11-09T00:00:00.000Z", "2026-11-15T23:59:59.000Z", 1),
+            makeCircular("rema-1000", "rema-w47", "Uge 47", "2026-11-16T00:00:00.000Z", "2026-11-22T23:59:59.000Z", 1),
+            makeCircular("rema-1000", "rema-w49", "Uge 49", "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", 2),
+          ],
+          netto: [
+            makeCircular("netto", "netto-w49", "Uge 49", "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", 1),
+            makeCircular("netto", "netto-w50", "Uge 50", "2026-12-06T00:00:00.000Z", "2026-12-12T23:59:59.000Z", 1),
+          ],
+        },
+        {
+          "rema-w45": [
+            makeExternalOffer("rema-1000", "rema-w45", "hist-1", "Lurpak Smør", "200 g", 12, "2026-11-02T00:00:00.000Z", "2026-11-08T23:59:59.000Z", 200),
+          ],
+          "rema-w46": [
+            makeExternalOffer("rema-1000", "rema-w46", "hist-2", "Lurpak Smør", "200 g", 14, "2026-11-09T00:00:00.000Z", "2026-11-15T23:59:59.000Z", 200),
+          ],
+          "rema-w47": [
+            makeExternalOffer("rema-1000", "rema-w47", "hist-3", "Lurpak Smør", "200 g", 16, "2026-11-16T00:00:00.000Z", "2026-11-22T23:59:59.000Z", 200),
+          ],
+          "rema-w49": [
+            makeExternalOffer("rema-1000", "rema-w49", "rema-lurpak-cur", "Lurpak Smør", "200 g", 15, "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", 200),
+            makeExternalOffer("rema-1000", "rema-w49", "rema-oats-cur", "OTA Solgryn Havregryn", "1000 g", 12, "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", 1000),
+          ],
+          "netto-w49": [
+            makeExternalOffer("netto", "netto-w49", "netto-lurpak-cur", "Lurpak Smør", "250 g", 12.5, "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", 250),
+          ],
+          "netto-w50": [
+            makeExternalOffer("netto", "netto-w50", "netto-lurpak-next", "Lurpak Smør", "250 g", 13.75, "2026-12-06T00:00:00.000Z", "2026-12-12T23:59:59.000Z", 250),
+          ],
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+
+    // Unfiltered current offers: Netto Lurpak is 50 kr/kg (great, no warning since next week is 55 kr/kg),
+    // REMA 1000 Lurpak is 75 kr/kg (high, has exact-product warning for Netto next week at 55 kr/kg).
+    const baseBody = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false")
+    ).json()) as OffersResponse;
+
+    const lurpakGroup = baseBody.groups.find((g) => g.productName === "Lurpak Smør");
+    expect(lurpakGroup).toBeDefined();
+    expect(lurpakGroup?.bestOffer.chainId).toBe("netto");
+    expect(lurpakGroup?.alternativeOffers).toHaveLength(1);
+    expect(lurpakGroup?.offerCount).toBe(2);
+    expect(lurpakGroup?.chainCount).toBe(2);
+    expect(lurpakGroup?.priceVerdict?.status).toBe("great");
+    expect(lurpakGroup?.nextWeekWarning).toBeNull();
+
+    // Narrow by q="rema": server must promote REMA Lurpak to bestOffer
+    // and surface its high verdict + Next-Week Warning!
+    const serverFilteredByQ = (await (
+      await app.request("/api/offers?window=current&includeNonFood=false&q=rema")
+    ).json()) as OffersResponse;
+
+    expect(serverFilteredByQ.meta.totalOffers).toBe(2);
+    const narrowedLurpak = serverFilteredByQ.groups.find(
+      (g) => g.productName === "Lurpak Smør",
+    );
+    expect(narrowedLurpak?.bestOffer.chainId).toBe("rema-1000");
+    expect(narrowedLurpak?.alternativeOffers).toEqual([]);
+    expect(narrowedLurpak?.offerCount).toBe(1);
+    expect(narrowedLurpak?.chainCount).toBe(1);
+    expect(narrowedLurpak?.priceVerdict?.status).toBe("high");
+    expect(narrowedLurpak?.nextWeekWarning?.upcomingChainId).toBe("netto");
+
+    // Narrow by goodOffersOnly + sort by price_verdict
+    const serverGood = (await (
+      await app.request(
+        "/api/offers?window=current&includeNonFood=false&goodOffersOnly=true&sort=price_verdict",
+      )
+    ).json()) as OffersResponse;
+    const goodLurpak = serverGood.groups.find(
+      (g) => g.productName === "Lurpak Smør",
+    );
+    expect(goodLurpak?.offerCount).toBe(1);
+    expect(goodLurpak?.bestOffer.chainId).toBe("netto");
+    expect(goodLurpak?.priceVerdict?.status).toBe("great");
+    expect(serverGood.meta.totalOffers).toBe(
+      serverGood.groups.reduce((sum, g) => sum + g.offerCount, 0),
+    );
+
+    // Filter by categoryId across sort modes
+    for (const sort of ["category", "unit_price", "total_price", "price_verdict"] as const) {
+      const serverSorted = (await (
+        await app.request(
+          `/api/offers?window=current&includeNonFood=false&categoryId=smoer-og-blandingsprodukter&sort=${sort}`,
+        )
+      ).json()) as OffersResponse;
+      expect(serverSorted.groups).toHaveLength(1);
+      expect(serverSorted.groups[0]?.productName).toBe("Lurpak Smør");
+      expect(serverSorted.groups[0]?.offerCount).toBe(2);
+      expect(serverSorted.meta.totalOffers).toBe(2);
+    }
+
+    db.close();
+  });
+
+  it("filters GET /api/offers by resolved categoryId when offers.category_id is NULL and falls back to products.category_id or default category", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-w49-cat-fallback",
+              chainExternalId: "rema-1000",
+              label: "Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 2,
+              rawSnapshot: {},
+            },
+          ],
+        },
+        {
+          "rema-w49-cat-fallback": [
+            {
+              source: "fake",
+              externalId: "rema-lurpak-null-cat",
+              circularExternalId: "rema-w49-cat-fallback",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør",
+              description: "200 g",
+              totalPrice: 12,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: {},
+            },
+            {
+              source: "fake",
+              externalId: "rema-unlinked-null-cat",
+              circularExternalId: "rema-w49-cat-fallback",
+              chainExternalId: "rema-1000",
+              title: "Ukendt specialvare",
+              description: "1 stk",
+              totalPrice: 20,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 2,
+              rawQuantity: null,
+              rawSnapshot: {},
+            },
+          ],
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+
+    // Simulate offers.category_id being NULL while product keeps its category_id,
+    // plus an unlinked offer with NULL product_id and NULL category_id.
+    db.sqlite
+      .prepare("UPDATE offers SET category_id = NULL WHERE external_id = ?")
+      .run("rema-lurpak-null-cat");
+    db.sqlite
+      .prepare(
+        "UPDATE offers SET category_id = NULL, product_id = NULL WHERE external_id = ?",
+      )
+      .run("rema-unlinked-null-cat");
+
+    const butterRes = await app.request(
+      "/api/offers?window=current&categoryId=smoer-og-blandingsprodukter",
+    );
+    expect(butterRes.status).toBe(200);
+    const butterBody = (await butterRes.json()) as OffersResponse;
+    expect(butterBody.groups).toHaveLength(1);
+    expect(butterBody.groups[0]).toMatchObject({
+      productName: "Lurpak Smør",
+      categoryId: "smoer-og-blandingsprodukter",
+      categoryName: "Smør & blandingsprodukter",
+      offerCount: 1,
+    });
+    expect(butterBody.meta.totalGroups).toBe(1);
+    expect(butterBody.meta.totalOffers).toBe(1);
+
+    const kolonialRes = await app.request(
+      "/api/offers?window=current&categoryId=kolonial-og-konserves",
+    );
+    expect(kolonialRes.status).toBe(200);
+    const kolonialBody = (await kolonialRes.json()) as OffersResponse;
+    expect(kolonialBody.groups).toHaveLength(1);
+    expect(kolonialBody.groups[0]).toMatchObject({
+      productName: "Ukendt specialvare",
+      categoryId: "kolonial-og-konserves",
+      offerCount: 1,
+    });
+    expect(kolonialBody.meta.totalGroups).toBe(1);
+    expect(kolonialBody.meta.totalOffers).toBe(1);
 
     db.close();
   });

@@ -7,8 +7,10 @@ import type {
   AppSettingsDto,
   CategoryDto,
   ChainDto,
+  NextWeekWarningDto,
   OfferDto,
   OffersResponse,
+  PriceVerdictDto,
   ProductOfferGroupDto,
   SyncStatusResponse,
 } from "../../src/shared/types.js";
@@ -311,7 +313,6 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
       if (url.startsWith("/api/offers")) {
         const response: OffersResponse = {
           groups: currentGroups,
-          offers: [avocadoMultiBuy, kohbergRange, lurpakNetto, lurpakRema],
           meta: {
             window: "current",
             sort: "category",
@@ -405,7 +406,6 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
         );
         return jsonResponse({
           groups: filteredGroups,
-          offers: filteredGroups.map((g) => g.bestOffer),
           meta: {
             window: "current",
             sort: "category",
@@ -448,7 +448,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     });
   });
 
-  it("switches between Denne uge and Næste uge and applies category, search, and sort controls", async () => {
+  it("fetches initial Offers and Shopping List once, caches window switches, and applies category, search, and sort controls client-side without extra requests", async () => {
     const user = userEvent.setup();
     const settings: AppSettingsDto = {
       defaultChainIds: ["rema-1000", "netto", "lidl"],
@@ -459,6 +459,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     };
 
     const offerRequests: string[] = [];
+    const shoppingListRequests: string[] = [];
 
     const stubFetch: typeof fetch = async (input) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -466,6 +467,20 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
       if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
       if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
       if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/shopping-list")) {
+        shoppingListRequests.push(url);
+        return jsonResponse({
+          entries: [],
+          summary: {
+            totalEntries: 0,
+            uncheckedEntries: 0,
+            checkedEntries: 0,
+            offerEntries: 0,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        });
+      }
       if (url.startsWith("/api/offers")) {
         offerRequests.push(url);
         const parsed = new URL(url, "http://localhost");
@@ -473,12 +488,11 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
         const groups = win === "upcoming" ? upcomingGroups : currentGroups;
         return jsonResponse({
           groups,
-          offers: groups.map((g) => g.bestOffer),
           meta: {
             window: win === "upcoming" ? "upcoming" : "current",
             sort: "category",
             totalGroups: groups.length,
-            totalOffers: groups.length,
+            totalOffers: groups.reduce((sum, g) => sum + g.offerCount, 0),
           },
         } satisfies OffersResponse);
       }
@@ -488,34 +502,431 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     render(<App fetchImpl={stubFetch} />);
     expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
 
-    // Switch to "Næste uge"
-    await user.click(screen.getByRole("button", { name: "Næste uge" }));
-    expect(await screen.findByText("Kærgården")).toBeInTheDocument();
-    expect(offerRequests.some((u) => u.includes("window=upcoming"))).toBe(true);
+    // Wait for initial bootstrap to settle and verify no double-fetch on initial mount
+    await waitFor(() => {
+      expect(offerRequests).toHaveLength(1);
+      expect(shoppingListRequests).toHaveLength(1);
+    });
+    expect(offerRequests[0]).not.toMatch(/[?&](q|categoryId|goodOffersOnly|sort)=/);
 
-    // Filter by category
+    const countAfterInit = offerRequests.length;
+
+    // Filter by category client-side -> ZERO extra requests
     await user.selectOptions(
       screen.getByLabelText("Kategori"),
       "smoer-og-blandingsprodukter",
     );
     await waitFor(() => {
+      expect(screen.queryByText("Avocado")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Lurpak Smør")).toBeInTheDocument();
+    expect(screen.queryByText("Kohberg Velsmag")).not.toBeInTheDocument();
+    expect(offerRequests).toHaveLength(countAfterInit);
+    expect(shoppingListRequests).toHaveLength(1);
+
+    // Reset category and change sort order to lowest Unit Price -> ZERO extra requests
+    await user.selectOptions(screen.getByLabelText("Kategori"), "");
+    await user.selectOptions(screen.getByLabelText("Sortér efter"), "unit_price");
+    await waitFor(() => {
+      const headings = screen
+        .getAllByRole("heading", { level: 3 })
+        .map((el) => el.textContent);
+      // Avocado (10 kr/stk), Kohberg (16.67 kr/kg), Lurpak (54 kr/kg), Diverse julepynt (null)
+      expect(headings).toEqual([
+        "Avocado",
+        "Kohberg Velsmag",
+        "Lurpak Smør",
+        "Diverse julepynt",
+      ]);
+    });
+    expect(offerRequests).toHaveLength(countAfterInit);
+    expect(shoppingListRequests).toHaveLength(1);
+
+    // Search "rema" narrows Lurpak Smør to REMA 1000 (60,00 kr/kg) and hides Netto alternative -> ZERO extra requests
+    const searchInput = screen.getByLabelText("Søg i tilbud");
+    await user.type(searchInput, "rema");
+    await waitFor(() => {
+      expect(screen.queryByText("Kohberg Velsmag")).not.toBeInTheDocument();
+      expect(screen.getByText("60,00 kr/kg")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Avocado")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /andet tilbud/i })).not.toBeInTheDocument();
+    expect(offerRequests).toHaveLength(countAfterInit);
+    expect(shoppingListRequests).toHaveLength(1);
+
+    // Search "lurpak" -> only Lurpak Smør (back to Netto 54,00 kr/kg), ZERO extra requests
+    await user.clear(searchInput);
+    await user.type(searchInput, "lurpak");
+    await waitFor(() => {
+      expect(screen.queryByText("Avocado")).not.toBeInTheDocument();
+      expect(screen.getByText("54,00 kr/kg")).toBeInTheDocument();
+    });
+    expect(offerRequests).toHaveLength(countAfterInit);
+    expect(shoppingListRequests).toHaveLength(1);
+
+    await user.clear(searchInput);
+    await waitFor(() => {
+      expect(screen.getByText("Avocado")).toBeInTheDocument();
+    });
+
+    // Switch to "Næste uge" -> fetches upcoming window once
+    await user.click(screen.getByRole("button", { name: "Næste uge" }));
+    expect(await screen.findByText("Kærgården")).toBeInTheDocument();
+    expect(offerRequests).toHaveLength(2);
+    expect(offerRequests[1]).toContain("window=upcoming");
+    expect(shoppingListRequests).toHaveLength(1);
+
+    // Switch back to "Denne uge" and again to "Næste uge" -> served from TanStack Query cache!
+    await user.click(screen.getByRole("button", { name: "Denne uge" }));
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Næste uge" }));
+    expect(await screen.findByText("Kærgården")).toBeInTheDocument();
+    expect(offerRequests).toHaveLength(2);
+    expect(shoppingListRequests).toHaveLength(1);
+  });
+
+  it("recalculates narrowed group Price Verdict and Next-Week Warning, refetches on includeNonFood change, and isolates cache per App mount", async () => {
+    const user = userEvent.setup();
+    const settings: AppSettingsDto = {
+      defaultChainIds: ["rema-1000", "netto", "lidl"],
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    const greatVerdict: PriceVerdictDto = {
+      status: "great",
+      standardUnit: "kg",
+      currentUnitPrice: 54,
+      medianUnitPrice: 70,
+      minUnitPrice: 50,
+      maxUnitPrice: 80,
+      deltaAbsolute: -16,
+      deltaPercent: -22.9,
+      dataPointCount: 4,
+      minimumDataPoints: 3,
+    };
+
+    const highVerdict: PriceVerdictDto = {
+      status: "high",
+      standardUnit: "kg",
+      currentUnitPrice: 60,
+      medianUnitPrice: 54,
+      minUnitPrice: 50,
+      maxUnitPrice: 65,
+      deltaAbsolute: 6,
+      deltaPercent: 11.1,
+      dataPointCount: 4,
+      minimumDataPoints: 3,
+    };
+
+    const remaWarning: NextWeekWarningDto = {
+      kind: "product",
+      upcomingOfferId: "lidl-lurpak-next",
+      upcomingTitle: "Lurpak Smør",
+      upcomingProductId: "prod:lurpak-smoer",
+      upcomingProductName: "Lurpak Smør",
+      upcomingBrand: "Lurpak",
+      upcomingChainId: "lidl",
+      upcomingChainName: "Lidl",
+      upcomingChainColor: "#0347A1",
+      upcomingValidFrom: "2026-12-06T00:00:00.000Z",
+      upcomingValidTo: "2026-12-12T23:59:59.000Z",
+      upcomingTotalPrice: 12,
+      upcomingUnitPriceMin: 48,
+      upcomingUnitPriceMax: 48,
+      upcomingStandardUnit: "kg",
+      upcomingPackSizeDisplay: "250 g",
+      upcomingMinBuyQuantity: 1,
+      savingsPerUnit: 12,
+      savingsPercent: 20,
+    };
+
+    const nettoBestWithVerdict: OfferDto = {
+      ...lurpakNetto,
+      priceVerdict: greatVerdict,
+      nextWeekWarning: null,
+    };
+
+    const remaAltWithWarning: OfferDto = {
+      ...lurpakRema,
+      priceVerdict: highVerdict,
+      nextWeekWarning: remaWarning,
+    };
+
+    const lurpakGroup: ProductOfferGroupDto = {
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      brand: "Lurpak",
+      categoryId: "smoer-og-blandingsprodukter",
+      categoryName: "Smør & blandingsprodukter",
+      categorySortOrder: 7,
+      bestOffer: nettoBestWithVerdict,
+      alternativeOffers: [remaAltWithWarning],
+      offerCount: 2,
+      chainCount: 2,
+      priceVerdict: greatVerdict,
+      nextWeekWarning: null,
+    };
+
+    const offerRequestsA: string[] = [];
+    const stubFetchA: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/offers")) {
+        offerRequestsA.push(url);
+        return jsonResponse({
+          groups: [lurpakGroup],
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: 1,
+            totalOffers: 2,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { unmount } = render(<App fetchImpl={stubFetchA} />);
+
+    // Initially Netto is bestOffer: shows -22,9% verdict and no Next-Week Warning
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+    expect(screen.getByText(/-22,9%.*median/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Vent – billigere snart/i)).not.toBeInTheDocument();
+
+    // Searching "rema" narrows to REMA 1000 offer -> group verdict & Next-Week Warning recalculate with zero requests
+    const searchInput = screen.getByLabelText("Søg i tilbud");
+    await user.type(searchInput, "rema");
+    await waitFor(() => {
+      expect(screen.getByText(/\+11,1%.*median/i)).toBeInTheDocument();
+      expect(screen.getByText(/Vent – billigere snart/i)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: /Vent – billigere snart/i }));
+    expect(screen.getByText(/Samme vare kommer billigere:/i)).toBeInTheDocument();
+    expect(screen.getByText("48,00 kr/kg")).toBeInTheDocument();
+    expect(offerRequestsA).toHaveLength(1);
+
+    // Toggling includeNonFood triggers a fresh GET /api/offers with includeNonFood=true
+    await user.click(screen.getByLabelText("Vis nonfood-tilbud"));
+    await waitFor(() => {
       expect(
-        offerRequests.some((u) =>
-          u.includes("categoryId=smoer-og-blandingsprodukter"),
-        ),
+        offerRequestsA.some((u) => u.includes("includeNonFood=true")),
       ).toBe(true);
     });
 
-    // Change sort order to lowest Unit Price
-    await user.selectOptions(screen.getByLabelText("Sortér efter"), "unit_price");
-    await waitFor(() => {
-      expect(offerRequests.some((u) => u.includes("sort=unit_price"))).toBe(true);
+    unmount();
+
+    // Second App mount uses an isolated QueryClient (no shared cache from first mount)
+    const offerRequestsB: string[] = [];
+    const milkOffer = makeOffer({
+      id: "rema-maelk",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Økologisk Sødmælk",
+      totalPrice: 11,
+      productId: "prod:soedmaelk",
+      productName: "Økologisk Sødmælk",
+      unitPriceMin: 11,
+      unitPriceMax: 11,
+      standardUnit: "l",
+      packSizeDisplay: "1 l",
     });
 
-    // Type search query
-    await user.type(screen.getByLabelText("Søg i tilbud"), "lurpak");
+    const stubFetchB: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/offers")) {
+        offerRequestsB.push(url);
+        return jsonResponse({
+          groups: [
+            {
+              productId: "prod:soedmaelk",
+              productName: "Økologisk Sødmælk",
+              brand: null,
+              categoryId: "smoer-og-blandingsprodukter",
+              categoryName: "Smør & blandingsprodukter",
+              categorySortOrder: 7,
+              bestOffer: milkOffer,
+              alternativeOffers: [],
+              offerCount: 1,
+              chainCount: 1,
+            },
+          ],
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: 1,
+            totalOffers: 1,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetchB} />);
+    expect(await screen.findByText("Økologisk Sødmælk")).toBeInTheDocument();
+    expect(screen.queryByText("Lurpak Smør")).not.toBeInTheDocument();
+    expect(offerRequestsB).toHaveLength(1);
+  });
+
+  it("keeps all matching Product cards in the Category grid DOM without virtualization/pagination and preserves search/window state across tab switches", async () => {
+    const user = userEvent.setup();
+    const settings: AppSettingsDto = {
+      defaultChainIds: ["rema-1000", "netto", "lidl"],
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    const manyGroups: ProductOfferGroupDto[] = [];
+    const targetCategories = categoriesFixture.slice(0, 3);
+    for (let catIdx = 0; catIdx < targetCategories.length; catIdx++) {
+      const cat = targetCategories[catIdx]!;
+      for (let itemIdx = 1; itemIdx <= 8; itemIdx++) {
+        const idx = catIdx * 8 + itemIdx;
+        const productId = `prod:bulk-${idx}`;
+        const productName = `Bulk Vare ${String(idx).padStart(2, "0")}`;
+        const mainOffer = makeOffer({
+          id: `offer-bulk-${idx}-a`,
+          chainId: "rema-1000",
+          chainName: "REMA 1000",
+          title: productName,
+          totalPrice: 10 + itemIdx,
+          productId,
+          productName,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          unitPriceMin: 20 + itemIdx,
+          unitPriceMax: 20 + itemIdx,
+          standardUnit: "kg",
+          packSizeDisplay: "500 g",
+        });
+        const altOffer =
+          idx === 1
+            ? makeOffer({
+                id: `offer-bulk-${idx}-b`,
+                chainId: "netto",
+                chainName: "Netto",
+                chainColor: "#E5B800",
+                title: productName,
+                totalPrice: 49.5,
+                productId,
+                productName,
+                categoryId: cat.id,
+                categoryName: cat.name,
+                unitPriceMin: 99,
+                unitPriceMax: 99,
+                standardUnit: "kg",
+                packSizeDisplay: "500 g",
+              })
+            : null;
+        manyGroups.push({
+          productId,
+          productName,
+          brand: null,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          categorySortOrder: cat.sortOrder,
+          bestOffer: mainOffer,
+          alternativeOffers: altOffer ? [altOffer] : [],
+          offerCount: altOffer ? 2 : 1,
+          chainCount: altOffer ? 2 : 1,
+        });
+      }
+    }
+
+    const offerRequests: string[] = [];
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/shopping-list")) {
+        return jsonResponse({
+          entries: [],
+          summary: {
+            totalEntries: 0,
+            uncheckedEntries: 0,
+            checkedEntries: 0,
+            offerEntries: 0,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        });
+      }
+      if (url.startsWith("/api/offers")) {
+        offerRequests.push(url);
+        return jsonResponse({
+          groups: manyGroups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: manyGroups.length,
+            totalOffers: manyGroups.reduce((sum, g) => sum + g.offerCount, 0),
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    // All 24 cards across all 3 category sections are rendered simultaneously in DOM
+    expect(await screen.findByText("Bulk Vare 01")).toBeInTheDocument();
+    expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Aktuelle tilbud (24)" }),
+    ).toBeInTheDocument();
+    for (const cat of targetCategories) {
+      expect(
+        screen.getByRole("heading", { level: 3, name: `${cat.name} (8)` }),
+      ).toBeInTheDocument();
+    }
+    expect(screen.getAllByRole("article")).toHaveLength(24);
+    expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
+
+    // Expand an alternative offer, open & close Settings modal -> expanded card state stays intact
+    await user.click(screen.getByRole("button", { name: /Vis 1 andet tilbud/i }));
+    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
+    expect(screen.getByRole("dialog", { name: "Indstillinger" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Luk" }));
+    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+
+    // Filter with search -> narrows cards immediately, switch tabs & return -> search preserved with zero extra requests
+    const searchInput = screen.getByLabelText("Søg i tilbud");
+    await user.type(searchInput, "Bulk Vare 24");
     await waitFor(() => {
-      expect(offerRequests.some((u) => u.includes("q=lurpak"))).toBe(true);
+      expect(screen.getAllByRole("article")).toHaveLength(1);
     });
+    expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
+    expect(screen.queryByText("Bulk Vare 01")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /indkøbsliste/i }));
+    expect(
+      await screen.findByRole("heading", { name: /indkøbsliste/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Tilbud" }));
+    expect(screen.getByLabelText("Søg i tilbud")).toHaveValue("Bulk Vare 24");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
+
+    // Clearing search restores all 24 cards in the Category grid
+    await user.clear(screen.getByLabelText("Søg i tilbud"));
+    await waitFor(() => {
+      expect(screen.getAllByRole("article")).toHaveLength(24);
+    });
+    expect(offerRequests).toHaveLength(1);
   });
 });

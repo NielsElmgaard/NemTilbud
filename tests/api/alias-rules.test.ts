@@ -332,7 +332,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const lurpakGroup = beforeBody.groups.find((g) =>
       g.productName.toLowerCase().includes("lurpak"),
     );
-    const goldOffer = beforeBody.offers.find((o) =>
+    const beforeOffers = beforeBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const goldOffer = beforeOffers.find((o) =>
       o.title.toLowerCase().includes("guldblok"),
     );
     expect(mysteryGroup).toBeDefined();
@@ -399,7 +403,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     expect(updatedLurpak?.alternativeOffers[0]?.chainId).toBe("rema-1000");
 
     // 3. Reassign an individual Offer directly to a Category ("paalaeg-og-koel")
-    const remaLurpakOffer = beforeBody.offers.find(
+    const remaLurpakOffer = beforeOffers.find(
       (o) => o.externalId === "rema-mystery",
     );
     const offerCatRes = await app.request("/api/alias-rules/reassign", {
@@ -522,7 +526,11 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const specialGroup = w49Body.groups.find((g) =>
       g.productName.toLowerCase().includes("gårdens"),
     )!;
-    const goldOffer = w49Body.offers.find((o) =>
+    const w49Offers = w49Body.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const goldOffer = w49Offers.find((o) =>
       o.title.toLowerCase().includes("guldblok"),
     )!;
 
@@ -1189,12 +1197,12 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const initialHidden = (await (
       await app.request("/api/offers?window=current&includeNonFood=false")
     ).json()) as OffersResponse;
-    expect(initialHidden.offers).toHaveLength(0);
+    expect(initialHidden.groups).toHaveLength(0);
 
     const initialWithNonFood = (await (
       await app.request("/api/offers?window=current&includeNonFood=true")
     ).json()) as OffersResponse;
-    const targetOffer = initialWithNonFood.offers[0];
+    const targetOffer = initialWithNonFood.groups[0]?.bestOffer;
     expect(targetOffer).toBeDefined();
     if (!targetOffer) {
       throw new Error("Expected nonfood offer to be returned");
@@ -1216,18 +1224,18 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const visibleAfterReassign = (await (
       await app.request("/api/offers?window=current&includeNonFood=false")
     ).json()) as OffersResponse;
-    expect(visibleAfterReassign.offers).toHaveLength(1);
-    expect(visibleAfterReassign.offers[0]?.categoryId).toBe("husholdning");
-    expect(visibleAfterReassign.offers[0]?.isNonFood).toBe(false);
+    expect(visibleAfterReassign.groups).toHaveLength(1);
+    expect(visibleAfterReassign.groups[0]?.bestOffer.categoryId).toBe("husholdning");
+    expect(visibleAfterReassign.groups[0]?.bestOffer.isNonFood).toBe(false);
 
     // Subsequent sync preserves the Alias Rule category reassignment
     await app.request("/api/sync", { method: "POST" });
     const visibleAfterSync = (await (
       await app.request("/api/offers?window=current&includeNonFood=false")
     ).json()) as OffersResponse;
-    expect(visibleAfterSync.offers).toHaveLength(1);
-    expect(visibleAfterSync.offers[0]?.categoryId).toBe("husholdning");
-    expect(visibleAfterSync.offers[0]?.isNonFood).toBe(false);
+    expect(visibleAfterSync.groups).toHaveLength(1);
+    expect(visibleAfterSync.groups[0]?.bestOffer.categoryId).toBe("husholdning");
+    expect(visibleAfterSync.groups[0]?.bestOffer.isNonFood).toBe(false);
 
     // Reassign back to nonfood-og-diverse -> immediately sets is_non_food = 1
     const reassignBackRes = await app.request("/api/alias-rules/reassign", {
@@ -1243,7 +1251,7 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     const hiddenAgain = (await (
       await app.request("/api/offers?window=current&includeNonFood=false")
     ).json()) as OffersResponse;
-    expect(hiddenAgain.offers).toHaveLength(0);
+    expect(hiddenAgain.groups).toHaveLength(0);
 
     db.close();
   });

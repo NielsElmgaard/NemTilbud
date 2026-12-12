@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import type {
   CategoryDto,
   OfferDto,
@@ -16,6 +16,9 @@ import {
   type TargetProductOption,
 } from "./OfferCorrectionControls.js";
 import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
+
+const EMPTY_CATEGORIES: readonly CategoryDto[] = [];
+const EMPTY_TARGET_PRODUCTS: readonly TargetProductOption[] = [];
 
 export interface ProductOfferCardProps {
   group: ProductOfferGroupDto;
@@ -42,9 +45,11 @@ export interface ProductOfferCardProps {
     offerId: string,
     targetProductId: string,
   ) => Promise<void>;
+  onOpenCorrectionControls?: () => void;
 }
 
-export function ProductOfferCard({
+/** Memoized Product card rendering best Offer, expandable alternatives, and lazy Alias Rule controls. */
+export const ProductOfferCard = memo(function ProductOfferCard({
   group,
   onAddOfferToShoppingList,
   shoppingListQuantitiesByOfferId,
@@ -60,14 +65,15 @@ export function ProductOfferCard({
   onReassignCategory,
   onReassignOfferCategory,
   onReassignOfferToProduct,
+  onOpenCorrectionControls,
 }: ProductOfferCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isCorrectionOpen, setIsCorrectionOpen] = useState(false);
   const { bestOffer, alternativeOffers } = group;
   const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
-  const canOpenHistory =
-    Boolean(onOpenHistory) &&
-    Boolean(group.productId) &&
-    !group.productId.startsWith("offer:");
+  const hasCanonicalProduct =
+    Boolean(group.productId) && !group.productId.startsWith("offer:");
+  const canOpenHistory = Boolean(onOpenHistory) && hasCanonicalProduct;
 
   const formattedUnitPrice = formatUnitPrice(
     bestOffer.unitPriceMin,
@@ -91,6 +97,71 @@ export function ProductOfferCard({
 
   const nextWeekWarning =
     group.nextWeekWarning ?? bestOffer.nextWeekWarning ?? null;
+
+  const targetProducts = availableTargetProducts ?? EMPTY_TARGET_PRODUCTS;
+  const resolvedCategories = categories ?? EMPTY_CATEGORIES;
+  const hasCorrectionHandlers = Boolean(
+    onStartMerge &&
+      onConfirmMerge &&
+      onCancelMerge &&
+      onReassignCategory &&
+      onReassignOfferToProduct,
+  );
+  // Short-circuits on the first non-self product without filtering the catalog on closed cards.
+  const hasOtherTargetProducts = targetProducts.some(
+    (p) => p.productId !== group.productId,
+  );
+  const canOpenCorrectionEditor =
+    (resolvedCategories.length > 0 &&
+      (hasCanonicalProduct || Boolean(onReassignOfferCategory))) ||
+    hasOtherTargetProducts;
+
+  const isMergeSource = mergeSourceProduct?.productId === group.productId;
+  const isMergeCandidate =
+    hasCanonicalProduct &&
+    mergeSourceProduct !== null &&
+    mergeSourceProduct.productId !== group.productId;
+
+  const handleToggleExpanded = useCallback(() => {
+    setIsExpanded((prev) => !prev);
+  }, []);
+
+  const handleToggleCorrection = useCallback(() => {
+    setIsCorrectionOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        onOpenCorrectionControls?.();
+      }
+      return next;
+    });
+  }, [onOpenCorrectionControls]);
+
+  const handleCloseCorrection = useCallback(() => {
+    setIsCorrectionOpen(false);
+  }, []);
+
+  const handleStartMergeClick = useCallback(() => {
+    setIsCorrectionOpen(false);
+    onStartMerge?.({
+      productId: group.productId,
+      productName: group.productName,
+    });
+  }, [group.productId, group.productName, onStartMerge]);
+
+  const handleConfirmMergeClick = useCallback(() => {
+    void onConfirmMerge?.(group.productId);
+  }, [group.productId, onConfirmMerge]);
+
+  const handleOpenHistoryClick = useCallback(() => {
+    onOpenHistory?.(group.productId, group.productName);
+  }, [group.productId, group.productName, onOpenHistory]);
+
+  const handleAddBestOfferClick = useCallback(() => {
+    void onAddOfferToShoppingList?.(bestOffer);
+  }, [bestOffer, onAddOfferToShoppingList]);
+
+  const bestOfferQty = shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
+  const isAddingBestOffer = addingOfferId === bestOffer.id;
 
   return (
     <article className="offer-card">
@@ -166,37 +237,28 @@ export function ProductOfferCard({
 
         {onAddOfferToShoppingList || canOpenHistory ? (
           <div className="offer-card-actions">
-            {onAddOfferToShoppingList
-              ? (() => {
-                  const existingQty =
-                    shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
-                  const isAdding = addingOfferId === bestOffer.id;
-                  return (
-                    <button
-                      type="button"
-                      className={`add-to-list-button ${
-                        existingQty > 0 ? "is-on-list" : ""
-                      }`}
-                      disabled={isAdding}
-                      onClick={() => void onAddOfferToShoppingList(bestOffer)}
-                    >
-                      {isAdding
-                        ? "Tilføjer..."
-                        : existingQty > 0
-                          ? `På indkøbslisten (${existingQty}) · +1`
-                          : "Tilføj til indkøbsliste"}
-                    </button>
-                  );
-                })()
-              : null}
+            {onAddOfferToShoppingList ? (
+              <button
+                type="button"
+                className={`add-to-list-button ${
+                  bestOfferQty > 0 ? "is-on-list" : ""
+                }`}
+                disabled={isAddingBestOffer}
+                onClick={handleAddBestOfferClick}
+              >
+                {isAddingBestOffer
+                  ? "Tilføjer..."
+                  : bestOfferQty > 0
+                    ? `På indkøbslisten (${bestOfferQty}) · +1`
+                    : "Tilføj til indkøbsliste"}
+              </button>
+            ) : null}
             {canOpenHistory ? (
               <button
                 type="button"
                 className="history-action-button"
                 aria-label={`Prishistorik for ${group.productName}`}
-                onClick={() =>
-                  onOpenHistory?.(group.productId, group.productName)
-                }
+                onClick={handleOpenHistoryClick}
               >
                 Prishistorik
               </button>
@@ -210,7 +272,7 @@ export function ProductOfferCard({
               type="button"
               className="alternatives-toggle"
               aria-expanded={isExpanded}
-              onClick={() => setIsExpanded((prev) => !prev)}
+              onClick={handleToggleExpanded}
             >
               <span>{expandLabel}</span>
               <span aria-hidden="true">{isExpanded ? "▲" : "▼"}</span>
@@ -286,26 +348,74 @@ export function ProductOfferCard({
           </div>
         ) : null}
 
-        {onStartMerge &&
-        onConfirmMerge &&
-        onCancelMerge &&
-        onReassignCategory &&
-        onReassignOfferToProduct ? (
-          <OfferCorrectionControls
-            group={group}
-            categories={categories ?? []}
-            availableTargetProducts={availableTargetProducts ?? []}
-            mergeSourceProduct={mergeSourceProduct}
-            isSubmitting={isCorrectionSubmitting}
-            onStartMerge={onStartMerge}
-            onConfirmMerge={onConfirmMerge}
-            onCancelMerge={onCancelMerge}
-            onReassignCategory={onReassignCategory}
-            onReassignOfferCategory={onReassignOfferCategory}
-            onReassignOfferToProduct={onReassignOfferToProduct}
-          />
+        {hasCorrectionHandlers ? (
+          <div className="correction-controls">
+            {isMergeSource ? (
+              <div className="correction-actions">
+                <span className="merge-source-pill">
+                  Valgt til sammensmeltning
+                </span>
+                <button
+                  type="button"
+                  className="correction-button"
+                  onClick={onCancelMerge}
+                  disabled={isCorrectionSubmitting}
+                >
+                  Annuller
+                </button>
+              </div>
+            ) : isMergeCandidate ? (
+              <div className="correction-actions">
+                <button
+                  type="button"
+                  className="merge-target-button"
+                  onClick={handleConfirmMergeClick}
+                  disabled={isCorrectionSubmitting}
+                >
+                  Sammensmelt her
+                </button>
+              </div>
+            ) : (
+              <div className="correction-actions">
+                {hasCanonicalProduct && hasOtherTargetProducts ? (
+                  <button
+                    type="button"
+                    className="correction-button"
+                    onClick={handleStartMergeClick}
+                    disabled={isCorrectionSubmitting}
+                  >
+                    Sammensmelt
+                  </button>
+                ) : null}
+                {canOpenCorrectionEditor ? (
+                  <button
+                    type="button"
+                    className="correction-button"
+                    aria-expanded={isCorrectionOpen}
+                    onClick={handleToggleCorrection}
+                    disabled={isCorrectionSubmitting}
+                  >
+                    {isCorrectionOpen ? "Luk ret match" : "Ret match"}
+                  </button>
+                ) : null}
+              </div>
+            )}
+
+            {isCorrectionOpen && !mergeSourceProduct ? (
+              <OfferCorrectionControls
+                group={group}
+                categories={resolvedCategories}
+                availableTargetProducts={targetProducts}
+                isSubmitting={isCorrectionSubmitting}
+                onReassignCategory={onReassignCategory!}
+                onReassignOfferCategory={onReassignOfferCategory}
+                onReassignOfferToProduct={onReassignOfferToProduct!}
+                onClose={handleCloseCorrection}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </article>
   );
-}
+});

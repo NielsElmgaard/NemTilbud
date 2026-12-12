@@ -286,7 +286,6 @@ function createStubFetch(): typeof fetch {
     if (url.pathname === "/api/offers") {
       const response: OffersResponse = {
         groups: groupsFixture,
-        offers: [lurpakOffer, merrildOffer, oatsOffer],
         meta: {
           window: "current",
           sort: "category",

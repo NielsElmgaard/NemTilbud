@@ -164,7 +164,12 @@ export class ShoppingListService {
     const quantity = parseQuantity(input.quantity, 1);
 
     const offerRow = this.db.db
-      .select()
+      .select({
+        id: offers.id,
+        title: offers.title,
+        productId: offers.productId,
+        categoryId: offers.categoryId,
+      })
       .from(offers)
       .where(eq(offers.id, selectedOfferId))
       .get();
@@ -413,8 +418,29 @@ export class ShoppingListService {
     const baseQuery = this.db.db
       .select({
         entry: shoppingListEntries,
-        offer: offers,
-        chain: chains,
+        offer: {
+          id: offers.id,
+          productId: offers.productId,
+          categoryId: offers.categoryId,
+          brand: offers.brand,
+          title: offers.title,
+          description: offers.description,
+          totalPrice: offers.totalPrice,
+          currency: offers.currency,
+          validFrom: offers.validFrom,
+          validTo: offers.validTo,
+          isNonFood: offers.isNonFood,
+          unitPriceMin: offers.unitPriceMin,
+          unitPriceMax: offers.unitPriceMax,
+          standardUnit: offers.standardUnit,
+          minBuyQuantity: offers.minBuyQuantity,
+          packSizeDisplay: offers.packSizeDisplay,
+        },
+        chain: {
+          id: chains.id,
+          name: chains.name,
+          color: chains.color,
+        },
       })
       .from(shoppingListEntries)
       .leftJoin(offers, eq(shoppingListEntries.selectedOfferId, offers.id))

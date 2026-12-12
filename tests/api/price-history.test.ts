@@ -872,10 +872,9 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
     const goodBody = (await goodRes.json()) as {
       groups: Array<{
         productName: string;
-        bestOffer: { chainName: string; unitPriceMin: number };
+        bestOffer: { externalId: string; chainName: string; unitPriceMin: number };
         alternativeOffers: Array<{ chainName: string }>;
       }>;
-      offers: Array<{ externalId: string }>;
       meta: { goodOffersOnly: boolean };
     };
 
@@ -884,10 +883,10 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
       "Lurpak Smør",
       "Arla Letmælk",
     ]);
-    // Lidl's 70 kr/kg Lurpak (above median 65) must NOT appear in alternativeOffers or flat offers
+    // Lidl's 70 kr/kg Lurpak (above median 65) must NOT appear in alternativeOffers
     expect(goodBody.groups[0]?.bestOffer.chainName).toBe("REMA 1000");
     expect(goodBody.groups[0]?.alternativeOffers).toHaveLength(0);
-    expect(goodBody.offers.map((o) => o.externalId)).toEqual([
+    expect(goodBody.groups.map((g) => g.bestOffer.externalId)).toEqual([
       "lurpak-3-rema",
       "arla-3",
     ]);

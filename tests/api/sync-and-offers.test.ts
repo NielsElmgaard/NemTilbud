@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDatabase } from "../../src/server/db/client.js";
 import { createApp } from "../../src/server/app.js";
 import { runCliSync } from "../../src/server/cli/sync.js";
+import type { OffersResponse } from "../../src/shared/types.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -197,26 +198,27 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
     expect(syncBody.totalCircularsIngested).toBe(2);
     expect(syncBody.totalOffersIngested).toBe(3);
 
-    // Current offers view excludes upcoming mid-week Kærgården
+    // Current offers view excludes upcoming mid-week Kærgården and omits flat offers array
     const currentRes = await app.request("/api/offers");
     expect(currentRes.status).toBe(200);
-    const currentBody = (await currentRes.json()) as {
-      offers: Array<{
-        title: string;
-        chainName: string;
-        totalPrice: number;
-        validFrom: string;
-        validTo: string;
-        imageUrl: string | null;
-        isNonFood: boolean;
-      }>;
-    };
+    const currentBody = (await currentRes.json()) as OffersResponse;
 
-    expect(currentBody.offers.map((o) => o.title)).toEqual([
-      "Kronelys",
-      "REMA 1000 Dansk ovnklar flæskesteg",
+    expect("offers" in currentBody).toBe(false);
+    expect(currentBody.meta.totalGroups).toBe(2);
+    expect(currentBody.meta.totalOffers).toBe(2);
+
+    const currentOffers = currentBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
     ]);
-    const flaeskesteg = currentBody.offers.find((o) =>
+    expect(currentOffers).toHaveLength(2);
+    expect(currentOffers.map((o) => o.title)).toEqual(
+      expect.arrayContaining([
+        "Kronelys",
+        "REMA 1000 Dansk ovnklar flæskesteg",
+      ]),
+    );
+    const flaeskesteg = currentOffers.find((o) =>
       o.title.includes("flæskesteg"),
     );
     expect(flaeskesteg).toMatchObject({
@@ -230,20 +232,22 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     // Filtering out non-food offers
     const foodOnlyRes = await app.request("/api/offers?includeNonFood=false");
-    const foodOnlyBody = (await foodOnlyRes.json()) as {
-      offers: Array<{ title: string }>;
-    };
-    expect(foodOnlyBody.offers.map((o) => o.title)).toEqual([
-      "REMA 1000 Dansk ovnklar flæskesteg",
-    ]);
+    const foodOnlyBody = (await foodOnlyRes.json()) as OffersResponse;
+    expect(
+      foodOnlyBody.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .map((o) => o.title),
+    ).toEqual(["REMA 1000 Dansk ovnklar flæskesteg"]);
 
     // Upcoming view contains mid-week Kærgården
     const upcomingRes = await app.request("/api/offers?window=upcoming");
-    const upcomingBody = (await upcomingRes.json()) as {
-      offers: Array<{ title: string; isUpcoming: boolean }>;
-    };
-    expect(upcomingBody.offers).toHaveLength(1);
-    expect(upcomingBody.offers[0]).toMatchObject({
+    const upcomingBody = (await upcomingRes.json()) as OffersResponse;
+    const upcomingOffers = upcomingBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    expect(upcomingOffers).toHaveLength(1);
+    expect(upcomingOffers[0]).toMatchObject({
       title: "Kærgården",
       isUpcoming: true,
     });
@@ -355,11 +359,13 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
     await app.request("/api/sync", { method: "POST" });
 
     const afterResyncRes = await app.request("/api/offers?window=all");
-    const afterResyncBody = (await afterResyncRes.json()) as {
-      offers: Array<{ title: string; totalPrice: number }>;
-    };
-    expect(afterResyncBody.offers).toHaveLength(1);
-    expect(afterResyncBody.offers[0]).toMatchObject({
+    const afterResyncBody = (await afterResyncRes.json()) as OffersResponse;
+    const afterResyncOffers = afterResyncBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    expect(afterResyncOffers).toHaveLength(1);
+    expect(afterResyncOffers[0]).toMatchObject({
       title: "Schulstad Brød",
       totalPrice: 12,
     });
@@ -371,22 +377,26 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     // Current view only shows week 50 offer
     const currentWeekRes = await app.request("/api/offers");
-    const currentWeekBody = (await currentWeekRes.json()) as {
-      offers: Array<{ title: string; isExpired: boolean }>;
-    };
-    expect(currentWeekBody.offers.map((o) => o.title)).toEqual(["Lurpak Smør"]);
+    const currentWeekBody = (await currentWeekRes.json()) as OffersResponse;
+    expect(
+      currentWeekBody.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .map((o) => o.title),
+    ).toEqual(["Lurpak Smør"]);
 
     // All-time view retains expired week 49 offer indefinitely
     const allTimeRes = await app.request("/api/offers?window=all");
-    const allTimeBody = (await allTimeRes.json()) as {
-      offers: Array<{ title: string; isExpired: boolean }>;
-    };
-    expect(allTimeBody.offers).toHaveLength(2);
+    const allTimeBody = (await allTimeRes.json()) as OffersResponse;
+    const allTimeOffers = allTimeBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    expect(allTimeOffers).toHaveLength(2);
     expect(
-      allTimeBody.offers.find((o) => o.title === "Schulstad Brød")?.isExpired,
+      allTimeOffers.find((o) => o.title === "Schulstad Brød")?.isExpired,
     ).toBe(true);
     expect(
-      allTimeBody.offers.find((o) => o.title === "Lurpak Smør")?.isExpired,
+      allTimeOffers.find((o) => o.title === "Lurpak Smør")?.isExpired,
     ).toBe(false);
 
     db.close();
@@ -488,10 +498,12 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     // REMA offer is persisted despite Netto error
     const offersRes = await app.request("/api/offers");
-    const offersBody = (await offersRes.json()) as {
-      offers: Array<{ title: string }>;
-    };
-    expect(offersBody.offers.map((o) => o.title)).toEqual(["Arla Letmælk"]);
+    const offersBody = (await offersRes.json()) as OffersResponse;
+    expect(
+      offersBody.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .map((o) => o.title),
+    ).toEqual(["Arla Letmælk"]);
 
     // Status right after sync: fresh (not stale) and surfaces Netto error
     const freshStatusRes = await app.request("/api/sync/status");
@@ -655,11 +667,13 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
     // Alias Rule kept Category = "ost" AND WatchEvaluator created a Watch Match for the new offer!
     const ostOffers = (await (
       await app.request("/api/offers?window=current&categoryId=ost")
-    ).json()) as { offers: Array<{ externalId: string; categoryId: string }> };
+    ).json()) as OffersResponse;
     expect(
-      ostOffers.offers.some(
-        (o) => o.externalId === "rema-mystery-2" && o.categoryId === "ost",
-      ),
+      ostOffers.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .some(
+          (o) => o.externalId === "rema-mystery-2" && o.categoryId === "ost",
+        ),
     ).toBe(true);
 
     const matchesBody = (await (
@@ -763,13 +777,15 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     const foodOnlyBody = (await (
       await app.request("/api/offers?window=current&includeNonFood=false")
-    ).json()) as {
-      offers: Array<{ externalId: string; categoryId: string; isNonFood: boolean }>;
-    };
-    expect(foodOnlyBody.offers.map((o) => o.externalId)).not.toContain(
+    ).json()) as OffersResponse;
+    const foodOnlyOffers = foodOnlyBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    expect(foodOnlyOffers.map((o) => o.externalId)).not.toContain(
       "lidl-parkside",
     );
-    expect(foodOnlyBody.offers).toEqual(
+    expect(foodOnlyOffers).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           externalId: "lidl-lampe",
@@ -785,10 +801,12 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
 
     const withNonFoodBody = (await (
       await app.request("/api/offers?window=current&includeNonFood=true")
-    ).json()) as {
-      offers: Array<{ externalId: string; categoryId: string; isNonFood: boolean }>;
-    };
-    expect(withNonFoodBody.offers).toEqual(
+    ).json()) as OffersResponse;
+    const withNonFoodOffers = withNonFoodBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    expect(withNonFoodOffers).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           externalId: "lidl-parkside",
@@ -797,6 +815,186 @@ describe("NemTilbud HTTP API + SQLite seam", () => {
         }),
       ]),
     );
+
+    db.close();
+  });
+
+  it("resolves latest non-null standardUnit per Product in GET /api/products and preserves raw_snapshot on ingestion (#24)", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+
+    const app = createApp({
+      db,
+      clock: () => now,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-w48",
+              chainExternalId: "rema-1000",
+              label: "Uge 48",
+              validFrom: "2026-11-14T23:00:00.000Z",
+              validTo: "2026-11-21T22:59:59.000Z",
+              publishedAt: "2026-11-11T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: { id: "rema-w48", payload: "raw-circular-48" },
+            },
+            {
+              source: "fake",
+              externalId: "rema-w49",
+              chainExternalId: "rema-1000",
+              label: "Uge 49",
+              validFrom: "2026-11-21T23:00:00.000Z",
+              validTo: "2026-11-28T22:59:59.000Z",
+              publishedAt: "2026-11-18T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: { id: "rema-w49", payload: "raw-circular-49" },
+            },
+            {
+              source: "fake",
+              externalId: "rema-w50",
+              chainExternalId: "rema-1000",
+              label: "Uge 50",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: 2,
+              rawSnapshot: { id: "rema-w50", payload: "raw-circular-50" },
+            },
+          ],
+        },
+        {
+          "rema-w48": [
+            {
+              source: "fake",
+              externalId: "eggs-w48-stk",
+              circularExternalId: "rema-w48",
+              chainExternalId: "rema-1000",
+              title: "Danæg Skrabeæg",
+              description: "10 stk",
+              totalPrice: 20,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-14T23:00:00.000Z",
+              validTo: "2026-11-21T22:59:59.000Z",
+              publishedAt: "2026-11-11T10:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: { id: "eggs-w48-stk", payload: "raw-offer-48" },
+            },
+          ],
+          "rema-w49": [
+            {
+              source: "fake",
+              externalId: "eggs-w49-kg",
+              circularExternalId: "rema-w49",
+              chainExternalId: "rema-1000",
+              title: "Danæg Skrabeæg",
+              description: "600 g",
+              totalPrice: 24,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-21T23:00:00.000Z",
+              validTo: "2026-11-28T22:59:59.000Z",
+              publishedAt: "2026-11-18T10:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: { id: "eggs-w49-kg", payload: "raw-offer-49" },
+            },
+          ],
+          "rema-w50": [
+            {
+              source: "fake",
+              externalId: "eggs-w50-null",
+              circularExternalId: "rema-w50",
+              chainExternalId: "rema-1000",
+              title: "Danæg Skrabeæg",
+              description: null,
+              totalPrice: 22,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: { id: "eggs-w50-null", payload: "raw-offer-50" },
+            },
+            {
+              source: "fake",
+              externalId: "mystery-null-unit",
+              circularExternalId: "rema-w50",
+              chainExternalId: "rema-1000",
+              title: "Mysteriepose",
+              description: null,
+              totalPrice: 15,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              circularPage: 2,
+              rawQuantity: null,
+              rawSnapshot: { id: "mystery-null-unit", payload: "raw-mystery" },
+            },
+          ],
+        },
+      ),
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+
+    // Circular ingestion continues storing raw_snapshot in SQLite
+    const circularSnapshots = db.sqlite
+      .prepare("SELECT raw_snapshot FROM circulars")
+      .all() as Array<{ raw_snapshot: string }>;
+    expect(circularSnapshots).toHaveLength(3);
+    expect(
+      circularSnapshots.every((r) => r.raw_snapshot.includes("raw-circular-")),
+    ).toBe(true);
+
+    const offerSnapshots = db.sqlite
+      .prepare("SELECT raw_snapshot FROM offers")
+      .all() as Array<{ raw_snapshot: string }>;
+    expect(offerSnapshots).toHaveLength(4);
+    expect(
+      offerSnapshots.some((r) => r.raw_snapshot.includes("raw-offer-49")),
+    ).toBe(true);
+
+    const productsRes = await app.request("/api/products");
+    expect(productsRes.status).toBe(200);
+    const productsBody = (await productsRes.json()) as {
+      products: Array<{
+        id: string;
+        name: string;
+        categoryName: string;
+        standardUnit: string | null;
+      }>;
+    };
+
+    expect(productsBody.products).toHaveLength(2);
+    expect(productsBody.products.map((p) => p.name)).toEqual([
+      "Danæg Skrabeæg",
+      "Mysteriepose",
+    ]);
+    // Latest non-null unit is "kg" from W49 (ignoring older "stk" in W48 and newer null in W50)
+    expect(productsBody.products[0]).toMatchObject({
+      name: "Danæg Skrabeæg",
+      standardUnit: "kg",
+    });
+    expect(productsBody.products[1]).toMatchObject({
+      name: "Mysteriepose",
+      standardUnit: null,
+    });
 
     db.close();
   });

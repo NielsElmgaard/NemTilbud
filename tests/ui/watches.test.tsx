@@ -366,7 +366,6 @@ function createStatefulWatchesFetch(
       if (url.pathname === "/api/offers") {
         const res: OffersResponse = {
           groups: groupsFixture,
-          offers: [lurpakOffer, eggsOffer],
           meta: {
             window: "current",
             sort: "category",
@@ -728,8 +727,9 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     expect(await screen.findByText("LURPAK Smør 250 g")).toBeInTheDocument();
   });
 
-  it("loads canonical Products from GET /api/products so Product Watch creation sees Products not currently in the Offers view", async () => {
+  it("loads canonical Products from GET /api/products lazily when navigating to the Watches view and caches repeat visits", async () => {
     const user = userEvent.setup();
+    const productRequests: string[] = [];
     const { fetchImpl: baseFetch } = createStatefulWatchesFetch([
       {
         productId: "prod:merrild-kaffe",
@@ -742,6 +742,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
         const rawUrl = typeof input === "string" ? input : input.toString();
         const url = new URL(rawUrl, "http://localhost");
         if (url.pathname === "/api/products") {
+          productRequests.push(url.pathname);
           return jsonResponse({
             products: [
               {
@@ -767,7 +768,6 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
           // Simulate Offers view filtered down to empty!
           return jsonResponse({
             groups: [],
-            offers: [],
             meta: {
               window: "current",
               sort: "category",
@@ -782,10 +782,25 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
 
     render(<App fetchImpl={fetchWithOffOfferProduct} />);
 
-    const watchMatchesTab = await screen.findByRole("tab", {
+    // Wait for Offers view to settle -> GET /api/products must NOT have been requested
+    expect(
+      await screen.findByText(/Ingen aktuelle tilbud fundet/i),
+    ).toBeInTheDocument();
+    expect(productRequests).toHaveLength(0);
+
+    const watchMatchesTab = screen.getByRole("tab", {
       name: /nye fund/i,
     });
     await user.click(watchMatchesTab);
+
+    await waitFor(() => {
+      expect(productRequests).toHaveLength(1);
+    });
+
+    // Switch back to Tilbud and return to Nye fund -> served from cache without refetching GET /api/products
+    await user.click(screen.getByRole("tab", { name: /^tilbud$/i }));
+    await user.click(watchMatchesTab);
+    expect(productRequests).toHaveLength(1);
 
     await user.selectOptions(
       screen.getByLabelText(/overvågningstype/i),
@@ -794,7 +809,7 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
 
     const productSelect = screen.getByLabelText(/^produkt$/i);
     expect(
-      within(productSelect).getByRole("option", {
+      await within(productSelect).findByRole("option", {
         name: "Merrild Mellemristet Kaffe",
       }),
     ).toBeInTheDocument();
