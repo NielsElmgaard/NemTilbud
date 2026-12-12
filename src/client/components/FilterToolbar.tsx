@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import type {
   CategoryDto,
   OfferSortMode,
@@ -25,7 +25,7 @@ export interface FilterToolbarProps {
   onIncludeNonFoodChange: (include: boolean) => void;
 }
 
-export function FilterToolbar({
+export const FilterToolbar = memo(function FilterToolbar({
   window: activeWindow,
   onWindowChange,
   searchQuery,
@@ -183,4 +183,4 @@ export function FilterToolbar({
       </div>
     </div>
   );
-}
+});

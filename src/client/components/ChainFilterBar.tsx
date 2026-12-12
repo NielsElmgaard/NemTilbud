@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { ChainDto } from "../../shared/types.js";
 
 export interface ChainFilterBarProps {
@@ -16,7 +17,7 @@ function sameChainSet(a: readonly string[], b: readonly string[]): boolean {
   return b.every((id) => setA.has(id));
 }
 
-export function ChainFilterBar({
+export const ChainFilterBar = memo(function ChainFilterBar({
   chains,
   activeChainIds,
   defaultChainIds,
@@ -66,4 +67,4 @@ export function ChainFilterBar({
       ) : null}
     </div>
   );
-}
+});

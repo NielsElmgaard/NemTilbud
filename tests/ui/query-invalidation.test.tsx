@@ -796,13 +796,17 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
     await user.click(within(settingsDialog).getByRole("button", { name: "Gem indstillinger" }));
 
     await waitFor(() => {
-      expect(calls["GET /api/offers"]).toBe((beforeSettings["GET /api/offers"] ?? 0) + 1);
       expect(calls["GET /api/shopping-list"]).toBe(
         (beforeSettings["GET /api/shopping-list"] ?? 0) + 1,
       );
       expect(calls["POST /api/trip-plan/optimize"]).toBe(
         (beforeSettings["POST /api/trip-plan/optimize"] ?? 0) + 1,
       );
+    });
+    // Switching back to Tilbud fetches Offers for the updated Settings key (includeNonFood=true)
+    await user.click(screen.getByRole("tab", { name: /^tilbud$/i }));
+    await waitFor(() => {
+      expect(calls["GET /api/offers"]).toBe((beforeSettings["GET /api/offers"] ?? 0) + 1);
     });
 
     // 3. Switch to Indkøbsliste, add free-text item -> invalidates Shopping List & stale Trip Plan

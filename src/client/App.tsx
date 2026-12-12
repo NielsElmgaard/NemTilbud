@@ -4,31 +4,28 @@ import {
 } from "@tanstack/react-query";
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { filterAndSortProductGroups } from "../shared/offer-filtering.js";
 import type {
   CategoryDto,
   ChainDto,
   ClearShoppingListScope,
   CreateWatchRequest,
   OfferDto,
-  OfferSortMode,
   ProductOfferGroupDto,
   TripPlanPriorityMode,
   UpdateWatchRequest,
   WatchDto,
 } from "../shared/types.js";
 import { AliasRulesModal } from "./components/AliasRulesModal.js";
-import { ChainFilterBar } from "./components/ChainFilterBar.js";
-import { FilterToolbar, type ViewWindow } from "./components/FilterToolbar.js";
-import type { TargetProductOption } from "./components/OfferCorrectionControls.js";
+import {
+  OffersView,
+  type OffersViewFilterState,
+} from "./components/OffersView.js";
 import { ProductHistoryModal } from "./components/ProductHistoryModal.js";
-import { ProductOfferCard } from "./components/ProductOfferCard.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
@@ -79,13 +76,16 @@ import {
   useWatchesQuery,
   useWatchMatchesQuery,
 } from "./queries/use-watches-queries.js";
+import {
+  type AppViewTab,
+  readOfferUrlState,
+  syncOfferUrlState,
+} from "./url-state.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
   queryClient?: QueryClient;
 }
-
-type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
 
 const EMPTY_CHAINS: ChainDto[] = [];
 const EMPTY_CATEGORIES: CategoryDto[] = [];
@@ -94,10 +94,7 @@ const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
 
-function extractErrorMessage(
-  error: unknown,
-  fallback: string,
-): string {
+function extractErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
@@ -116,15 +113,11 @@ export function App({ fetchImpl, queryClient }: AppProps) {
 function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const fetcher = fetchImpl ?? defaultFetch;
 
+  const [initialUrlState] = useState(readOfferUrlState);
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
-  const [activeWindow, setActiveWindow] = useState<ViewWindow>("current");
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [sortMode, setSortMode] = useState<OfferSortMode>("category");
-  const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(false);
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<AppViewTab>("offers");
+  const [activeTab, setActiveTab] = useState<AppViewTab>(initialUrlState.tab);
   const [tripPlanEligibleChainIds, setTripPlanEligibleChainIds] = useState<
     string[] | null
   >(null);
@@ -141,14 +134,28 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     productName: string;
   } | null>(null);
   const [isAliasRulesOpen, setIsAliasRulesOpen] = useState<boolean>(false);
-  const [mergeSourceProduct, setMergeSourceProduct] = useState<{
-    productId: string;
-    productName: string;
-  } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasInitializedSettingsRef = useRef(false);
   const hasAutoCheckedRef = useRef(false);
+  const offersFilterStateRef = useRef<OffersViewFilterState>({
+    window: initialUrlState.window,
+    selectedCategoryId: initialUrlState.categoryId,
+    searchQuery: initialUrlState.q,
+    sortMode: initialUrlState.sort,
+    goodOffersOnly: initialUrlState.goodOffersOnly,
+  });
+
+  useEffect(() => {
+    syncOfferUrlState({
+      tab: activeTab,
+      window: offersFilterStateRef.current.window,
+      q: offersFilterStateRef.current.searchQuery,
+      categoryId: offersFilterStateRef.current.selectedCategoryId,
+      goodOffersOnly: offersFilterStateRef.current.goodOffersOnly,
+      sort: offersFilterStateRef.current.sortMode,
+    });
+  }, [activeTab]);
 
   // Reference & sync status queries (run immediately on mount)
   const syncStatusQuery = useSyncStatusQuery(fetcher);
@@ -247,14 +254,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   ]);
 
   // Domain server-state queries (enabled after bootstrap)
-  const offersQuery = useOffersQuery(
+  const watchFallbackOffersQuery = useOffersQuery(
     fetcher,
     {
-      window: activeWindow,
+      window: "current",
       chainIds: activeChainIds,
       includeNonFood,
     },
-    isBootstrapped,
+    isBootstrapped && activeTab === "watch-matches",
   );
 
   const productsQuery = useProductsQuery(
@@ -319,7 +326,23 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const reassignAliasRuleMutation = useReassignAliasRuleMutation(fetcher);
   const deleteAliasRuleMutation = useDeleteAliasRuleMutation(fetcher);
 
-  const rawGroups = offersQuery.data ?? EMPTY_GROUPS;
+  const runAddOffer = addOfferMutation.mutateAsync;
+  const runAddFreeText = addFreeTextMutation.mutateAsync;
+  const runUpdateShoppingList = updateShoppingListMutation.mutateAsync;
+  const runDeleteShoppingList = deleteShoppingListMutation.mutateAsync;
+  const runClearShoppingList = clearShoppingListMutation.mutateAsync;
+  const runCreateWatch = createWatchMutation.mutateAsync;
+  const runUpdateWatch = updateWatchMutation.mutateAsync;
+  const runDeleteWatch = deleteWatchMutation.mutateAsync;
+  const runMarkWatchMatchSeen = markWatchMatchSeenMutation.mutateAsync;
+  const runMarkAllWatchMatchesSeen =
+    markAllWatchMatchesSeenMutation.mutateAsync;
+  const runConvertWatchMatch = convertWatchMatchMutation.mutateAsync;
+  const runMergeProducts = mergeProductsMutation.mutateAsync;
+  const runReassignAliasRule = reassignAliasRuleMutation.mutateAsync;
+  const runDeleteAliasRule = deleteAliasRuleMutation.mutateAsync;
+
+  const watchFallbackGroups = watchFallbackOffersQuery.data ?? EMPTY_GROUPS;
   const allProducts = productsQuery.data ?? [];
   const shoppingList = shoppingListQuery.data ?? EMPTY_SHOPPING_LIST;
   const watches = watchesQuery.data ?? [];
@@ -327,28 +350,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const aliasRules = aliasRulesQuery.data ?? [];
   const syncStatus = syncStatusQuery.data ?? null;
   const tripPlan = tripPlanQuery.data ?? null;
-
-  const deferredSearchQuery = useDeferredValue(searchQuery);
-  const deferredCategoryId = useDeferredValue(selectedCategoryId);
-  const deferredGoodOffersOnly = useDeferredValue(goodOffersOnly);
-  const deferredSortMode = useDeferredValue(sortMode);
-
-  const groups = useMemo(
-    () =>
-      filterAndSortProductGroups(rawGroups, {
-        q: deferredSearchQuery,
-        categoryId: deferredCategoryId,
-        goodOffersOnly: deferredGoodOffersOnly,
-        sort: deferredSortMode,
-      }),
-    [
-      rawGroups,
-      deferredSearchQuery,
-      deferredCategoryId,
-      deferredGoodOffersOnly,
-      deferredSortMode,
-    ],
-  );
 
   const handleManualRefresh = async () => {
     setErrorMessage(null);
@@ -364,18 +365,21 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     }
   };
 
-  const handleToggleChain = (chainId: string) => {
-    setActiveChainIds((prev) => {
-      const current = prev ?? chains.map((c) => c.id);
-      return current.includes(chainId)
-        ? current.filter((id) => id !== chainId)
-        : [...current, chainId];
-    });
-  };
+  const handleToggleChain = useCallback(
+    (chainId: string) => {
+      setActiveChainIds((prev) => {
+        const current = prev ?? chains.map((c) => c.id);
+        return current.includes(chainId)
+          ? current.filter((id) => id !== chainId)
+          : [...current, chainId];
+      });
+    },
+    [chains],
+  );
 
-  const handleResetChains = () => {
+  const handleResetChains = useCallback(() => {
     setActiveChainIds([...defaultChainIds]);
-  };
+  }, [defaultChainIds]);
 
   const handleToggleTripPlanChain = (chainId: string) => {
     setTripPlanEligibleChainIds((prev) => {
@@ -433,7 +437,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     async (offer: OfferDto) => {
       setErrorMessage(null);
       try {
-        await addOfferMutation.mutateAsync(offer);
+        await runAddOffer(offer);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(
@@ -443,14 +447,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         );
       }
     },
-    [addOfferMutation],
+    [runAddOffer],
   );
 
   const handleAddFreeTextEntry = useCallback(
     async (label: string) => {
       setErrorMessage(null);
       try {
-        await addFreeTextMutation.mutateAsync(label);
+        await runAddFreeText(label);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(
@@ -460,14 +464,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         );
       }
     },
-    [addFreeTextMutation],
+    [runAddFreeText],
   );
 
   const handleUpdateShoppingListQuantity = useCallback(
     async (id: number, quantity: number) => {
       setErrorMessage(null);
       try {
-        await updateShoppingListMutation.mutateAsync({
+        await runUpdateShoppingList({
           id,
           patch: { quantity },
         });
@@ -480,14 +484,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         );
       }
     },
-    [updateShoppingListMutation],
+    [runUpdateShoppingList],
   );
 
   const handleToggleShoppingListChecked = useCallback(
     async (id: number, checked: boolean) => {
       setErrorMessage(null);
       try {
-        await updateShoppingListMutation.mutateAsync({
+        await runUpdateShoppingList({
           id,
           patch: { checked },
         });
@@ -497,14 +501,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         );
       }
     },
-    [updateShoppingListMutation],
+    [runUpdateShoppingList],
   );
 
   const handleDeleteShoppingListEntry = useCallback(
     async (id: number) => {
       setErrorMessage(null);
       try {
-        await deleteShoppingListMutation.mutateAsync(id);
+        await runDeleteShoppingList(id);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(
@@ -514,28 +518,28 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         );
       }
     },
-    [deleteShoppingListMutation],
+    [runDeleteShoppingList],
   );
 
   const handleClearShoppingList = useCallback(
     async (scope: ClearShoppingListScope) => {
       setErrorMessage(null);
       try {
-        await clearShoppingListMutation.mutateAsync(scope);
+        await runClearShoppingList(scope);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(err, "Kunne ikke rydde indkøbsliste."),
         );
       }
     },
-    [clearShoppingListMutation],
+    [runClearShoppingList],
   );
 
   const handleCreateWatch = useCallback(
     async (payload: CreateWatchRequest): Promise<boolean> => {
       setErrorMessage(null);
       try {
-        await createWatchMutation.mutateAsync(payload);
+        await runCreateWatch(payload);
         return true;
       } catch (err) {
         setErrorMessage(
@@ -544,14 +548,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         return false;
       }
     },
-    [createWatchMutation],
+    [runCreateWatch],
   );
 
   const handleUpdateWatch = useCallback(
     async (id: number, payload: UpdateWatchRequest): Promise<boolean> => {
       setErrorMessage(null);
       try {
-        await updateWatchMutation.mutateAsync({ id, payload });
+        await runUpdateWatch({ id, payload });
         return true;
       } catch (err) {
         setErrorMessage(
@@ -560,7 +564,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         return false;
       }
     },
-    [updateWatchMutation],
+    [runUpdateWatch],
   );
 
   const handleToggleWatchActive = useCallback(
@@ -574,46 +578,46 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     async (id: number) => {
       setErrorMessage(null);
       try {
-        await deleteWatchMutation.mutateAsync(id);
+        await runDeleteWatch(id);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(err, "Kunne ikke slette overvågning."),
         );
       }
     },
-    [deleteWatchMutation],
+    [runDeleteWatch],
   );
 
   const handleMarkWatchMatchSeen = useCallback(
     async (matchId: number) => {
       setErrorMessage(null);
       try {
-        await markWatchMatchSeenMutation.mutateAsync(matchId);
+        await runMarkWatchMatchSeen(matchId);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(err, "Kunne ikke markere fund som set."),
         );
       }
     },
-    [markWatchMatchSeenMutation],
+    [runMarkWatchMatchSeen],
   );
 
   const handleMarkAllWatchMatchesSeen = useCallback(async () => {
     setErrorMessage(null);
     try {
-      await markAllWatchMatchesSeenMutation.mutateAsync();
+      await runMarkAllWatchMatchesSeen();
     } catch (err) {
       setErrorMessage(
         extractErrorMessage(err, "Kunne ikke markere alle fund som set."),
       );
     }
-  }, [markAllWatchMatchesSeenMutation]);
+  }, [runMarkAllWatchMatchesSeen]);
 
   const handleAddWatchMatchToShoppingList = useCallback(
     async (matchId: number) => {
       setErrorMessage(null);
       try {
-        await convertWatchMatchMutation.mutateAsync(matchId);
+        await runConvertWatchMatch(matchId);
       } catch (err) {
         setErrorMessage(
           extractErrorMessage(
@@ -623,7 +627,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         );
       }
     },
-    [convertWatchMatchMutation],
+    [runConvertWatchMatch],
   );
 
   const shoppingListQuantitiesByOfferId = useMemo(() => {
@@ -643,100 +647,98 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     setIsAliasRulesOpen((prev) => !prev);
   };
 
-  const handleConfirmMerge = async (targetProductId: string) => {
-    if (!mergeSourceProduct) {
-      return;
-    }
-    setErrorMessage(null);
-    try {
-      await mergeProductsMutation.mutateAsync({
-        sourceProductId: mergeSourceProduct.productId,
-        targetProductId,
-      });
-      setMergeSourceProduct(null);
-    } catch (err) {
-      setErrorMessage(
-        extractErrorMessage(err, "Kunne ikke sammensmelte produkter."),
-      );
-    }
-  };
+  const handleConfirmMerge = useCallback(
+    async (
+      sourceProductId: string,
+      targetProductId: string,
+    ): Promise<boolean> => {
+      setErrorMessage(null);
+      try {
+        await runMergeProducts({
+          sourceProductId,
+          targetProductId,
+        });
+        return true;
+      } catch (err) {
+        setErrorMessage(
+          extractErrorMessage(err, "Kunne ikke sammensmelte produkter."),
+        );
+        return false;
+      }
+    },
+    [runMergeProducts],
+  );
 
-  const handleReassignCategory = async (
-    productId: string,
-    targetCategoryId: string,
-  ) => {
-    setErrorMessage(null);
-    try {
-      await reassignAliasRuleMutation.mutateAsync({
-        productId,
-        targetCategoryId,
-      });
-    } catch (err) {
-      setErrorMessage(extractErrorMessage(err, "Kunne ikke skifte kategori."));
-    }
-  };
+  const handleReassignCategory = useCallback(
+    async (productId: string, targetCategoryId: string) => {
+      setErrorMessage(null);
+      try {
+        await runReassignAliasRule({
+          productId,
+          targetCategoryId,
+        });
+      } catch (err) {
+        setErrorMessage(
+          extractErrorMessage(err, "Kunne ikke skifte kategori."),
+        );
+      }
+    },
+    [runReassignAliasRule],
+  );
 
-  const handleReassignOfferCategory = async (
-    offerId: string,
-    targetCategoryId: string,
-  ) => {
-    setErrorMessage(null);
-    try {
-      await reassignAliasRuleMutation.mutateAsync({
-        offerId,
-        targetCategoryId,
-      });
-    } catch (err) {
-      setErrorMessage(extractErrorMessage(err, "Kunne ikke skifte kategori."));
-    }
-  };
+  const handleReassignOfferCategory = useCallback(
+    async (offerId: string, targetCategoryId: string) => {
+      setErrorMessage(null);
+      try {
+        await runReassignAliasRule({
+          offerId,
+          targetCategoryId,
+        });
+      } catch (err) {
+        setErrorMessage(
+          extractErrorMessage(err, "Kunne ikke skifte kategori."),
+        );
+      }
+    },
+    [runReassignAliasRule],
+  );
 
-  const handleReassignOfferToProduct = async (
-    offerId: string,
-    targetProductId: string,
-  ) => {
-    setErrorMessage(null);
-    try {
-      await reassignAliasRuleMutation.mutateAsync({
-        offerId,
-        targetProductId,
-      });
-    } catch (err) {
-      setErrorMessage(extractErrorMessage(err, "Kunne ikke flytte tilbud."));
-    }
-  };
+  const handleReassignOfferToProduct = useCallback(
+    async (offerId: string, targetProductId: string) => {
+      setErrorMessage(null);
+      try {
+        await runReassignAliasRule({
+          offerId,
+          targetProductId,
+        });
+      } catch (err) {
+        setErrorMessage(extractErrorMessage(err, "Kunne ikke flytte tilbud."));
+      }
+    },
+    [runReassignAliasRule],
+  );
 
   const handleDeleteAliasRule = async (ruleId: number) => {
     setErrorMessage(null);
     try {
-      await deleteAliasRuleMutation.mutateAsync(ruleId);
+      await runDeleteAliasRule(ruleId);
     } catch (err) {
-      setErrorMessage(extractErrorMessage(err, "Kunne ikke slette aliasregel."));
+      setErrorMessage(
+        extractErrorMessage(err, "Kunne ikke slette aliasregel."),
+      );
     }
   };
 
-  const availableTargetProducts: TargetProductOption[] = useMemo(() => {
-    const byId = new Map<string, TargetProductOption>();
-    for (const product of allProducts) {
-      byId.set(product.id, {
-        productId: product.id,
-        productName: product.name,
-        categoryName: product.categoryName,
-      });
-    }
-    for (const group of rawGroups) {
-      if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
-        byId.set(group.productId, {
-          productId: group.productId,
-          productName: group.productName,
-          categoryName: group.categoryName,
-        });
-      }
-    }
-    return [...byId.values()].sort((a, b) =>
-      a.productName.localeCompare(b.productName, "da-DK"),
-    );
-  }, [allProducts, rawGroups]);
+  const handleOpenHistory = useCallback(
+    (productId: string, productName: string) => {
+      setHistoryTarget({ productId, productName });
+    },
+    [],
+  );
+
+  const handleOpenCorrectionControls = useCallback(() => {
+    setHasOpenedCorrectionControls(true);
+  }, []);
 
   const watchProductOptions: WatchProductOption[] = useMemo(() => {
     const byId = new Map<string, WatchProductOption>();
@@ -747,7 +749,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         brand: product.brand,
       });
     }
-    for (const group of rawGroups) {
+    for (const group of watchFallbackGroups) {
       if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
         byId.set(group.productId, {
           productId: group.productId,
@@ -759,46 +761,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     return [...byId.values()].sort((a, b) =>
       a.productName.localeCompare(b.productName, "da-DK"),
     );
-  }, [allProducts, rawGroups]);
-
-  const groupedByCategory = useMemo(() => {
-    if (sortMode !== "category" || selectedCategoryId) {
-      return null;
-    }
-    const sections: Array<{
-      categoryId: string;
-      categoryName: string;
-      items: ProductOfferGroupDto[];
-    }> = [];
-    const byId = new Map<string, (typeof sections)[number]>();
-    for (const group of groups) {
-      const existing = byId.get(group.categoryId);
-      if (existing) {
-        existing.items.push(group);
-      } else {
-        const section = {
-          categoryId: group.categoryId,
-          categoryName: group.categoryName,
-          items: [group],
-        };
-        byId.set(group.categoryId, section);
-        sections.push(section);
-      }
-    }
-    return sections;
-  }, [groups, sortMode, selectedCategoryId]);
-
-  const handleOpenCorrectionControls = useCallback(() => {
-    setHasOpenedCorrectionControls(true);
-  }, []);
-
-  const headingLabel =
-    activeWindow === "upcoming"
-      ? `Kommende tilbud (${groups.length})`
-      : `Aktuelle tilbud (${groups.length})`;
+  }, [allProducts, watchFallbackGroups]);
 
   const isBootstrapping = !isBootstrapped && !syncStatusQuery.isError;
-  const isLoading = isBootstrapping || offersQuery.isPending;
   const isSyncing = syncMutation.isPending;
   const isSavingSettings = saveSettingsMutation.isPending;
   const isSavingTripPlanDefaults = saveTripPlanDefaultsMutation.isPending;
@@ -829,7 +794,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   const queryError =
     syncStatusQuery.error ??
-    offersQuery.error ??
     tripPlanQuery.error ??
     (isAliasRulesOpen ? aliasRulesQuery.error : null);
 
@@ -1025,142 +989,32 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             onSaveDefaults={handleSaveTripPlanDefaults}
           />
         ) : (
-          <>
-            <ChainFilterBar
-              chains={chains}
-              activeChainIds={activeChainIds ?? chains.map((c) => c.id)}
-              defaultChainIds={defaultChainIds}
-              onToggleChain={handleToggleChain}
-              onResetToDefaults={handleResetChains}
-            />
-
-            <FilterToolbar
-              window={activeWindow}
-              onWindowChange={setActiveWindow}
-              searchQuery={searchQuery}
-              onSearchQueryChange={setSearchQuery}
-              categories={categories}
-              selectedCategoryId={selectedCategoryId}
-              onCategoryChange={setSelectedCategoryId}
-              sortMode={sortMode}
-              onSortChange={setSortMode}
-              goodOffersOnly={goodOffersOnly}
-              onGoodOffersOnlyChange={setGoodOffersOnly}
-              includeNonFood={includeNonFood}
-              onIncludeNonFoodChange={setIncludeNonFood}
-            />
-
-            <div className="toolbar">
-              <h2 className="section-heading">{headingLabel}</h2>
-            </div>
-
-            {mergeSourceProduct ? (
-              <div className="merge-banner" role="status">
-                <span>
-                  Vælg et produkt at sammensmelte{" "}
-                  <strong>&quot;{mergeSourceProduct.productName}&quot;</strong>{" "}
-                  med.
-                </span>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => setMergeSourceProduct(null)}
-                  disabled={isCorrectionSubmitting}
-                >
-                  Annuller
-                </button>
-              </div>
-            ) : null}
-
-            {isLoading && groups.length === 0 ? (
-              <div className="empty-state">Henter tilbud...</div>
-            ) : groups.length === 0 ? (
-              <div className="empty-state">
-                {activeChainIds !== null && activeChainIds.length === 0
-                  ? "Ingen kæder valgt. Slå en eller flere kæder til ovenfor for at se tilbud."
-                  : activeWindow === "upcoming"
-                    ? "Ingen kommende tilbud fundet for dine valgte filtre."
-                    : 'Ingen aktuelle tilbud fundet. Prøv at justere dine filtre eller klik på "Opdater tilbud".'}
-              </div>
-            ) : groupedByCategory && groupedByCategory.length > 1 ? (
-              <div className="category-sections">
-                {groupedByCategory.map((section) => (
-                  <section
-                    key={section.categoryId}
-                    className="category-section"
-                  >
-                    <h3 className="category-section-heading">
-                      {section.categoryName}{" "}
-                      <span className="category-count">
-                        ({section.items.length})
-                      </span>
-                    </h3>
-                    <div className="offers-grid">
-                      {section.items.map((group) => (
-                        <ProductOfferCard
-                          key={group.productId}
-                          group={group}
-                          onAddOfferToShoppingList={
-                            handleAddOfferToShoppingList
-                          }
-                          shoppingListQuantitiesByOfferId={
-                            shoppingListQuantitiesByOfferId
-                          }
-                          addingOfferId={addingOfferId}
-                          onOpenHistory={(productId, productName) =>
-                            setHistoryTarget({ productId, productName })
-                          }
-                          categories={categories}
-                          availableTargetProducts={availableTargetProducts}
-                          mergeSourceProduct={mergeSourceProduct}
-                          isCorrectionSubmitting={isCorrectionSubmitting}
-                          onStartMerge={setMergeSourceProduct}
-                          onConfirmMerge={handleConfirmMerge}
-                          onCancelMerge={() => setMergeSourceProduct(null)}
-                          onReassignCategory={handleReassignCategory}
-                          onReassignOfferCategory={handleReassignOfferCategory}
-                          onReassignOfferToProduct={
-                            handleReassignOfferToProduct
-                          }
-                          onOpenCorrectionControls={
-                            handleOpenCorrectionControls
-                          }
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <div className="offers-grid">
-                {groups.map((group) => (
-                  <ProductOfferCard
-                    key={group.productId}
-                    group={group}
-                    onAddOfferToShoppingList={handleAddOfferToShoppingList}
-                    shoppingListQuantitiesByOfferId={
-                      shoppingListQuantitiesByOfferId
-                    }
-                    addingOfferId={addingOfferId}
-                    onOpenHistory={(productId, productName) =>
-                      setHistoryTarget({ productId, productName })
-                    }
-                    categories={categories}
-                    availableTargetProducts={availableTargetProducts}
-                    mergeSourceProduct={mergeSourceProduct}
-                    isCorrectionSubmitting={isCorrectionSubmitting}
-                    onStartMerge={setMergeSourceProduct}
-                    onConfirmMerge={handleConfirmMerge}
-                    onCancelMerge={() => setMergeSourceProduct(null)}
-                    onReassignCategory={handleReassignCategory}
-                    onReassignOfferCategory={handleReassignOfferCategory}
-                    onReassignOfferToProduct={handleReassignOfferToProduct}
-                    onOpenCorrectionControls={handleOpenCorrectionControls}
-                  />
-                ))}
-              </div>
-            )}
-          </>
+          <OffersView
+            fetcher={fetcher}
+            isBootstrapped={isBootstrapped}
+            isBootstrapping={isBootstrapping}
+            chains={chains}
+            categories={categories}
+            defaultChainIds={defaultChainIds}
+            activeChainIds={activeChainIds}
+            includeNonFood={includeNonFood}
+            allProducts={allProducts}
+            shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+            addingOfferId={addingOfferId}
+            isCorrectionSubmitting={isCorrectionSubmitting}
+            hasGlobalError={Boolean(displayedError)}
+            persistedStateRef={offersFilterStateRef}
+            onToggleChain={handleToggleChain}
+            onResetChains={handleResetChains}
+            onIncludeNonFoodChange={setIncludeNonFood}
+            onAddOfferToShoppingList={handleAddOfferToShoppingList}
+            onOpenHistory={handleOpenHistory}
+            onConfirmMerge={handleConfirmMerge}
+            onReassignCategory={handleReassignCategory}
+            onReassignOfferCategory={handleReassignOfferCategory}
+            onReassignOfferToProduct={handleReassignOfferToProduct}
+            onOpenCorrectionControls={handleOpenCorrectionControls}
+          />
         )}
       </main>
 

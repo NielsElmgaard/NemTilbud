@@ -994,4 +994,175 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     ).toBeInTheDocument();
     expect(productRequests).toHaveLength(1);
   });
+
+  it("lazily mounts correction controls only on the opened card, excludes self from target products, and unmounts cleanly on close or merge", async () => {
+    const user = userEvent.setup();
+
+    const milkOffer = makeOffer({
+      id: "rema-maelk",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Økologisk Sødmælk",
+      totalPrice: 12,
+      productId: "prod:soedmaelk",
+      productName: "Økologisk Sødmælk",
+      categoryId: "maelk-og-mejeri",
+      categoryName: "Mælk & mejeri",
+    });
+
+    const cheeseOffer = makeOffer({
+      id: "netto-ost",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Danbo Mellemlagret",
+      totalPrice: 35,
+      productId: "prod:danbo",
+      productName: "Danbo Mellemlagret",
+      categoryId: "ost",
+      categoryName: "Ost",
+    });
+
+    const groupsState: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:soedmaelk",
+        productName: "Økologisk Sødmælk",
+        brand: null,
+        categoryId: "maelk-og-mejeri",
+        categoryName: "Mælk & mejeri",
+        categorySortOrder: 6,
+        bestOffer: milkOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+      {
+        productId: "prod:danbo",
+        productName: "Danbo Mellemlagret",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: cheeseOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settingsFixture);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: groupsState,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsState.length,
+            totalOffers: groupsState.length,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Økologisk Sødmælk")).toBeInTheDocument();
+    expect(screen.getByText("Danbo Mellemlagret")).toBeInTheDocument();
+
+    // Closed cards must not mount any correction form controls
+    expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Flyt tilbud til produkt"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Gem kategori" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Flyt tilbud" }),
+    ).not.toBeInTheDocument();
+
+    const milkCard = screen.getByText("Økologisk Sødmælk").closest("article")!;
+    const cheeseCard = screen
+      .getByText("Danbo Mellemlagret")
+      .closest("article")!;
+
+    const milkToggle = within(milkCard).getByRole("button", {
+      name: "Ret match",
+    });
+    const cheeseToggle = within(cheeseCard).getByRole("button", {
+      name: "Ret match",
+    });
+    expect(milkToggle).toHaveAttribute("aria-expanded", "false");
+    expect(cheeseToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Open corrections only on milkCard
+    await user.click(milkToggle);
+    expect(milkToggle).toHaveAttribute("aria-expanded", "true");
+    expect(cheeseToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Correction editor mounted only inside milkCard, excluding self from target products
+    expect(within(milkCard).getByLabelText("Ny kategori")).toHaveValue(
+      "maelk-og-mejeri",
+    );
+    const targetProductSelect = within(milkCard).getByLabelText(
+      "Flyt tilbud til produkt",
+    );
+    expect(
+      within(targetProductSelect).queryByRole("option", {
+        name: /Økologisk Sødmælk/,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(targetProductSelect).getByRole("option", {
+        name: /Danbo Mellemlagret/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(cheeseCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+
+    // Modify category without saving, then close -> unmounts cleanly
+    await user.selectOptions(
+      within(milkCard).getByLabelText("Ny kategori"),
+      "ost",
+    );
+    await user.click(
+      within(milkCard).getByRole("button", { name: "Luk ret match" }),
+    );
+    expect(
+      within(milkCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(milkCard).getByRole("button", { name: "Ret match" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    // Reopening starts fresh at the card's current category
+    await user.click(
+      within(milkCard).getByRole("button", { name: "Ret match" }),
+    );
+    expect(within(milkCard).getByLabelText("Ny kategori")).toHaveValue(
+      "maelk-og-mejeri",
+    );
+
+    // Starting and cancelling a merge closes the correction editor cleanly
+    await user.click(
+      within(milkCard).getByRole("button", { name: "Sammensmelt" }),
+    );
+    expect(
+      within(milkCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+    await user.click(within(milkCard).getByRole("button", { name: "Annuller" }));
+    expect(
+      within(milkCard).queryByLabelText("Ny kategori"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(milkCard).getByRole("button", { name: "Ret match" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
 });

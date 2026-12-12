@@ -776,4 +776,153 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     expect(screen.queryByText("Lurpak Smør")).not.toBeInTheDocument();
     expect(offerRequestsB).toHaveLength(1);
   });
+
+  it("keeps all matching Product cards in the Category grid DOM without virtualization/pagination and preserves search/window state across tab switches", async () => {
+    const user = userEvent.setup();
+    const settings: AppSettingsDto = {
+      defaultChainIds: ["rema-1000", "netto", "lidl"],
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    const manyGroups: ProductOfferGroupDto[] = [];
+    const targetCategories = categoriesFixture.slice(0, 3);
+    for (let catIdx = 0; catIdx < targetCategories.length; catIdx++) {
+      const cat = targetCategories[catIdx]!;
+      for (let itemIdx = 1; itemIdx <= 8; itemIdx++) {
+        const idx = catIdx * 8 + itemIdx;
+        const productId = `prod:bulk-${idx}`;
+        const productName = `Bulk Vare ${String(idx).padStart(2, "0")}`;
+        const mainOffer = makeOffer({
+          id: `offer-bulk-${idx}-a`,
+          chainId: "rema-1000",
+          chainName: "REMA 1000",
+          title: productName,
+          totalPrice: 10 + itemIdx,
+          productId,
+          productName,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          unitPriceMin: 20 + itemIdx,
+          unitPriceMax: 20 + itemIdx,
+          standardUnit: "kg",
+          packSizeDisplay: "500 g",
+        });
+        const altOffer =
+          idx === 1
+            ? makeOffer({
+                id: `offer-bulk-${idx}-b`,
+                chainId: "netto",
+                chainName: "Netto",
+                chainColor: "#E5B800",
+                title: productName,
+                totalPrice: 49.5,
+                productId,
+                productName,
+                categoryId: cat.id,
+                categoryName: cat.name,
+                unitPriceMin: 99,
+                unitPriceMax: 99,
+                standardUnit: "kg",
+                packSizeDisplay: "500 g",
+              })
+            : null;
+        manyGroups.push({
+          productId,
+          productName,
+          brand: null,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          categorySortOrder: cat.sortOrder,
+          bestOffer: mainOffer,
+          alternativeOffers: altOffer ? [altOffer] : [],
+          offerCount: altOffer ? 2 : 1,
+          chainCount: altOffer ? 2 : 1,
+        });
+      }
+    }
+
+    const offerRequests: string[] = [];
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/shopping-list")) {
+        return jsonResponse({
+          entries: [],
+          summary: {
+            totalEntries: 0,
+            uncheckedEntries: 0,
+            checkedEntries: 0,
+            offerEntries: 0,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        });
+      }
+      if (url.startsWith("/api/offers")) {
+        offerRequests.push(url);
+        return jsonResponse({
+          groups: manyGroups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: manyGroups.length,
+            totalOffers: manyGroups.reduce((sum, g) => sum + g.offerCount, 0),
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    // All 24 cards across all 3 category sections are rendered simultaneously in DOM
+    expect(await screen.findByText("Bulk Vare 01")).toBeInTheDocument();
+    expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Aktuelle tilbud (24)" }),
+    ).toBeInTheDocument();
+    expect(document.querySelectorAll(".category-section")).toHaveLength(3);
+    expect(document.querySelectorAll("article.offer-card")).toHaveLength(24);
+    expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
+
+    // Expand an alternative offer, open & close Settings modal -> expanded card state stays intact
+    await user.click(screen.getByRole("button", { name: /Vis 1 andet tilbud/i }));
+    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
+    expect(screen.getByRole("dialog", { name: "Indstillinger" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Luk" }));
+    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+
+    // Filter with search -> narrows cards immediately, switch tabs & return -> search preserved with zero extra requests
+    const searchInput = screen.getByLabelText("Søg i tilbud");
+    await user.type(searchInput, "Bulk Vare 24");
+    await waitFor(() => {
+      expect(document.querySelectorAll("article.offer-card")).toHaveLength(1);
+    });
+    expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
+    expect(screen.queryByText("Bulk Vare 01")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /indkøbsliste/i }));
+    expect(
+      await screen.findByRole("heading", { name: /indkøbsliste/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Tilbud" }));
+    expect(screen.getByLabelText("Søg i tilbud")).toHaveValue("Bulk Vare 24");
+    expect(document.querySelectorAll("article.offer-card")).toHaveLength(1);
+    expect(screen.getByText("Bulk Vare 24")).toBeInTheDocument();
+
+    // Clearing search restores all 24 cards in the Category grid
+    await user.clear(screen.getByLabelText("Søg i tilbud"));
+    await waitFor(() => {
+      expect(document.querySelectorAll("article.offer-card")).toHaveLength(24);
+    });
+    expect(offerRequests).toHaveLength(1);
+  });
 });
