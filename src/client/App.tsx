@@ -33,7 +33,6 @@ import type {
 } from "../shared/types.js";
 import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import {
-  DEFAULT_OFFERS_FILTER_STATE,
   OffersView,
   type OffersViewFilterState,
 } from "./components/OffersView.js";
@@ -54,13 +53,16 @@ import {
   fetchOffersGroups,
   offersQueryKey,
 } from "./query-client.js";
+import {
+  type AppViewTab,
+  readOfferUrlState,
+  syncOfferUrlState,
+} from "./url-state.js";
 
 export interface AppProps {
   fetchImpl?: typeof fetch;
   queryClient?: QueryClient;
 }
-
-type AppViewTab = "offers" | "watch-matches" | "shopping-list" | "trip-plan";
 
 const EMPTY_WATCH_MATCHES: WatchMatchesResponse = {
   matches: [],
@@ -109,10 +111,11 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [defaultTripPlanMaxChains, setDefaultTripPlanMaxChains] =
     useState<number>(2);
 
+  const [initialUrlState] = useState(readOfferUrlState);
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<AppViewTab>("offers");
+  const [activeTab, setActiveTab] = useState<AppViewTab>(initialUrlState.tab);
   const [shoppingList, setShoppingList] =
     useState<ShoppingListResponse>(EMPTY_SHOPPING_LIST);
   const [addingOfferId, setAddingOfferId] = useState<string | null>(null);
@@ -165,8 +168,23 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const isAliasRulesOpenRef = useRef(isAliasRulesOpen);
   isAliasRulesOpenRef.current = isAliasRulesOpen;
   const offersFilterStateRef = useRef<OffersViewFilterState>({
-    ...DEFAULT_OFFERS_FILTER_STATE,
+    window: initialUrlState.window,
+    selectedCategoryId: initialUrlState.categoryId,
+    searchQuery: initialUrlState.q,
+    sortMode: initialUrlState.sort,
+    goodOffersOnly: initialUrlState.goodOffersOnly,
   });
+
+  useEffect(() => {
+    syncOfferUrlState({
+      tab: activeTab,
+      window: offersFilterStateRef.current.window,
+      q: offersFilterStateRef.current.searchQuery,
+      categoryId: offersFilterStateRef.current.selectedCategoryId,
+      goodOffersOnly: offersFilterStateRef.current.goodOffersOnly,
+      sort: offersFilterStateRef.current.sortMode,
+    });
+  }, [activeTab]);
 
   const watchFallbackOffersQuery = useQuery({
     queryKey: offersQueryKey({

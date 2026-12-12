@@ -23,6 +23,7 @@ import {
   fetchOffersGroups,
   offersQueryKey,
 } from "../query-client.js";
+import { syncOfferUrlState } from "../url-state.js";
 import { ChainFilterBar } from "./ChainFilterBar.js";
 import { FilterToolbar, type ViewWindow } from "./FilterToolbar.js";
 import type { TargetProductOption } from "./OfferCorrectionControls.js";
@@ -35,14 +36,6 @@ export interface OffersViewFilterState {
   sortMode: OfferSortMode;
   goodOffersOnly: boolean;
 }
-
-export const DEFAULT_OFFERS_FILTER_STATE: OffersViewFilterState = {
-  window: "current",
-  selectedCategoryId: "",
-  searchQuery: "",
-  sortMode: "category",
-  goodOffersOnly: false,
-};
 
 interface CategorySection {
   categoryId: string;
@@ -357,6 +350,14 @@ export const OffersView = memo(function OffersView({
         goodOffersOnly,
       };
     }
+    syncOfferUrlState({
+      tab: "offers",
+      window: activeWindow,
+      q: searchQuery,
+      categoryId: selectedCategoryId,
+      goodOffersOnly,
+      sort: sortMode,
+    });
   }, [
     persistedStateRef,
     activeWindow,
