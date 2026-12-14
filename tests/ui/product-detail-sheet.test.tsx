@@ -321,6 +321,27 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
       if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
       if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
       if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/products/prod%3Ahavredrik/history") {
+        return jsonResponse({
+          productId: "prod:havredrik",
+          productName: "Økologisk Havredrik Barista",
+          brand: null,
+          categoryId: "kaffe-og-te",
+          categoryName: "Kaffe & te",
+          summary: {
+            standardUnit: "kg",
+            medianUnitPrice: 14,
+            minUnitPrice: 12,
+            maxUnitPrice: 16,
+            dataPointCount: 3,
+            minimumDataPoints: 3,
+            hasSufficientHistory: true,
+            windowStart: "2025-11-30T10:00:00.000Z",
+            windowEnd: "2026-11-30T10:00:00.000Z",
+          },
+          points: [],
+        });
+      }
       if (url.pathname === "/api/offers") {
         return jsonResponse({
           groups,
@@ -440,6 +461,7 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
   it("opens ProductDetailSheet on card tap with full disclosures, expanded Next-Week Warnings, alternative Offers, and Escape/backdrop dismissal", async () => {
     const user = userEvent.setup();
     const addedOfferIds: string[] = [];
+    const historyRequests: string[] = [];
 
     const insufficientVerdict: PriceVerdictDto = {
       status: "insufficient_history",
@@ -566,6 +588,27 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
       if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
       if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
       if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/products/prod%3Ahavredrik/history") {
+        return jsonResponse({
+          productId: "prod:havredrik",
+          productName: "Økologisk Havredrik Barista",
+          brand: null,
+          categoryId: "kaffe-og-te",
+          categoryName: "Kaffe & te",
+          summary: {
+            standardUnit: "kg",
+            medianUnitPrice: 14,
+            minUnitPrice: 12,
+            maxUnitPrice: 16,
+            dataPointCount: 3,
+            minimumDataPoints: 3,
+            hasSufficientHistory: true,
+            windowStart: "2025-11-30T10:00:00.000Z",
+            windowEnd: "2026-11-30T10:00:00.000Z",
+          },
+          points: [],
+        });
+      }
       if (url.pathname === "/api/offers") {
         return jsonResponse({
           groups,
@@ -576,6 +619,10 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
             totalOffers: 4,
           },
         } satisfies OffersResponse);
+      }
+      if (url.pathname.startsWith("/api/products/") && url.pathname.endsWith("/history")) {
+        historyRequests.push(url.pathname);
+        return jsonResponse({ error: "Not found" }, 404);
       }
       if (url.pathname === "/api/shopping-list" && method === "GET") {
         return jsonResponse({
@@ -639,9 +686,14 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     ).toBeInTheDocument();
     expect(within(dialog).getByText("44,00 kr/kg")).toBeInTheDocument();
     expect(within(dialog).getByText("60,00 kr/kg")).toBeInTheDocument();
+    const sheetTabs = within(dialog).getByRole("tablist");
     expect(
-      within(dialog).getByRole("button", { name: /Prishistorik/i }),
-    ).toBeInTheDocument();
+      within(sheetTabs).getByRole("tab", { name: "Tilbud" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(sheetTabs).getByRole("tab", { name: "Prishistorik" }),
+    ).toHaveAttribute("aria-selected", "false");
+    expect(historyRequests).toHaveLength(0);
 
     // Add alternative offer from inside detail sheet
     const altList = within(dialog).getByRole("list");
@@ -684,7 +736,7 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     ).toBeInTheDocument();
     await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
 
-    // Unlinked offer:* group hides Prishistorik
+    // Unlinked offer:* group omits Prishistorik tab and tablist
     const unlinkedCard = screen
       .getByRole("heading", { name: "Løst Tilbud" })
       .closest("article")!;
@@ -692,6 +744,10 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     const unlinkedDialog = await screen.findByRole("dialog", {
       name: /Løst Tilbud/i,
     });
+    expect(within(unlinkedDialog).queryByRole("tablist")).toBeNull();
+    expect(
+      within(unlinkedDialog).queryByRole("tab", { name: /Prishistorik/i }),
+    ).toBeNull();
     expect(
       within(unlinkedDialog).queryByRole("button", { name: /Prishistorik/i }),
     ).toBeNull();
@@ -823,6 +879,27 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
           ],
         });
       }
+      if (url.pathname === "/api/products/prod%3Ahavredrik/history") {
+        return jsonResponse({
+          productId: "prod:havredrik",
+          productName: "Økologisk Havredrik Barista",
+          brand: null,
+          categoryId: "kaffe-og-te",
+          categoryName: "Kaffe & te",
+          summary: {
+            standardUnit: "kg",
+            medianUnitPrice: 14,
+            minUnitPrice: 12,
+            maxUnitPrice: 16,
+            dataPointCount: 3,
+            minimumDataPoints: 3,
+            hasSufficientHistory: true,
+            windowStart: "2025-11-30T10:00:00.000Z",
+            windowEnd: "2026-11-30T10:00:00.000Z",
+          },
+          points: [],
+        });
+      }
       if (url.pathname === "/api/offers") {
         return jsonResponse({
           groups,
@@ -927,5 +1004,58 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     expect(
       within(unlinkedMenu).queryByRole("menuitem", { name: "Sammensmelt" }),
     ).toBeNull();
+    await user.click(
+      within(unlinkedDialog2).getByRole("button", { name: "Luk" }),
+    );
+
+    // Navigating Prishistorik -> ... -> Ret match -> Tilbage keeps tab navigation clean without stale state
+    await user.click(havreCard);
+    const havreDialog = await screen.findByRole("dialog", {
+      name: /Økologisk Havredrik Barista/i,
+    });
+    await user.click(
+      within(havreDialog).getByRole("tab", { name: "Prishistorik" }),
+    );
+    expect(
+      await within(havreDialog).findByText("14,00 kr/kg"),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(havreDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(havreDialog).getByRole("menuitem", { name: "Ret match" }),
+    );
+    expect(within(havreDialog).queryByRole("tablist")).toBeNull();
+    expect(
+      within(havreDialog).getByLabelText("Flyt tilbud til produkt"),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(havreDialog).getByRole("button", { name: /tilbage/i }),
+    );
+    const restoredTabs = within(havreDialog).getByRole("tablist");
+    expect(
+      within(restoredTabs).getByRole("tab", { name: "Prishistorik" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await user.click(within(restoredTabs).getByRole("tab", { name: "Tilbud" }));
+    expect(
+      within(havreDialog).getByRole("button", {
+        name: /tilføj til indkøbsliste/i,
+      }),
+    ).toBeInTheDocument();
+
+    // Closing and opening another product resets to Tilbud tab
+    await user.click(within(havreDialog).getByRole("button", { name: "Luk" }));
+    await user.click(oatlyCard);
+    const oatlyDialog = await screen.findByRole("dialog", {
+      name: /Oatly iKaffe/i,
+    });
+    expect(
+      within(oatlyDialog).getByRole("tab", { name: "Tilbud" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(oatlyDialog).getByRole("tab", { name: "Prishistorik" }),
+    ).toHaveAttribute("aria-selected", "false");
   });
 });

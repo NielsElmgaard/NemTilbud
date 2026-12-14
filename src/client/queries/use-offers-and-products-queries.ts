@@ -81,6 +81,7 @@ export function useProductsQuery(fetcher: typeof fetch, enabled: boolean) {
 export function useProductHistoryQuery(
   fetcher: typeof fetch,
   productId: string,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: productHistoryQueryKey(productId),
@@ -92,5 +93,6 @@ export function useProductHistoryQuery(
         "Kunne ikke hente prishistorik",
       );
     },
+    enabled: enabled && Boolean(productId),
   });
 }

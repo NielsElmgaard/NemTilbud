@@ -255,18 +255,15 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
 
     expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
 
-    // Open Product history once via ProductDetailSheet (cached) and open Watches tab once (fetches /api/products)
+    // Open Product history tab once via ProductDetailSheet (cached) and open Watches tab once (fetches /api/products)
     await user.click(screen.getByText("Lurpak Smør").closest("article")!);
-    const detailDialog1 = await screen.findByRole("dialog", {
+    const dialog1 = await screen.findByRole("dialog", {
       name: /Lurpak Smør/i,
     });
     await user.click(
-      within(detailDialog1).getByRole("button", {
-        name: /Prishistorik for Lurpak Smør/i,
-      }),
+      within(dialog1).getByRole("tab", { name: "Prishistorik" }),
     );
-    const dialog1 = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
-    expect(within(dialog1).getByText("60,00 kr/kg")).toBeInTheDocument();
+    expect(await within(dialog1).findByText("60,00 kr/kg")).toBeInTheDocument();
     await user.click(within(dialog1).getByRole("button", { name: "Luk" }));
 
     await user.click(screen.getByRole("tab", { name: /nye fund/i }));
@@ -311,19 +308,16 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
     // Unread Watch Match badge reflects post-sync matches
     expect(screen.getByRole("tab", { name: /nye fund/i })).toHaveTextContent("2");
 
-    // Reopen Product history -> invalidated by sync, so refetches fresh 50,00 kr/kg
+    // Reopen Product history tab -> invalidated by sync, so refetches fresh 50,00 kr/kg
     await user.click(
       screen.getByText("Lurpak Smør Opdateret").closest("article")!,
     );
-    const detailDialog2 = await screen.findByRole("dialog", {
+    const dialog2 = await screen.findByRole("dialog", {
       name: /Lurpak Smør Opdateret/i,
     });
     await user.click(
-      within(detailDialog2).getByRole("button", {
-        name: /Prishistorik for Lurpak Smør Opdateret/i,
-      }),
+      within(dialog2).getByRole("tab", { name: "Prishistorik" }),
     );
-    const dialog2 = await screen.findByRole("dialog");
     expect(await within(dialog2).findByText("50,00 kr/kg")).toBeInTheDocument();
     expect(calls["GET /api/products/prod%3Alurpak/history"]).toBe(2);
   });
@@ -496,17 +490,17 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
     render(<App fetchImpl={stubFetch} />);
     expect(await screen.findByText("Gårdens Specialitet")).toBeInTheDocument();
 
-    // Open history modal once via detail sheet so it's cached
+    // Open history tab once via detail sheet so it's cached
     await user.click(screen.getByText("Gårdens Specialitet").closest("article")!);
-    const specialDetail1 = await screen.findByRole("dialog", {
+    const historyDialog1 = await screen.findByRole("dialog", {
       name: /Gårdens Specialitet/i,
     });
     await user.click(
-      within(specialDetail1).getByRole("button", {
-        name: /Prishistorik for Gårdens Specialitet/i,
-      }),
+      within(historyDialog1).getByRole("tab", { name: "Prishistorik" }),
     );
-    const historyDialog1 = await screen.findByRole("dialog");
+    expect(
+      await within(historyDialog1).findByText("12 mdr. median"),
+    ).toBeInTheDocument();
     await user.click(within(historyDialog1).getByRole("button", { name: "Luk" }));
 
     // Open Settings -> Aliasregler tab -> fetches GET /api/alias-rules once
@@ -594,19 +588,21 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
     );
     await user.click(within(rulesDialog2).getByRole("button", { name: "Luk" }));
 
-    // Reopen Product history -> invalidated by reassignment, so refetches fresh category
+    // Reopen Product history tab -> invalidated by reassignment, so refetches fresh category
     await user.click(screen.getByText("Gårdens Specialitet").closest("article")!);
-    const specialDetail2 = await screen.findByRole("dialog", {
+    const historyDialog2 = await screen.findByRole("dialog", {
       name: /Gårdens Specialitet/i,
     });
     await user.click(
-      within(specialDetail2).getByRole("button", {
-        name: /Prishistorik for Gårdens Specialitet/i,
-      }),
+      within(historyDialog2).getByRole("tab", { name: "Prishistorik" }),
     );
-    const historyDialog2 = await screen.findByRole("dialog");
-    expect(await within(historyDialog2).findByText("Ost")).toBeInTheDocument();
-    expect(calls["GET /api/products/prod%3Aspecial/history"]).toBe(2);
+    expect(
+      await within(historyDialog2).findByText("12 mdr. median"),
+    ).toBeInTheDocument();
+    expect(within(historyDialog2).getByText("Ost")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(calls["GET /api/products/prod%3Aspecial/history"]).toBe(2);
+    });
   });
 
   it("invalidates Watches, Watch Matches, Shopping List, and active Trip Plan across Settings, Shopping List, Watch, and Watch Match mutations", async () => {

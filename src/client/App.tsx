@@ -24,7 +24,6 @@ import {
   OffersView,
   type OffersViewFilterState,
 } from "./components/OffersView.js";
-import { ProductHistoryModal } from "./components/ProductHistoryModal.js";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { TripPlanView } from "./components/TripPlanView.js";
@@ -128,10 +127,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("defaults");
-  const [historyTarget, setHistoryTarget] = useState<{
-    productId: string;
-    productName: string;
-  } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasInitializedSettingsRef = useRef(false);
@@ -609,13 +604,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     }, "Kunne ikke slette aliasregel.");
   };
 
-  const handleOpenHistory = useCallback(
-    (productId: string, productName: string) => {
-      setHistoryTarget({ productId, productName });
-    },
-    [],
-  );
-
   const handleOpenCorrectionControls = useCallback(() => {
     setHasOpenedCorrectionControls(true);
   }, []);
@@ -976,7 +964,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             onResetChains={handleResetChains}
             onIncludeNonFoodChange={setIncludeNonFood}
             onAddOfferToShoppingList={handleAddOfferToShoppingList}
-            onOpenHistory={handleOpenHistory}
             onConfirmMerge={handleConfirmMerge}
             onReassignCategory={handleReassignCategory}
             onReassignOfferCategory={handleReassignOfferCategory}
@@ -985,15 +972,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           />
         )}
       </main>
-
-      {historyTarget ? (
-        <ProductHistoryModal
-          productId={historyTarget.productId}
-          productName={historyTarget.productName}
-          fetcher={fetcher}
-          onClose={() => setHistoryTarget(null)}
-        />
-      ) : null}
     </div>
   );
 }

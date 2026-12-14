@@ -565,6 +565,8 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
       ],
     };
 
+    let resolveHistoryPromise: ((res: Response) => void) | null = null;
+
     const stubFetch: typeof fetch = async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
@@ -586,7 +588,9 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
       if (url.includes("/api/products/") && url.endsWith("/history")) {
         historyRequests.push(url);
         if (url.includes("lurpak")) {
-          return jsonResponse(lurpakHistoryFixture);
+          return new Promise<Response>((resolve) => {
+            resolveHistoryPromise = resolve;
+          });
         }
         if (url.includes("merrild")) {
           return jsonResponse(merrildHistoryFixture);
@@ -599,81 +603,134 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
 
     expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
 
-    // Open Product detail sheet, then Price History modal for Lurpak Smør
+    // Open Product detail sheet on Tilbud tab -> zero history fetch until Prishistorik is selected
     await user.click(screen.getByText("Lurpak Smør").closest("article")!);
-    const lurpakDetailDialog = await screen.findByRole("dialog", {
+    const dialog = await screen.findByRole("dialog", {
       name: /Lurpak Smør/i,
     });
-    const historyBtn = within(lurpakDetailDialog).getByRole("button", {
-      name: /Prishistorik for Lurpak Smør/i,
-    });
-    await user.click(historyBtn);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(historyRequests).toHaveLength(0);
+    expect(
+      within(dialog).getByRole("tab", { name: "Tilbud" }),
+    ).toHaveAttribute("aria-selected", "true");
 
-    const dialog = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
-    expect(dialog).toBeInTheDocument();
+    // Select Prishistorik tab inside the same SheetModal
+    await user.click(within(dialog).getByRole("tab", { name: "Prishistorik" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(historyRequests).toHaveLength(1);
+    expect(
+      await within(dialog).findByText("Henter prishistorik..."),
+    ).toBeInTheDocument();
 
-    // 12-month median, lowest, and highest callouts rendered inside dialog
-    expect(await screen.findByText("12 mdr. median")).toBeInTheDocument();
-    expect(screen.getByText("65,00 kr/kg")).toBeInTheDocument();
-    expect(screen.getByText("Laveste (12 mdr.)")).toBeInTheDocument();
-    expect(screen.getAllByText("50,00 kr/kg").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Højeste (12 mdr.)")).toBeInTheDocument();
-    expect(screen.getAllByText("80,00 kr/kg").length).toBeGreaterThanOrEqual(1);
+    resolveHistoryPromise!(jsonResponse(lurpakHistoryFixture));
+
+    // 12-month median, lowest, and highest callouts rendered inside the same sheet
+    expect(await within(dialog).findByText("12 mdr. median")).toBeInTheDocument();
+    expect(within(dialog).getByText("65,00 kr/kg")).toBeInTheDocument();
+    expect(within(dialog).getByText("Laveste (12 mdr.)")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("50,00 kr/kg").length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getByText("Højeste (12 mdr.)")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("80,00 kr/kg").length).toBeGreaterThanOrEqual(1);
+
+    // Historical Offers list rendered inside the same sheet
+    expect(
+      within(dialog).getByRole("heading", { name: "Historiske tilbud (4)" }),
+    ).toBeInTheDocument();
 
     // Interactive SVG chart with focusable/clickable points
-    const nettoPoint = screen.getByRole("button", {
+    const nettoPoint = within(dialog).getByRole("button", {
       name: /Netto.*80,00 kr\/kg/i,
     });
     await user.hover(nettoPoint);
     // Tooltip / active point detail shows Chain, Unit Price, total price
-    const tooltip = screen.getByTestId("price-history-tooltip");
+    const tooltip = within(dialog).getByTestId("price-history-tooltip");
     expect(tooltip).toHaveTextContent("Netto");
     expect(tooltip).toHaveTextContent("80,00 kr/kg");
     expect(tooltip).toHaveTextContent("20 kr.");
 
-    // Close modal
-    await user.click(screen.getByRole("button", { name: "Luk" }));
+    // Close sheet
+    await user.click(within(dialog).getByRole("button", { name: "Luk" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    // Open detail sheet then modal for Merrild Kaffe (< 3 points) -> shows neutral insufficient-history notice
+    // Open detail sheet then Prishistorik tab for Merrild Kaffe (< 3 points) -> shows neutral insufficient-history notice
     await user.click(screen.getByText("Merrild Kaffe").closest("article")!);
-    const merrildDetailDialog = await screen.findByRole("dialog", {
-      name: /Merrild Kaffe/i,
-    });
-    await user.click(
-      within(merrildDetailDialog).getByRole("button", {
-        name: /Prishistorik for Merrild Kaffe/i,
-      }),
-    );
     const merrildDialog = await screen.findByRole("dialog", {
       name: /Merrild Kaffe/i,
     });
-    expect(merrildDialog).toBeInTheDocument();
+    expect(historyRequests).toHaveLength(1);
+    await user.click(
+      within(merrildDialog).getByRole("tab", { name: "Prishistorik" }),
+    );
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(
       await within(merrildDialog).findByText(/mindst 3.*målinger/i),
     ).toBeInTheDocument();
     expect(historyRequests).toHaveLength(2);
 
-    // Close Merrild modal and reopen Lurpak Smør -> served immediately from cache without refetching
+    // Close Merrild sheet and reopen Lurpak Smør -> defaults to Tilbud, then Prishistorik serves from cache without refetching
     await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await user.click(screen.getByText("Lurpak Smør").closest("article")!);
-    const reopenedLurpakDetail = await screen.findByRole("dialog", {
-      name: /Lurpak Smør/i,
-    });
-    await user.click(
-      within(reopenedLurpakDetail).getByRole("button", {
-        name: /Prishistorik for Lurpak Smør/i,
-      }),
-    );
     const reopenedLurpakDialog = await screen.findByRole("dialog", {
       name: /Lurpak Smør/i,
     });
     expect(
+      within(reopenedLurpakDialog).getByRole("tab", { name: "Tilbud" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await user.click(
+      within(reopenedLurpakDialog).getByRole("tab", { name: "Prishistorik" }),
+    );
+    expect(
       within(reopenedLurpakDialog).getByText("65,00 kr/kg"),
     ).toBeInTheDocument();
     expect(historyRequests).toHaveLength(2);
+  });
+
+  it("displays an in-sheet error alert when Prishistorik fails to load while keeping Tilbud tab functional", async () => {
+    const user = userEvent.setup();
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(defaultSettings);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: allGroups,
+          meta: {
+            window: "current",
+            sort: "category",
+            goodOffersOnly: false,
+            totalGroups: allGroups.length,
+            totalOffers: allGroups.length,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.includes("/api/products/") && url.endsWith("/history")) {
+        return new Response(
+          JSON.stringify({ error: "Prishistorik midlertidigt utilgængelig" }),
+          { status: 500, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    await user.click(
+      (await screen.findByText("Lurpak Smør")).closest("article")!,
+    );
+    const dialog = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
+    await user.click(within(dialog).getByRole("tab", { name: "Prishistorik" }));
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(/Prishistorik midlertidigt utilgængelig/i);
+
+    await user.click(within(dialog).getByRole("tab", { name: "Tilbud" }));
+    expect(
+      within(dialog).getByRole("button", { name: /tilføj til indkøbsliste/i }),
+    ).toBeInTheDocument();
   });
 });
