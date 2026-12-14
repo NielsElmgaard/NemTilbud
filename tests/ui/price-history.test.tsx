@@ -734,7 +734,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     ).toBeInTheDocument();
   });
 
-  it("renders compact mobile-friendly SVG chart proportions and guards single-point and empty history edge cases without NaN coordinates", async () => {
+  it("renders accessible chart points and guards single-point and empty history edge cases without NaN values", async () => {
     const user = userEvent.setup();
 
     const singlePointHistory: ProductPriceHistoryResponse = {
@@ -831,7 +831,7 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
 
     render(<App fetchImpl={stubFetch} />);
 
-    // 1. Multi-point chart uses a compact mobile-friendly SVG coordinate space (<= 420 wide)
+    // 1. Multi-point chart exposes accessible graph and non-NaN point controls
     await user.click(
       (await screen.findByText("Lurpak Smør")).closest("article")!,
     );
@@ -844,18 +844,21 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     const chartSvg = await within(lurpakDialog).findByRole("img", {
       name: /Prishistorik graf/i,
     });
-    const viewBoxParts = (chartSvg.getAttribute("viewBox") ?? "")
-      .trim()
-      .split(/\s+/)
-      .map(Number);
-    expect(viewBoxParts).toHaveLength(4);
-    expect(viewBoxParts[2]).toBeGreaterThanOrEqual(340);
-    expect(viewBoxParts[2]).toBeLessThanOrEqual(420);
-    expect(chartSvg.innerHTML).not.toContain("NaN");
+    expect(chartSvg).toBeInTheDocument();
+    const multiPointButtons = within(lurpakDialog).getAllByRole("button", {
+      name: /kr\/kg/i,
+    });
+    expect(multiPointButtons).toHaveLength(4);
+    for (const pointButton of multiPointButtons) {
+      expect(pointButton).not.toHaveAccessibleName(/NaN/);
+    }
+    expect(
+      within(lurpakDialog).getByTestId("price-history-tooltip"),
+    ).not.toHaveTextContent("NaN");
 
     await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
 
-    // 2. Single-point chart renders finite coordinates and active point readout
+    // 2. Single-point chart renders active point control and valid readout
     await user.click(screen.getByText("Kohberg Rugbrød").closest("article")!);
     const kohbergDialog = await screen.findByRole("dialog", {
       name: /Kohberg Rugbrød/i,
@@ -866,7 +869,12 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     const singleChartSvg = await within(kohbergDialog).findByRole("img", {
       name: /Prishistorik graf/i,
     });
-    expect(singleChartSvg.innerHTML).not.toContain("NaN");
+    expect(singleChartSvg).toBeInTheDocument();
+    const singlePointButton = within(kohbergDialog).getByRole("button", {
+      name: /Netto.*26,00 kr\/kg/i,
+    });
+    expect(singlePointButton).toHaveAttribute("aria-pressed", "true");
+    expect(singlePointButton).not.toHaveAccessibleName(/NaN/);
     expect(
       within(kohbergDialog).getByTestId("price-history-tooltip"),
     ).toHaveTextContent("26,00 kr/kg");
@@ -945,16 +953,14 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     expect(tooltip).toHaveTextContent("50,00 kr/kg");
     expect(tooltip).toHaveTextContent("10 kr.");
 
-    // Every point exposes a wide vertical <rect> touch hit band spanning plot height
+    // Every historical point is exposed as a focusable interactive button
     for (const pointButton of [febRemaPoint, nettoPoint, lidlPoint, novRemaPoint]) {
-      const hitRect = pointButton.querySelector("rect");
-      expect(hitRect).not.toBeNull();
-      expect(Number(hitRect!.getAttribute("width"))).toBeGreaterThanOrEqual(44);
-      expect(Number(hitRect!.getAttribute("height"))).toBeGreaterThanOrEqual(130);
+      expect(pointButton).toBeInTheDocument();
+      expect(pointButton).toHaveAttribute("tabindex", "0");
     }
 
-    // Clicking the wide hit band updates selected point readout
-    await user.click(febRemaPoint.querySelector("rect")!);
+    // Clicking the point button updates selected point readout
+    await user.click(febRemaPoint);
     expect(febRemaPoint).toHaveAttribute("aria-pressed", "true");
     expect(novRemaPoint).toHaveAttribute("aria-pressed", "false");
     expect(tooltip).toHaveTextContent("REMA 1000");

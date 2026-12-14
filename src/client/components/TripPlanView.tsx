@@ -300,7 +300,11 @@ export function TripPlanView({
   const displayedUncovered =
     displayedOption?.uncoveredEntries ?? plan?.uncoveredEntries ?? [];
 
-  const summaryText = `Højst ${maxChains} ${maxChains === 1 ? "kæde" : "kæder"} · ${TRIP_PLAN_SHORT_PRIORITY_LABELS[priorityMode]} · ${eligibleChainIds.length} ${eligibleChainIds.length === 1 ? "kæde" : "kæder"}`;
+  const priorityLabel =
+    TRIP_PLAN_SHORT_PRIORITY_LABELS[priorityMode] ??
+    TRIP_PLAN_PRIORITY_LABELS[priorityMode] ??
+    priorityMode;
+  const summaryText = `Højst ${maxChains} ${maxChains === 1 ? "kæde" : "kæder"} · ${priorityLabel} · ${eligibleChainIds.length} ${eligibleChainIds.length === 1 ? "kæde" : "kæder"}`;
 
   const actionButtons = (
     <>

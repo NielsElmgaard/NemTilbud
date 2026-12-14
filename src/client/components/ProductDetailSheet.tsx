@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type {
   CategoryDto,
   OfferDto,
@@ -17,6 +17,7 @@ import {
   OfferCorrectionControls,
   type TargetProductOption,
 } from "./OfferCorrectionControls.js";
+import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu.js";
 import { PriceHistoryChart } from "./PriceHistoryChart.js";
 import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 import { SheetModal } from "./SheetModal.js";
@@ -225,8 +226,6 @@ export function ProductDetailSheet({
 }: ProductDetailSheetProps) {
   const [subView, setSubView] = useState<"details" | "correction">("details");
   const [activeTab, setActiveTab] = useState<"offers" | "history">("offers");
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const safeIdSuffix = group.productId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const offersTabId = `detail-tab-offers-${safeIdSuffix}`;
   const historyTabId = `detail-tab-history-${safeIdSuffix}`;
@@ -255,33 +254,6 @@ export function ProductDetailSheet({
   const canStartMerge = Boolean(onStartMerge) && hasCanonicalProduct;
   const hasOverflowActions = canOpenCorrectionEditor || canStartMerge;
 
-  useEffect(() => {
-    if (!isMenuOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        menuWrapRef.current &&
-        !menuWrapRef.current.contains(event.target as Node)
-      ) {
-        setIsMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // Dismiss only the open overflow menu on Escape so SheetModal stays open.
-        event.stopImmediatePropagation();
-        setIsMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [isMenuOpen]);
-
   const formattedUnitPrice = formatUnitPrice(
     bestOffer.unitPriceMin,
     bestOffer.unitPriceMax,
@@ -295,18 +267,24 @@ export function ProductDetailSheet({
   const isAddingBestOffer = addingOfferId === bestOffer.id;
 
   const handleOpenCorrection = useCallback(() => {
-    setIsMenuOpen(false);
     onOpenCorrectionControls?.();
     setSubView("correction");
   }, [onOpenCorrectionControls]);
 
   const handleStartMerge = useCallback(() => {
-    setIsMenuOpen(false);
     onStartMerge?.({
       productId: group.productId,
       productName: group.productName,
     });
   }, [group.productId, group.productName, onStartMerge]);
+
+  const overflowItems: OverflowMenuItem[] = [];
+  if (canOpenCorrectionEditor) {
+    overflowItems.push({ label: "Ret match", onSelect: handleOpenCorrection });
+  }
+  if (canStartMerge) {
+    overflowItems.push({ label: "Sammensmelt", onSelect: handleStartMerge });
+  }
 
   const handleBackToDetails = useCallback(() => {
     setSubView("details");
@@ -348,53 +326,13 @@ export function ProductDetailSheet({
         <span>Tilbage</span>
       </button>
     ) : hasOverflowActions ? (
-      <div className="detail-sheet-menu-wrap" ref={menuWrapRef}>
-        <button
-          type="button"
-          className="sheet-overflow-button"
-          aria-label="Flere handlinger"
-          aria-haspopup="menu"
-          aria-expanded={isMenuOpen}
-          disabled={isCorrectionSubmitting}
-          onClick={() => setIsMenuOpen((prev) => !prev)}
-        >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <circle cx="5" cy="12" r="1.75" />
-            <circle cx="12" cy="12" r="1.75" />
-            <circle cx="19" cy="12" r="1.75" />
-          </svg>
-        </button>
-        {isMenuOpen ? (
-          <div className="sheet-overflow-menu" role="menu">
-            {canOpenCorrectionEditor ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-overflow-item"
-                onClick={handleOpenCorrection}
-              >
-                Ret match
-              </button>
-            ) : null}
-            {canStartMerge ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-overflow-item"
-                onClick={handleStartMerge}
-              >
-                Sammensmelt
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      <OverflowMenu
+        ariaLabel="Flere handlinger"
+        wrapperClassName="detail-sheet-menu-wrap"
+        disabled={isCorrectionSubmitting}
+        captureEscapeInsideDialog
+        items={overflowItems}
+      />
     ) : null;
 
   return (
