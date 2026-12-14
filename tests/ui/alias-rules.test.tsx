@@ -432,12 +432,13 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       expect(within(updatedCard).getByText("Ost")).toBeInTheDocument();
     });
 
-    // 3. Open "Aliasregler" management view, verify both rules appear, and delete one
-    await user.click(screen.getByRole("button", { name: "Aliasregler" }));
+    // 3. Open "Aliasregler" tab inside Settings, verify both rules appear, and delete one
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
 
-    const dialog = await screen.findByRole("dialog", { name: "Aliasregler" });
+    const dialog = await screen.findByRole("dialog", { name: "Indstillinger" });
+    await user.click(within(dialog).getByRole("tab", { name: "Aliasregler" }));
     expect(
-      within(dialog).getByText("Økologisk Havredrik Barista"),
+      await within(dialog).findByText("Økologisk Havredrik Barista"),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("Oatly iKaffe")).toBeInTheDocument();
     expect(within(dialog).getByText("Gårdens Specialitet")).toBeInTheDocument();

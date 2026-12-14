@@ -1,14 +1,33 @@
 import { useState } from "react";
-import type { ChainDto, TripPlanPriorityMode } from "../../shared/types.js";
+import type {
+  AliasRuleDto,
+  AliasRuleType,
+  ChainDto,
+  SyncStatusResponse,
+  TripPlanPriorityMode,
+} from "../../shared/types.js";
+import { formatSyncTimestamp } from "../format.js";
+import { SheetModal } from "./SheetModal.js";
 import { TRIP_PLAN_PRIORITY_LABELS } from "./TripPlanView.js";
 
+export type SettingsTab = "defaults" | "sync-status" | "alias-rules";
+
 export interface SettingsModalProps {
+  activeTab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
   chains: readonly ChainDto[];
   defaultChainIds: readonly string[];
   defaultIncludeNonFood: boolean;
   defaultTripPlanPriorityMode: TripPlanPriorityMode;
   defaultTripPlanMaxChains: number;
   isSaving: boolean;
+  syncStatus: SyncStatusResponse | null;
+  isSyncing: boolean;
+  onManualRefresh: () => Promise<void>;
+  aliasRules: readonly AliasRuleDto[];
+  isLoadingAliasRules: boolean;
+  deletingRuleId: number | null;
+  onDeleteAliasRule: (ruleId: number) => Promise<void>;
   onSave: (next: {
     defaultChainIds: string[];
     includeNonFood: boolean;
@@ -18,13 +37,33 @@ export interface SettingsModalProps {
   onClose: () => void;
 }
 
+function formatRuleTypeLabel(ruleType: AliasRuleType): string {
+  switch (ruleType) {
+    case "product_merge":
+      return "Produktsammensmeltning";
+    case "category_reassignment":
+      return "Kategoriskift";
+    case "offer_product_reassignment":
+      return "Tilbudsflytning";
+  }
+}
+
 export function SettingsModal({
+  activeTab,
+  onTabChange,
   chains,
   defaultChainIds,
   defaultIncludeNonFood,
   defaultTripPlanPriorityMode,
   defaultTripPlanMaxChains,
   isSaving,
+  syncStatus,
+  isSyncing,
+  onManualRefresh,
+  aliasRules,
+  isLoadingAliasRules,
+  deletingRuleId,
+  onDeleteAliasRule,
   onSave,
   onClose,
 }: SettingsModalProps) {
@@ -69,24 +108,48 @@ export function SettingsModal({
     });
   };
 
+  const syncChains = syncStatus?.chains ?? [];
+  const okCount = syncChains.filter((c) => c.lastStatus === "success").length;
+  const errorCount = syncChains.filter((c) => c.lastStatus === "error").length;
+  const totalOffers = syncChains.reduce((sum, c) => sum + c.offersCount, 0);
+
   return (
-    <section
-      className="settings-panel"
-      role="dialog"
-      aria-label="Indstillinger"
-    >
-      <div className="settings-panel-header">
-        <h2 className="settings-panel-title">Standardindstillinger</h2>
+    <SheetModal title="Indstillinger" className="settings-sheet" onClose={onClose}>
+      <div className="sheet-tabs" role="tablist" aria-label="Indstillingsfaner">
         <button
           type="button"
-          className="secondary-button"
-          onClick={onClose}
+          role="tab"
+          aria-selected={activeTab === "defaults"}
+          className={`sheet-tab ${activeTab === "defaults" ? "is-active" : ""}`}
+          onClick={() => onTabChange("defaults")}
         >
-          Luk
+          Standarder
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "sync-status"}
+          className={`sheet-tab ${activeTab === "sync-status" ? "is-active" : ""}`}
+          onClick={() => onTabChange("sync-status")}
+        >
+          <span>Kædestatus</span>
+          {errorCount > 0 ? (
+            <span className="sheet-tab-dot" aria-hidden="true" />
+          ) : null}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "alias-rules"}
+          className={`sheet-tab ${activeTab === "alias-rules" ? "is-active" : ""}`}
+          onClick={() => onTabChange("alias-rules")}
+        >
+          Aliasregler
         </button>
       </div>
 
-      <form onSubmit={(e) => void handleSubmit(e)}>
+      {activeTab === "defaults" ? (
+        <form onSubmit={(e) => void handleSubmit(e)}>
         <fieldset className="settings-fieldset">
           <legend className="settings-legend">Standard aktive kæder</legend>
           <p className="settings-hint">
@@ -192,6 +255,149 @@ export function SettingsModal({
           </button>
         </div>
       </form>
-    </section>
+      ) : activeTab === "sync-status" ? (
+        <div className="settings-sync-tab">
+          <div className="settings-sync-summary">
+            <div className="settings-sync-meta">
+              <div className="sync-meta">
+                Senest opdateret:{" "}
+                <strong>
+                  {formatSyncTimestamp(syncStatus?.lastSuccessfulSyncAt ?? null)}
+                </strong>
+              </div>
+              {syncChains.length > 0 ? (
+                <div className="settings-sync-pills">
+                  <span
+                    className={`status-pill ${errorCount > 0 ? "error" : okCount > 0 ? "success" : "never"}`}
+                  >
+                    {errorCount > 0
+                      ? `${errorCount} fejl`
+                      : `${okCount}/${syncChains.length} OK`}
+                  </span>
+                  <span className="sync-panel-meta-inline">
+                    {totalOffers} tilbud
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="refresh-button"
+              onClick={() => void onManualRefresh()}
+              disabled={isSyncing}
+            >
+              {isSyncing ? "Opdaterer..." : "Opdater tilbud nu"}
+            </button>
+          </div>
+
+          {syncChains.length === 0 ? (
+            <div className="alias-rules-empty">
+              Ingen kædestatus tilgængelig endnu.
+            </div>
+          ) : (
+            <ul className="chain-status-list">
+              {syncChains.map((chain) => (
+                <li
+                  key={chain.chainId}
+                  className={`chain-status-item${chain.lastStatus === "error" ? " is-error" : ""}`}
+                >
+                  <div className="chain-status-top">
+                    <span>
+                      <span
+                        className="chain-dot"
+                        style={{ backgroundColor: chain.chainColor }}
+                        aria-hidden="true"
+                      />
+                      {chain.chainName}
+                    </span>
+                    <span className={`status-pill ${chain.lastStatus}`}>
+                      {chain.lastStatus === "success"
+                        ? "OK"
+                        : chain.lastStatus === "error"
+                          ? "Fejl"
+                          : "Ikke hentet"}
+                    </span>
+                  </div>
+                  <div className="chain-status-meta">
+                    {chain.lastSyncAt
+                      ? `${formatSyncTimestamp(chain.lastSyncAt)} · ${chain.offersCount} tilbud`
+                      : "Aldrig opdateret"}
+                  </div>
+                  {chain.lastError ? (
+                    <div className="chain-status-error">{chain.lastError}</div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="settings-alias-rules-tab">
+          <p className="settings-hint">
+            Dine rettelser gemmes permanent og anvendes automatisk før
+            standardmatchning ved alle fremtidige opdateringer af tilbudsaviser.
+          </p>
+
+          {isLoadingAliasRules ? (
+            <div className="alias-rules-empty">Henter aliasregler...</div>
+          ) : aliasRules.length === 0 ? (
+            <div className="alias-rules-empty">
+              Ingen gemte aliasregler endnu. Brug &quot;Sammensmelt&quot; eller
+              &quot;Ret match&quot; på et produktkort for at oprette en regel.
+            </div>
+          ) : (
+            <ul className="alias-rules-list">
+              {aliasRules.map((rule) => {
+                const targetSummary =
+                  rule.ruleType === "category_reassignment"
+                    ? (rule.targetCategoryName ??
+                      rule.targetCategoryId ??
+                      "Ukendt kategori")
+                    : rule.targetProductName
+                      ? rule.targetCategoryName
+                        ? `${rule.targetProductName} (${rule.targetCategoryName})`
+                        : rule.targetProductName
+                      : (rule.targetProductId ?? "Ukendt produkt");
+
+                return (
+                  <li key={rule.id} className="alias-rule-item">
+                    <div className="alias-rule-info">
+                      <div className="alias-rule-top">
+                        <span className={`rule-type-pill ${rule.ruleType}`}>
+                          {formatRuleTypeLabel(rule.ruleType)}
+                        </span>
+                        <span className="alias-rule-date">
+                          Opdateret: {formatSyncTimestamp(rule.updatedAt)}
+                        </span>
+                      </div>
+                      <div className="alias-rule-mapping">
+                        <strong className="alias-rule-source">
+                          {rule.sourceLabel}
+                        </strong>
+                        <span className="alias-rule-arrow" aria-hidden="true">
+                          →
+                        </span>
+                        <span className="alias-rule-target">
+                          {targetSummary}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="danger-button"
+                      disabled={deletingRuleId === rule.id}
+                      onClick={() => void onDeleteAliasRule(rule.id)}
+                    >
+                      {deletingRuleId === rule.id ? "Sletter..." : "Slet"}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </SheetModal>
   );
 }
