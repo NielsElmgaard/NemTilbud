@@ -901,18 +901,41 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
     );
 
     // 4. Switch to Nye fund -> test Watch create (only Watches), Watch delete (Watches + Watch Matches), Watch Match seen (Watch Matches), and convert-to-shopping-list (Shopping List)
-    await user.click(screen.getByRole("tab", { name: /nye fund/i }));
+    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    await user.click(within(mainNav).getByRole("tab", { name: /nye fund/i }));
+
+    const subTablist = await screen.findByRole("tablist", {
+      name: /nye fund og overvågninger/i,
+    });
+    await user.click(
+      within(subTablist).getByRole("tab", { name: /overvågninger/i }),
+    );
 
     const beforeCreateWatch = { ...calls };
-    await user.type(screen.getByLabelText(/søgeord/i), "kaffe");
-    await user.click(screen.getByRole("button", { name: /opret overvågning/i }));
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const createDialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
+    await user.type(within(createDialog).getByLabelText(/søgeord/i), "kaffe");
+    await user.click(
+      within(createDialog).getByRole("button", { name: /opret overvågning/i }),
+    );
     expect(await screen.findByText("kaffe")).toBeInTheDocument();
     expect(calls["GET /api/watches"]).toBe((beforeCreateWatch["GET /api/watches"] ?? 0) + 1);
     expect(calls["GET /api/watch-matches"]).toBe(beforeCreateWatch["GET /api/watch-matches"]);
 
     const beforeDeleteWatch = { ...calls };
     const kaffeRow = screen.getByText("kaffe").closest("li")!;
-    await user.click(within(kaffeRow).getByRole("button", { name: /slet/i }));
+    await user.click(
+      within(kaffeRow).getByRole("button", { name: /handlinger for kaffe/i }),
+    );
+    await user.click(
+      within(within(kaffeRow).getByRole("menu")).getByRole("menuitem", {
+        name: /slet/i,
+      }),
+    );
     await waitFor(() => {
       expect(screen.queryByText("kaffe")).not.toBeInTheDocument();
       expect(calls["GET /api/watches"]).toBe((beforeDeleteWatch["GET /api/watches"] ?? 0) + 1);
@@ -921,15 +944,19 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
       );
     });
 
+    await user.click(
+      within(subTablist).getByRole("tab", { name: /nye fund/i }),
+    );
+
     const beforeSeen = { ...calls };
-    await user.click(screen.getByRole("button", { name: /markér som set/i }));
+    await user.click(screen.getByRole("button", { name: /^set$/i }));
     await waitFor(() => {
       expect(calls["GET /api/watch-matches"]).toBe((beforeSeen["GET /api/watch-matches"] ?? 0) + 1);
     });
 
     const beforeConvert = { ...calls };
     await user.click(
-      screen.getByRole("button", { name: /tilføj til indkøbsliste/i }),
+      screen.getByRole("button", { name: /tilføj.*indkøbsliste/i }),
     );
     await waitFor(() => {
       expect(calls["GET /api/shopping-list"]).toBe(
