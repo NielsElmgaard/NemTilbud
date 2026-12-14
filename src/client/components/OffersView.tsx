@@ -175,7 +175,6 @@ export interface OffersViewProps {
   onResetChains: () => void;
   onIncludeNonFoodChange: (include: boolean) => void;
   onAddOfferToShoppingList: (offer: OfferDto) => void | Promise<void>;
-  onOpenHistory: (productId: string, productName: string) => void;
   onConfirmMerge: (
     sourceProductId: string,
     targetProductId: string,
@@ -216,7 +215,6 @@ export const OffersView = memo(function OffersView({
   onResetChains,
   onIncludeNonFoodChange,
   onAddOfferToShoppingList,
-  onOpenHistory,
   onConfirmMerge,
   onReassignCategory,
   onReassignOfferCategory,
@@ -593,10 +591,10 @@ export const OffersView = memo(function OffersView({
         <ProductDetailSheet
           key={activeDetailGroup.productId}
           group={activeDetailGroup}
+          fetcher={fetcher}
           shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
           addingOfferId={addingOfferId}
           onAddOfferToShoppingList={onAddOfferToShoppingList}
-          onOpenHistory={onOpenHistory}
           categories={categories}
           availableTargetProducts={availableTargetProducts}
           isCorrectionSubmitting={isCorrectionSubmitting}

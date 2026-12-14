@@ -1475,74 +1475,7 @@ main {
   margin-top: 8px;
 }
 
-.history-action-button {
-  appearance: none;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--primary);
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 7px 10px;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.history-action-button:hover {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-}
-
-/* Product Price History Modal & SVG Chart */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 100;
-}
-
-.history-modal {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.2);
-  width: 100%;
-  max-width: 720px;
-  max-height: 90vh;
-  overflow-y: auto;
-  padding: 20px 22px;
-}
-
-.history-modal-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.history-modal-title {
-  margin: 0;
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
-.history-modal-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: 0.8rem;
-}
-
-.history-brand {
-  color: var(--text-muted);
-  font-weight: 600;
-}
+/* Product Price History (inside ProductDetailSheet) & SVG Chart */
 
 .history-loading,
 .history-empty-chart {
@@ -1601,6 +1534,7 @@ main {
   font-size: 1.05rem;
   font-weight: 750;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .price-history-chart-wrap {
@@ -2717,9 +2651,25 @@ main {
   margin-top: 4px;
 }
 
-.detail-sheet-primary-actions .add-to-list-button,
-.detail-sheet-primary-actions .history-action-button {
+.detail-sheet-primary-actions .add-to-list-button {
   min-height: 44px;
+}
+
+.detail-sheet-history {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.detail-sheet-history .history-neutral-notice,
+.detail-sheet-history .history-stats-grid,
+.detail-sheet-history .price-history-chart-wrap {
+  margin-bottom: 0;
+}
+
+.detail-sheet-history .history-points-section {
+  margin-top: 0;
 }
 
 .detail-sheet-section-title {
@@ -3702,6 +3652,10 @@ main {
     border-radius: var(--radius);
     box-shadow: 0 20px 44px rgba(15, 23, 42, 0.22);
     padding-bottom: 0;
+  }
+
+  .sheet-dialog.product-detail-sheet {
+    max-width: 680px;
   }
 
   .sheet-header {

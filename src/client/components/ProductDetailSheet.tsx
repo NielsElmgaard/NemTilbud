@@ -6,27 +6,32 @@ import type {
 } from "../../shared/types.js";
 import {
   formatDanishPrice,
+  formatShortDate,
   formatUnitPrice,
   formatValidityWindow,
   getChainBadgeStyle,
 } from "../format.js";
+import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import {
   OfferCorrectionControls,
   type TargetProductOption,
 } from "./OfferCorrectionControls.js";
+import { PriceHistoryChart } from "./PriceHistoryChart.js";
 import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 import { SheetModal } from "./SheetModal.js";
 
 const EMPTY_CATEGORIES: readonly CategoryDto[] = [];
 const EMPTY_TARGET_PRODUCTS: readonly TargetProductOption[] = [];
+const defaultFetch: typeof fetch = (input, init) =>
+  globalThis.fetch(input, init);
 
 export interface ProductDetailSheetProps {
   group: ProductOfferGroupDto;
+  fetcher?: typeof fetch;
   shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
   addingOfferId?: string | null;
   onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
-  onOpenHistory?: (productId: string, productName: string) => void;
   categories?: readonly CategoryDto[];
   availableTargetProducts?: readonly TargetProductOption[];
   isCorrectionSubmitting?: boolean;
@@ -48,17 +53,166 @@ export interface ProductDetailSheetProps {
 }
 
 /**
- * Single-layer Product detail SheetModal displaying full Price Verdict,
- * expanded Next-Week Warning, raw Circular title, description, validity window,
- * alternative Offers, Prishistorik trigger, and an overflow menu for Ret match
+ * Single-layer Product detail SheetModal displaying Tilbud details, lazy-loaded
+ * Prishistorik tab for canonical Products, and an overflow menu for Ret match
  * (in-sheet sub-view) and Sammensmelt.
  */
+function ProductHistoryPanel({
+  productId,
+  fetcher,
+  id,
+  labelledBy,
+}: {
+  productId: string;
+  fetcher: typeof fetch;
+  id?: string;
+  labelledBy?: string;
+}) {
+  const historyQuery = useProductHistoryQuery(fetcher, productId, true);
+  const history = historyQuery.data ?? null;
+  const isLoading = historyQuery.isPending;
+  const error =
+    historyQuery.error instanceof Error
+      ? historyQuery.error.message
+      : historyQuery.error
+        ? "Kunne ikke indlæse prishistorik."
+        : null;
+
+  const medianText = history?.summary
+    ? (formatUnitPrice(
+        history.summary.medianUnitPrice,
+        history.summary.medianUnitPrice,
+        history.summary.standardUnit,
+      ) ?? "—")
+    : "—";
+  const minText = history?.summary
+    ? (formatUnitPrice(
+        history.summary.minUnitPrice,
+        history.summary.minUnitPrice,
+        history.summary.standardUnit,
+      ) ?? "—")
+    : "—";
+  const maxText = history?.summary
+    ? (formatUnitPrice(
+        history.summary.maxUnitPrice,
+        history.summary.maxUnitPrice,
+        history.summary.standardUnit,
+      ) ?? "—")
+    : "—";
+
+  if (isLoading) {
+    return (
+      <div
+        id={id}
+        role="tabpanel"
+        aria-labelledby={labelledBy}
+        className="history-loading"
+      >
+        Henter prishistorik...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        id={id}
+        role="tabpanel"
+        aria-labelledby={labelledBy}
+        className="detail-sheet-history"
+      >
+        <div role="alert" className="alert-banner">
+          {error}
+        </div>
+      </div>
+    );
+  }
+
+  if (!history) {
+    return null;
+  }
+
+  return (
+    <div
+      id={id}
+      role="tabpanel"
+      aria-labelledby={labelledBy}
+      className="detail-sheet-history"
+    >
+      {!history.summary.hasSufficientHistory ? (
+        <div className="history-neutral-notice">
+          Neutral prisvurdering: Kun {history.summary.dataPointCount}{" "}
+          {history.summary.dataPointCount === 1 ? "måling" : "målinger"} de
+          seneste 12 mdr. — kræver mindst {history.summary.minimumDataPoints}{" "}
+          målinger for en fuld prisvurdering.
+        </div>
+      ) : null}
+
+      <div className="history-stats-grid">
+        <div className="history-stat-card">
+          <span className="history-stat-label">12 mdr. median</span>
+          <strong className="history-stat-value">{medianText}</strong>
+        </div>
+        <div className="history-stat-card is-low">
+          <span className="history-stat-label">Laveste (12 mdr.)</span>
+          <strong className="history-stat-value">{minText}</strong>
+        </div>
+        <div className="history-stat-card is-high">
+          <span className="history-stat-label">Højeste (12 mdr.)</span>
+          <strong className="history-stat-value">{maxText}</strong>
+        </div>
+      </div>
+
+      <PriceHistoryChart points={history.points} summary={history.summary} />
+
+      {history.points.length > 0 ? (
+        <div className="history-points-section">
+          <h3 className="history-points-heading">
+            Historiske tilbud ({history.points.length})
+          </h3>
+          <ul className="history-points-list">
+            {[...history.points].reverse().map((point) => (
+              <li
+                key={point.offerId}
+                className={`history-point-row${!point.withinRolling12Months ? " is-outside-12m" : ""}`}
+              >
+                <span
+                  className="chain-badge chain-badge-sm"
+                  style={getChainBadgeStyle(point.chainColor)}
+                >
+                  {point.chainName}
+                </span>
+                <span className="history-point-date">
+                  {formatShortDate(point.validFrom)}
+                </span>
+                <span className="history-point-pack">
+                  {point.packSizeDisplay ?? ""}
+                </span>
+                <span className="history-point-total">
+                  {formatDanishPrice(point.totalPrice)}
+                </span>
+                <strong className="history-point-unit">
+                  {formatUnitPrice(
+                    point.unitPriceMin,
+                    point.unitPriceMax,
+                    point.standardUnit,
+                  )}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function ProductDetailSheet({
   group,
+  fetcher,
   shoppingListQuantitiesByOfferId,
   addingOfferId = null,
   onAddOfferToShoppingList,
-  onOpenHistory,
   categories,
   availableTargetProducts,
   isCorrectionSubmitting = false,
@@ -70,16 +224,23 @@ export function ProductDetailSheet({
   onClose,
 }: ProductDetailSheetProps) {
   const [subView, setSubView] = useState<"details" | "correction">("details");
+  const [activeTab, setActiveTab] = useState<"offers" | "history">("offers");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const safeIdSuffix = group.productId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const offersTabId = `detail-tab-offers-${safeIdSuffix}`;
+  const historyTabId = `detail-tab-history-${safeIdSuffix}`;
+  const offersPanelId = `detail-panel-offers-${safeIdSuffix}`;
+  const historyPanelId = `detail-panel-history-${safeIdSuffix}`;
 
+  const resolvedFetcher = fetcher ?? defaultFetch;
   const { bestOffer, alternativeOffers } = group;
   const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
   const nextWeekWarning =
     group.nextWeekWarning ?? bestOffer.nextWeekWarning ?? null;
   const hasCanonicalProduct =
     Boolean(group.productId) && !group.productId.startsWith("offer:");
-  const canOpenHistory = Boolean(onOpenHistory) && hasCanonicalProduct;
+  const resolvedTab = hasCanonicalProduct ? activeTab : "offers";
 
   const resolvedCategories = categories ?? EMPTY_CATEGORIES;
   const targetProducts = availableTargetProducts ?? EMPTY_TARGET_PRODUCTS;
@@ -124,12 +285,6 @@ export function ProductDetailSheet({
 
   const bestOfferQty = shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
   const isAddingBestOffer = addingOfferId === bestOffer.id;
-
-  // Keeps single-layer dialog behavior by closing this sheet before opening ProductHistoryModal (#37 folds it into a tab).
-  const handleOpenHistory = useCallback(() => {
-    onClose();
-    onOpenHistory?.(group.productId, group.productName);
-  }, [group.productId, group.productName, onClose, onOpenHistory]);
 
   const handleOpenCorrection = useCallback(() => {
     setIsMenuOpen(false);
@@ -256,7 +411,52 @@ export function ProductDetailSheet({
           />
         </div>
       ) : (
-        <div className="detail-sheet-content">
+        <>
+          {hasCanonicalProduct ? (
+            <div
+              className="sheet-tabs"
+              role="tablist"
+              aria-label="Produktvisninger"
+            >
+              <button
+                id={offersTabId}
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === "offers"}
+                aria-controls={offersPanelId}
+                className={`sheet-tab ${resolvedTab === "offers" ? "is-active" : ""}`}
+                onClick={() => setActiveTab("offers")}
+              >
+                Tilbud
+              </button>
+              <button
+                id={historyTabId}
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === "history"}
+                aria-controls={historyPanelId}
+                className={`sheet-tab ${resolvedTab === "history" ? "is-active" : ""}`}
+                onClick={() => setActiveTab("history")}
+              >
+                Prishistorik
+              </button>
+            </div>
+          ) : null}
+
+          {resolvedTab === "history" ? (
+            <ProductHistoryPanel
+              id={historyPanelId}
+              labelledBy={historyTabId}
+              productId={group.productId}
+              fetcher={resolvedFetcher}
+            />
+          ) : (
+            <div
+              id={hasCanonicalProduct ? offersPanelId : undefined}
+              role={hasCanonicalProduct ? "tabpanel" : undefined}
+              aria-labelledby={hasCanonicalProduct ? offersTabId : undefined}
+              className="detail-sheet-content"
+            >
           {bestOffer.imageUrl ? (
             <div className="detail-sheet-image-wrap">
               <img
@@ -329,16 +529,6 @@ export function ProductDetailSheet({
                     : bestOfferQty > 0
                       ? `På indkøbslisten (${bestOfferQty}) · +1`
                       : "Tilføj til indkøbsliste"}
-                </button>
-              ) : null}
-              {canOpenHistory ? (
-                <button
-                  type="button"
-                  className="history-action-button"
-                  aria-label={`Prishistorik for ${group.productName}`}
-                  onClick={handleOpenHistory}
-                >
-                  Prishistorik
                 </button>
               ) : null}
             </div>
@@ -420,7 +610,9 @@ export function ProductDetailSheet({
               </ul>
             </section>
           ) : null}
-        </div>
+            </div>
+          )}
+        </>
       )}
     </SheetModal>
   );
