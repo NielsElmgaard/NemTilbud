@@ -5,7 +5,6 @@ import {
   formatUnitPrice,
   formatValidityWindow,
   formatWatchCondition,
-  getChainBadgeStyle,
 } from "../format.js";
 
 export interface WatchMatchesViewProps {
@@ -37,45 +36,38 @@ export function WatchMatchesView({
 
   return (
     <section className="watch-matches-view" aria-label="Nye fund">
-      <div className="watch-section-header">
-        <div>
-          <h2 className="section-heading">Nye fund</h2>
-          <p className="watch-section-subtitle">
-            {unreadCount > 0
-              ? `${unreadCount} ${unreadCount === 1 ? "ulæst fund" : "ulæste fund"} fra dine overvågninger`
-              : matches.length > 0
-                ? "Alle fund er markeret som set"
-                : "Ingen fund endnu – opret overvågninger nedenfor og opdater tilbuddene"}
-          </p>
-        </div>
-
-        <div className="watch-feed-actions">
-          <div className="window-toggle" role="group" aria-label="Filtrér fund">
-            <button
-              type="button"
-              className={`window-button ${!showUnreadOnly ? "is-active" : ""}`}
-              onClick={() => setShowUnreadOnly(false)}
-            >
-              Alle ({matches.length})
-            </button>
-            <button
-              type="button"
-              className={`window-button ${showUnreadOnly ? "is-active" : ""}`}
-              onClick={() => setShowUnreadOnly(true)}
-            >
-              Kun ulæste ({unreadCount})
-            </button>
-          </div>
-
+      <div className="watch-matches-toolbar">
+        <div
+          className="window-toggle watch-filter-toggle"
+          role="group"
+          aria-label="Filtrér fund"
+        >
           <button
             type="button"
-            className="secondary-button"
-            onClick={onMarkAllSeen}
-            disabled={isBusy || unreadCount === 0}
+            className={`window-button ${!showUnreadOnly ? "is-active" : ""}`}
+            aria-pressed={!showUnreadOnly}
+            onClick={() => setShowUnreadOnly(false)}
           >
-            Markér alle som set
+            Alle ({matches.length})
+          </button>
+          <button
+            type="button"
+            className={`window-button ${showUnreadOnly ? "is-active" : ""}`}
+            aria-pressed={showUnreadOnly}
+            onClick={() => setShowUnreadOnly(true)}
+          >
+            Ulæste ({unreadCount})
           </button>
         </div>
+
+        <button
+          type="button"
+          className="watch-mark-all-button"
+          onClick={onMarkAllSeen}
+          disabled={isBusy || unreadCount === 0}
+        >
+          Markér alle set
+        </button>
       </div>
 
       {visibleMatches.length === 0 ? (
@@ -96,6 +88,10 @@ export function WatchMatchesView({
             const listQuantity =
               shoppingListQuantitiesByOfferId.get(offer.id) ?? 0;
             const isConverting = convertingMatchId === match.id;
+            const addButtonLabel =
+              listQuantity > 0
+                ? `På indkøbslisten (${listQuantity}) · tilføj ${offer.title} til indkøbsliste`
+                : `Tilføj ${offer.title} til indkøbsliste`;
 
             return (
               <li
@@ -105,15 +101,47 @@ export function WatchMatchesView({
                 }`}
               >
                 <div className="watch-match-main">
-                  <div className="watch-match-top">
-                    <span
-                      className={`watch-seen-pill ${
-                        match.isSeen ? "seen" : "unread"
-                      }`}
-                    >
-                      {match.isSeen ? "Set" : "Ny"}
+                  <strong className="watch-match-title">{offer.title}</strong>
+
+                  <div className="offer-card-meta">
+                    <span className="offer-chain-meta">
+                      <span
+                        className="chain-dot"
+                        style={{ backgroundColor: offer.chainColor }}
+                        aria-hidden="true"
+                      />
+                      <span>{offer.chainName}</span>
                     </span>
-                    <span className="watch-match-rule-pill">
+                    {offer.packSizeDisplay ? (
+                      <span className="pack-size">{offer.packSizeDisplay}</span>
+                    ) : null}
+                    {offer.minBuyQuantity > 1 ? (
+                      <span className="multibuy-badge multibuy-badge-sm">
+                        Min. {offer.minBuyQuantity} stk.
+                      </span>
+                    ) : null}
+                    {offer.isUpcoming ? (
+                      <span className="upcoming-pill">Kommende</span>
+                    ) : null}
+                    <span className="offer-validity">
+                      {formatValidityWindow(offer.validFrom, offer.validTo)}
+                    </span>
+                  </div>
+
+                  <div className="offer-card-price-row">
+                    <span className="offer-price">
+                      {formatDanishPrice(offer.totalPrice)}
+                    </span>
+                    {unitPriceLabel ? (
+                      <span className="unit-price-pill">{unitPriceLabel}</span>
+                    ) : null}
+                  </div>
+
+                  <div className="watch-match-rule">
+                    {!match.isSeen ? (
+                      <span className="watch-unread-tag">Ny</span>
+                    ) : null}
+                    <span>
                       {match.watchName} ·{" "}
                       {formatWatchCondition(
                         match.watchConditionType,
@@ -122,68 +150,64 @@ export function WatchMatchesView({
                         "Alle tilbud",
                       )}
                     </span>
-                    {offer.isUpcoming ? (
-                      <span className="upcoming-pill">Kommende</span>
-                    ) : null}
-                  </div>
-
-                  <div className="watch-match-offer-row">
-                    <span
-                      className="chain-badge"
-                      style={getChainBadgeStyle(offer.chainColor)}
-                    >
-                      {offer.chainName}
-                    </span>
-                    <strong className="watch-match-title">{offer.title}</strong>
-                  </div>
-
-                  <div className="watch-match-meta">
-                    <span className="watch-match-price">
-                      {formatDanishPrice(offer.totalPrice)}
-                    </span>
-                    {unitPriceLabel ? (
-                      <span className="unit-price-pill">{unitPriceLabel}</span>
-                    ) : null}
-                    {offer.packSizeDisplay ? (
-                      <span className="pack-size">{offer.packSizeDisplay}</span>
-                    ) : null}
-                    {offer.minBuyQuantity > 1 ? (
-                      <span className="multibuy-badge">
-                        Min. {offer.minBuyQuantity} stk.
-                      </span>
-                    ) : null}
-                    <span className="offer-validity">
-                      {formatValidityWindow(offer.validFrom, offer.validTo)}
-                    </span>
                   </div>
                 </div>
 
                 <div className="watch-match-actions">
-                  <button
-                    type="button"
-                    className={`add-to-list-button ${
-                      listQuantity > 0 ? "is-added" : ""
-                    }`}
-                    onClick={() => onAddMatchToShoppingList(match.id)}
-                    disabled={isConverting || isBusy}
-                  >
-                    {isConverting
-                      ? "Tilføjer..."
-                      : listQuantity > 0
-                        ? `På listen (${listQuantity}) · Tilføj til indkøbsliste`
-                        : "Tilføj til indkøbsliste"}
-                  </button>
-
                   {!match.isSeen ? (
                     <button
                       type="button"
-                      className="secondary-button"
+                      className="watch-seen-button"
                       onClick={() => onMarkSeen(match.id)}
                       disabled={isBusy}
                     >
-                      Markér som set
+                      Set
                     </button>
                   ) : null}
+
+                  <button
+                    type="button"
+                    className={`offer-add-button${
+                      listQuantity > 0 ? " is-on-list" : ""
+                    }`}
+                    aria-label={addButtonLabel}
+                    onClick={() => onAddMatchToShoppingList(match.id)}
+                    disabled={isConverting || isBusy}
+                  >
+                    {listQuantity > 0 ? (
+                      <span className="offer-add-count">
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        <span>{listQuantity}</span>
+                      </span>
+                    ) : (
+                      <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.25"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                    )}
+                  </button>
                 </div>
               </li>
             );
