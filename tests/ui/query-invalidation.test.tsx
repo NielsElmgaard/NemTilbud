@@ -271,8 +271,18 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
 
     const beforeSync = { ...calls };
 
-    // Trigger manual sync
-    await user.click(screen.getByRole("button", { name: "Opdater tilbud" }));
+    // Trigger manual sync via Settings -> Kædestatus -> Opdater tilbud nu
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
+    const syncDialog = await screen.findByRole("dialog", {
+      name: "Indstillinger",
+    });
+    await user.click(
+      within(syncDialog).getByRole("tab", { name: "Kædestatus" }),
+    );
+    await user.click(
+      within(syncDialog).getByRole("button", { name: "Opdater tilbud nu" }),
+    );
+    await user.click(within(syncDialog).getByRole("button", { name: "Luk" }));
 
     expect(
       await screen.findByText("Lurpak Smør Opdateret"),
@@ -479,10 +489,17 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
     const historyDialog1 = await screen.findByRole("dialog");
     await user.click(within(historyDialog1).getByRole("button", { name: "Luk" }));
 
-    // Open Alias Rules modal -> fetches GET /api/alias-rules once
-    await user.click(screen.getByRole("button", { name: "Aliasregler" }));
-    const rulesDialog = await screen.findByRole("dialog", { name: "Aliasregler" });
-    expect(within(rulesDialog).getByText("Gårdens Specialitet")).toBeInTheDocument();
+    // Open Settings -> Aliasregler tab -> fetches GET /api/alias-rules once
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
+    const rulesDialog = await screen.findByRole("dialog", {
+      name: "Indstillinger",
+    });
+    await user.click(
+      within(rulesDialog).getByRole("tab", { name: "Aliasregler" }),
+    );
+    expect(
+      await within(rulesDialog).findByText("Gårdens Specialitet"),
+    ).toBeInTheDocument();
 
     const beforeDelete = { ...calls };
 
@@ -522,9 +539,14 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
       );
     });
 
-    // Reopen Alias Rules modal -> refetches invalidated GET /api/alias-rules and shows new rule
-    await user.click(screen.getByRole("button", { name: "Aliasregler" }));
-    const rulesDialog2 = await screen.findByRole("dialog", { name: "Aliasregler" });
+    // Reopen Settings -> Aliasregler tab -> refetches invalidated GET /api/alias-rules and shows new rule
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
+    const rulesDialog2 = await screen.findByRole("dialog", {
+      name: "Indstillinger",
+    });
+    await user.click(
+      within(rulesDialog2).getByRole("tab", { name: "Aliasregler" }),
+    );
     expect(
       await within(rulesDialog2).findByText("Gårdens Specialitet"),
     ).toBeInTheDocument();
