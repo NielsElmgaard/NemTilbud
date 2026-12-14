@@ -733,4 +733,252 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
       within(dialog).getByRole("button", { name: /tilføj til indkøbsliste/i }),
     ).toBeInTheDocument();
   });
+
+  it("renders compact mobile-friendly SVG chart proportions and guards single-point and empty history edge cases without NaN coordinates", async () => {
+    const user = userEvent.setup();
+
+    const singlePointHistory: ProductPriceHistoryResponse = {
+      productId: "prod:kohberg-rugbroed",
+      productName: "Kohberg Rugbrød",
+      brand: "Kohberg",
+      categoryId: "broed-og-bagvaerk",
+      categoryName: "Brød & bagværk",
+      summary: {
+        standardUnit: "kg",
+        medianUnitPrice: 26,
+        minUnitPrice: 26,
+        maxUnitPrice: 26,
+        dataPointCount: 1,
+        minimumDataPoints: 3,
+        hasSufficientHistory: false,
+        windowStart: "2025-11-30T10:00:00.000Z",
+        windowEnd: "2026-11-30T10:00:00.000Z",
+      },
+      points: [
+        {
+          offerId: "k1",
+          chainId: "netto",
+          chainName: "Netto",
+          chainColor: "#E5B800",
+          circularId: "c1",
+          circularLabel: "Uge 49",
+          title: "Kohberg Rugbrød",
+          totalPrice: 13,
+          unitPrice: 26,
+          unitPriceMin: 26,
+          unitPriceMax: 26,
+          standardUnit: "kg",
+          packSizeDisplay: "500 g",
+          minBuyQuantity: 1,
+          validFrom: "2026-11-28T00:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          isUpcoming: false,
+          isExpired: false,
+          withinRolling12Months: true,
+        },
+      ],
+    };
+
+    const emptyHistory: ProductPriceHistoryResponse = {
+      productId: "prod:merrild-kaffe",
+      productName: "Merrild Kaffe",
+      brand: "Merrild",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+      summary: {
+        standardUnit: null,
+        medianUnitPrice: null,
+        minUnitPrice: null,
+        maxUnitPrice: null,
+        dataPointCount: 0,
+        minimumDataPoints: 3,
+        hasSufficientHistory: false,
+        windowStart: "2025-11-30T10:00:00.000Z",
+        windowEnd: "2026-11-30T10:00:00.000Z",
+      },
+      points: [],
+    };
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(defaultSettings);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: allGroups,
+          meta: {
+            window: "current",
+            sort: "category",
+            goodOffersOnly: false,
+            totalGroups: allGroups.length,
+            totalOffers: allGroups.length,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.includes("lurpak") && url.endsWith("/history")) {
+        return jsonResponse(lurpakHistoryFixture);
+      }
+      if (url.includes("kohberg") && url.endsWith("/history")) {
+        return jsonResponse(singlePointHistory);
+      }
+      if (url.includes("merrild") && url.endsWith("/history")) {
+        return jsonResponse(emptyHistory);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    // 1. Multi-point chart uses a compact mobile-friendly SVG coordinate space (<= 420 wide)
+    await user.click(
+      (await screen.findByText("Lurpak Smør")).closest("article")!,
+    );
+    const lurpakDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    await user.click(
+      within(lurpakDialog).getByRole("tab", { name: "Prishistorik" }),
+    );
+    const chartSvg = await within(lurpakDialog).findByRole("img", {
+      name: /Prishistorik graf/i,
+    });
+    const viewBoxParts = (chartSvg.getAttribute("viewBox") ?? "")
+      .trim()
+      .split(/\s+/)
+      .map(Number);
+    expect(viewBoxParts).toHaveLength(4);
+    expect(viewBoxParts[2]).toBeGreaterThanOrEqual(340);
+    expect(viewBoxParts[2]).toBeLessThanOrEqual(420);
+    expect(chartSvg.innerHTML).not.toContain("NaN");
+
+    await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
+
+    // 2. Single-point chart renders finite coordinates and active point readout
+    await user.click(screen.getByText("Kohberg Rugbrød").closest("article")!);
+    const kohbergDialog = await screen.findByRole("dialog", {
+      name: /Kohberg Rugbrød/i,
+    });
+    await user.click(
+      within(kohbergDialog).getByRole("tab", { name: "Prishistorik" }),
+    );
+    const singleChartSvg = await within(kohbergDialog).findByRole("img", {
+      name: /Prishistorik graf/i,
+    });
+    expect(singleChartSvg.innerHTML).not.toContain("NaN");
+    expect(
+      within(kohbergDialog).getByTestId("price-history-tooltip"),
+    ).toHaveTextContent("26,00 kr/kg");
+    await user.click(within(kohbergDialog).getByRole("button", { name: "Luk" }));
+
+    // 3. Empty history renders Danish empty-state message cleanly
+    await user.click(screen.getByText("Merrild Kaffe").closest("article")!);
+    const merrildDialog = await screen.findByRole("dialog", {
+      name: /Merrild Kaffe/i,
+    });
+    await user.click(
+      within(merrildDialog).getByRole("tab", { name: "Prishistorik" }),
+    );
+    expect(
+      await within(merrildDialog).findByText(
+        "Ingen gyldige enhedspriser registreret for dette produkt endnu.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("provides wide touch-friendly hit bands for every historical point and updates readout via click and keyboard Enter/Space", async () => {
+    const user = userEvent.setup();
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(defaultSettings);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: allGroups,
+          meta: {
+            window: "current",
+            sort: "category",
+            goodOffersOnly: false,
+            totalGroups: allGroups.length,
+            totalOffers: allGroups.length,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.includes("lurpak") && url.endsWith("/history")) {
+        return jsonResponse(lurpakHistoryFixture);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    await user.click(
+      (await screen.findByText("Lurpak Smør")).closest("article")!,
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    await user.click(within(dialog).getByRole("tab", { name: "Prishistorik" }));
+
+    const febRemaPoint = await within(dialog).findByRole("button", {
+      name: /REMA 1000.*60,00 kr\/kg/i,
+    });
+    const nettoPoint = within(dialog).getByRole("button", {
+      name: /Netto.*80,00 kr\/kg/i,
+    });
+    const lidlPoint = within(dialog).getByRole("button", {
+      name: /Lidl.*70,00 kr\/kg/i,
+    });
+    const novRemaPoint = within(dialog).getByRole("button", {
+      name: /REMA 1000.*50,00 kr\/kg/i,
+    });
+
+    // Latest point starts active with aria-pressed="true"
+    expect(novRemaPoint).toHaveAttribute("aria-pressed", "true");
+    expect(febRemaPoint).toHaveAttribute("aria-pressed", "false");
+    const tooltip = within(dialog).getByTestId("price-history-tooltip");
+    expect(tooltip).toHaveTextContent("REMA 1000");
+    expect(tooltip).toHaveTextContent("50,00 kr/kg");
+    expect(tooltip).toHaveTextContent("10 kr.");
+
+    // Every point exposes a wide vertical <rect> touch hit band spanning plot height
+    for (const pointButton of [febRemaPoint, nettoPoint, lidlPoint, novRemaPoint]) {
+      const hitRect = pointButton.querySelector("rect");
+      expect(hitRect).not.toBeNull();
+      expect(Number(hitRect!.getAttribute("width"))).toBeGreaterThanOrEqual(44);
+      expect(Number(hitRect!.getAttribute("height"))).toBeGreaterThanOrEqual(130);
+    }
+
+    // Clicking the wide hit band updates selected point readout
+    await user.click(febRemaPoint.querySelector("rect")!);
+    expect(febRemaPoint).toHaveAttribute("aria-pressed", "true");
+    expect(novRemaPoint).toHaveAttribute("aria-pressed", "false");
+    expect(tooltip).toHaveTextContent("REMA 1000");
+    expect(tooltip).toHaveTextContent("60,00 kr/kg");
+    expect(tooltip).toHaveTextContent("12 kr.");
+
+    // Keyboard Enter updates active point readout even after pointer hover moved elsewhere
+    lidlPoint.focus();
+    await user.hover(novRemaPoint);
+    expect(tooltip).toHaveTextContent("50,00 kr/kg");
+    await user.keyboard("{Enter}");
+    expect(lidlPoint).toHaveAttribute("aria-pressed", "true");
+    expect(tooltip).toHaveTextContent("Lidl");
+    expect(tooltip).toHaveTextContent("70,00 kr/kg");
+    expect(tooltip).toHaveTextContent("14 kr.");
+
+    // Keyboard Space updates active point readout
+    nettoPoint.focus();
+    await user.hover(febRemaPoint);
+    expect(tooltip).toHaveTextContent("60,00 kr/kg");
+    await user.keyboard(" ");
+    expect(nettoPoint).toHaveAttribute("aria-pressed", "true");
+    expect(tooltip).toHaveTextContent("Netto");
+    expect(tooltip).toHaveTextContent("80,00 kr/kg");
+    expect(tooltip).toHaveTextContent("20 kr.");
+  });
 });
