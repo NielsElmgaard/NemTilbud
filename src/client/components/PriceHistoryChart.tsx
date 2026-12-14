@@ -16,14 +16,19 @@ export interface PriceHistoryChartProps {
   summary: ProductPriceHistorySummaryDto;
 }
 
-const CHART_WIDTH = 640;
-const CHART_HEIGHT = 240;
-const PAD_LEFT = 64;
-const PAD_RIGHT = 32;
-const PAD_TOP = 24;
-const PAD_BOTTOM = 40;
+const CHART_WIDTH = 400;
+const CHART_HEIGHT = 205;
+const PAD_LEFT = 58;
+const PAD_RIGHT = 20;
+const PAD_TOP = 28;
+const PAD_BOTTOM = 38;
 const PLOT_WIDTH = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
 const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+const HIT_TOP = PAD_TOP - 8;
+const HIT_HEIGHT = PLOT_HEIGHT + 16;
+const HIT_EDGE_PAD = 14;
+const MIN_X_TICK_GAP = 108;
+const MIN_END_TICK_GAP = 80;
 
 export function PriceHistoryChart({
   points,
@@ -45,19 +50,31 @@ export function PriceHistoryChart({
       return null;
     }
 
-    const timestamps = chartPoints.map((p) => Date.parse(p.validFrom));
-    const minTs = Math.min(...timestamps);
-    const maxTs = Math.max(...timestamps);
+    const parsedTimestamps = chartPoints.map((p) => Date.parse(p.validFrom));
+    const allTimestampsFinite = parsedTimestamps.every((ts) =>
+      Number.isFinite(ts),
+    );
+    const minTs = allTimestampsFinite ? Math.min(...parsedTimestamps) : 0;
+    const maxTs = allTimestampsFinite ? Math.max(...parsedTimestamps) : 0;
     const tsSpan = maxTs - minTs;
 
-    const prices = chartPoints.map((p) => p.unitPrice);
-    if (summary.medianUnitPrice !== null) {
-      prices.push(summary.medianUnitPrice);
+    const finiteMedian =
+      summary.medianUnitPrice !== null &&
+      Number.isFinite(summary.medianUnitPrice)
+        ? summary.medianUnitPrice
+        : null;
+
+    const prices = chartPoints.map((p) =>
+      Number.isFinite(p.unitPrice) ? p.unitPrice : 0,
+    );
+    if (finiteMedian !== null) {
+      prices.push(finiteMedian);
     }
     const rawMinPrice = Math.min(...prices);
     const rawMaxPrice = Math.max(...prices);
     const priceSpread = rawMaxPrice - rawMinPrice;
-    const pad = priceSpread > 0 ? priceSpread * 0.15 : Math.max(rawMaxPrice * 0.15, 1);
+    const pad =
+      priceSpread > 0 ? priceSpread * 0.15 : Math.max(rawMaxPrice * 0.15, 1);
     const yMin = Math.max(0, rawMinPrice - pad);
     const yMax = rawMaxPrice + pad;
     const ySpan = Math.max(yMax - yMin, 0.01);
@@ -66,22 +83,109 @@ export function PriceHistoryChart({
       if (chartPoints.length === 1) {
         return PAD_LEFT + PLOT_WIDTH / 2;
       }
-      if (tsSpan <= 0) {
+      if (!allTimestampsFinite || !Number.isFinite(ts) || tsSpan <= 0) {
         return PAD_LEFT + (index / (chartPoints.length - 1)) * PLOT_WIDTH;
       }
       return PAD_LEFT + ((ts - minTs) / tsSpan) * PLOT_WIDTH;
     };
 
     const yFor = (price: number): number => {
-      return PAD_TOP + (1 - (price - yMin) / ySpan) * PLOT_HEIGHT;
+      const safePrice = Number.isFinite(price) ? price : yMin;
+      return PAD_TOP + (1 - (safePrice - yMin) / ySpan) * PLOT_HEIGHT;
     };
 
-    const plotted = chartPoints.map((point, index) => {
-      const ts = timestamps[index] ?? minTs;
+    const rawPlotted = chartPoints.map((point, index) => {
+      const ts = parsedTimestamps[index] ?? minTs;
       return {
         point,
         x: xFor(ts, index),
         y: yFor(point.unitPrice),
+      };
+    });
+
+    const hitRects: Array<{ x: number; y: number; width: number; height: number }> =
+      new Array(rawPlotted.length);
+    const sortedIndices = rawPlotted
+      .map((item, index) => ({ index, x: item.x, y: item.y }))
+      .sort((a, b) => a.x - b.x || a.index - b.index);
+
+    let cursor = 0;
+    while (cursor < sortedIndices.length) {
+      let groupEnd = cursor;
+      const baseX = sortedIndices[cursor]!.x;
+      while (
+        groupEnd + 1 < sortedIndices.length &&
+        Math.abs(sortedIndices[groupEnd + 1]!.x - baseX) < 1
+      ) {
+        groupEnd += 1;
+      }
+
+      const groupLeft =
+        cursor === 0
+          ? Math.max(0, PAD_LEFT - HIT_EDGE_PAD)
+          : (sortedIndices[cursor - 1]!.x + baseX) / 2;
+      const groupRight =
+        groupEnd === sortedIndices.length - 1
+          ? Math.min(CHART_WIDTH, CHART_WIDTH - PAD_RIGHT + HIT_EDGE_PAD)
+          : (baseX + sortedIndices[groupEnd + 1]!.x) / 2;
+      const groupWidth = Math.max(1, groupRight - groupLeft);
+
+      if (cursor === groupEnd) {
+        hitRects[sortedIndices[cursor]!.index] = {
+          x: groupLeft,
+          y: HIT_TOP,
+          width: groupWidth,
+          height: HIT_HEIGHT,
+        };
+      } else {
+        const groupByY = sortedIndices
+          .slice(cursor, groupEnd + 1)
+          .sort((a, b) => a.y - b.y || a.index - b.index);
+        for (let m = 0; m < groupByY.length; m += 1) {
+          const top =
+            m === 0
+              ? HIT_TOP
+              : (groupByY[m - 1]!.y + groupByY[m]!.y) / 2;
+          const bottom =
+            m === groupByY.length - 1
+              ? HIT_TOP + HIT_HEIGHT
+              : (groupByY[m]!.y + groupByY[m + 1]!.y) / 2;
+          hitRects[groupByY[m]!.index] = {
+            x: groupLeft,
+            y: top,
+            width: groupWidth,
+            height: Math.max(1, bottom - top),
+          };
+        }
+      }
+
+      cursor = groupEnd + 1;
+    }
+
+    const plotted = rawPlotted.map((item, idx) => {
+      let minNeighborDist = Infinity;
+      for (let j = 0; j < rawPlotted.length; j += 1) {
+        if (j === idx) continue;
+        const other = rawPlotted[j]!;
+        const dist = Math.hypot(other.x - item.x, other.y - item.y);
+        if (dist < minNeighborDist) {
+          minNeighborDist = dist;
+        }
+      }
+      const hitCircleRadius =
+        rawPlotted.length === 1
+          ? 24
+          : Math.min(22, Math.max(10, minNeighborDist / 2));
+
+      return {
+        ...item,
+        hitRect: hitRects[idx] ?? {
+          x: Math.max(0, item.x - 22),
+          y: HIT_TOP,
+          width: 44,
+          height: HIT_HEIGHT,
+        },
+        hitCircleRadius,
       };
     });
 
@@ -114,10 +218,9 @@ export function PriceHistoryChart({
             bestDist = dist;
           }
         }
-        const MIN_TICK_GAP = 105;
         if (
-          bestMid.x - first.x >= MIN_TICK_GAP &&
-          last.x - bestMid.x >= MIN_TICK_GAP
+          bestMid.x - first.x >= MIN_X_TICK_GAP &&
+          last.x - bestMid.x >= MIN_X_TICK_GAP
         ) {
           xTicks.push({
             x: bestMid.x,
@@ -126,13 +229,12 @@ export function PriceHistoryChart({
         }
       }
 
-      if (last.x - first.x >= 60) {
+      if (last.x - first.x >= MIN_END_TICK_GAP) {
         xTicks.push({ x: last.x, label: formatShortDate(last.point.validFrom) });
       }
     }
 
-    const medianY =
-      summary.medianUnitPrice !== null ? yFor(summary.medianUnitPrice) : null;
+    const medianY = finiteMedian !== null ? yFor(finiteMedian) : null;
 
     return {
       plotted,
@@ -195,7 +297,7 @@ export function PriceHistoryChart({
 
         {/* Y axis unit label */}
         {unitSuffix ? (
-          <text x={PAD_LEFT - 8} y={13} textAnchor="end" className="chart-unit-label">
+          <text x={PAD_LEFT - 8} y={14} textAnchor="end" className="chart-unit-label">
             {unitSuffix}
           </text>
         ) : null}
@@ -225,7 +327,7 @@ export function PriceHistoryChart({
             <text
               key={idx}
               x={tick.x}
-              y={CHART_HEIGHT - 12}
+              y={CHART_HEIGHT - 10}
               textAnchor={anchor}
               className="chart-axis-label"
             >
@@ -277,6 +379,7 @@ export function PriceHistoryChart({
               role="button"
               tabIndex={0}
               aria-label={pointAriaLabel}
+              aria-pressed={isActive}
               className={`chart-point-group${isActive ? " is-active" : ""}${!item.point.withinRolling12Months ? " is-expired-window" : ""}`}
               onMouseEnter={() => setActiveIndex(idx)}
               onFocus={() => setActiveIndex(idx)}
@@ -288,7 +391,30 @@ export function PriceHistoryChart({
                 }
               }}
             >
-              <circle cx={item.x} cy={item.y} r={14} fill="transparent" />
+              <rect
+                x={item.hitRect.x}
+                y={item.hitRect.y}
+                width={item.hitRect.width}
+                height={item.hitRect.height}
+                fill="transparent"
+                pointerEvents="all"
+                className="chart-point-hit-band"
+              />
+              <circle
+                cx={item.x}
+                cy={item.y}
+                r={item.hitCircleRadius}
+                fill="transparent"
+                pointerEvents="all"
+                className="chart-point-hit-circle"
+              />
+              <circle
+                cx={item.x}
+                cy={item.y}
+                r={11}
+                fill="none"
+                className="chart-point-focus-ring"
+              />
               <circle
                 cx={item.x}
                 cy={item.y}
@@ -297,6 +423,7 @@ export function PriceHistoryChart({
                 stroke="#ffffff"
                 strokeWidth={2}
                 opacity={item.point.withinRolling12Months ? 1 : 0.45}
+                className="chart-point-dot"
               />
             </g>
           );

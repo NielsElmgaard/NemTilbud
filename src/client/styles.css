@@ -1541,19 +1541,21 @@ main {
 
 .history-stats-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 16px;
 }
 
 .history-stat-card {
+  min-width: 0;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: space-between;
+  gap: 3px;
 }
 
 .history-stat-card.is-low {
@@ -1568,23 +1570,27 @@ main {
 
 .history-stat-label {
   font-size: 0.76rem;
+  line-height: 1.25;
   color: var(--text-muted);
   font-weight: 600;
 }
 
 .history-stat-value {
   font-size: 1.05rem;
+  line-height: 1.2;
   font-weight: 750;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .price-history-chart-wrap {
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px;
+  padding: 10px 8px;
   background: #fbfcfd;
   margin-bottom: 16px;
+  overflow: hidden;
 }
 
 .price-history-svg {
@@ -1600,12 +1606,12 @@ main {
 
 .chart-axis-label {
   fill: var(--text-muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .chart-unit-label {
   fill: var(--text-muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1617,7 +1623,7 @@ main {
 
 .chart-median-label {
   fill: var(--primary);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   paint-order: stroke;
   stroke: var(--surface);
@@ -1637,8 +1643,24 @@ main {
   outline: none;
 }
 
-.chart-point-group:focus circle:last-of-type,
-.chart-point-group.is-active circle:last-of-type {
+.chart-point-hit-band,
+.chart-point-hit-circle {
+  fill: transparent;
+  pointer-events: all;
+}
+
+.chart-point-focus-ring {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chart-point-group:focus-visible .chart-point-focus-ring {
+  opacity: 1;
+}
+
+.chart-point-group.is-active .chart-point-dot {
   stroke: var(--text);
   stroke-width: 2.5;
 }
@@ -1739,12 +1761,30 @@ main {
 
 @media (max-width: 600px) {
   .history-stats-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .history-stat-card {
+    padding: 8px;
+    border-radius: 8px;
+  }
+
+  .history-stat-label {
+    font-size: 0.7rem;
+  }
+
+  .history-stat-value {
+    font-size: 0.9rem;
   }
 
   .history-point-row {
     grid-template-columns: auto 1fr auto;
     row-gap: 4px;
+  }
+
+  .history-point-row > * {
+    min-width: 0;
   }
 }
 
@@ -3743,6 +3783,19 @@ main {
 
   .sheet-dialog.product-detail-sheet {
     max-width: 680px;
+  }
+
+  .price-history-chart-wrap {
+    padding: 12px;
+  }
+
+  .chart-axis-label,
+  .chart-median-label {
+    font-size: 10px;
+  }
+
+  .chart-unit-label {
+    font-size: 9.5px;
   }
 
   .sheet-header {
