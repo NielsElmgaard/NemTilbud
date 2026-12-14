@@ -136,6 +136,11 @@ main {
 
 .refresh-button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   border: none;
   border-radius: 8px;
   background: var(--primary);
@@ -151,6 +156,11 @@ main {
   background: var(--primary-hover);
 }
 
+.refresh-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .refresh-button:disabled {
   opacity: 0.65;
   cursor: wait;
@@ -158,6 +168,11 @@ main {
 
 .secondary-button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -171,6 +186,11 @@ main {
 
 .secondary-button:hover {
   background: var(--surface-subtle);
+}
+
+.secondary-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .link-button {
@@ -228,15 +248,24 @@ main {
 .settings-chain-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 18px;
+  gap: 4px 16px;
 }
 
 .settings-checkbox {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 4px;
+  gap: 8px;
   font-size: 0.9rem;
   cursor: pointer;
+}
+
+.settings-checkbox input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
 }
 
 .settings-option {
@@ -690,6 +719,10 @@ main {
 
 .alert-banner-action {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
   min-height: 44px;
   padding: 6px 12px;
   border-radius: 8px;
@@ -699,6 +732,11 @@ main {
   font-size: 0.84rem;
   font-weight: 650;
   cursor: pointer;
+}
+
+.alert-banner-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .alert-banner-action--primary {
@@ -921,13 +959,17 @@ main {
   appearance: none;
   border: none;
   background: transparent;
-  padding: 0;
-  margin: 0;
+  padding: 6px 0;
+  margin: -6px 0;
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
   font: inherit;
   color: inherit;
   text-align: left;
   cursor: inherit;
-  display: inline;
+  display: inline-flex;
+  align-items: center;
 }
 
 .offer-card:not(.is-merge-mode) .offer-card-trigger::after {
@@ -940,7 +982,7 @@ main {
 .offer-card-trigger:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .chain-badge {
@@ -1991,6 +2033,11 @@ main {
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
 }
 
+.sheet-tab:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .sheet-tab-dot {
   width: 7px;
   height: 7px;
@@ -2082,6 +2129,11 @@ main {
   color: var(--primary);
 }
 
+.app-tab:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .app-tab-badge {
   position: absolute;
   top: 4px;
@@ -2133,6 +2185,11 @@ main {
   cursor: wait;
 }
 
+.add-to-list-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .alternative-footer {
   margin-top: 6px;
   display: flex;
@@ -2144,8 +2201,13 @@ main {
 
 .add-to-list-button-sm {
   flex: 0 0 auto;
-  font-size: 0.75rem;
-  padding: 4px 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 0.8rem;
+  padding: 8px 12px;
 }
 
 .shopping-list-view {
@@ -2468,6 +2530,11 @@ main {
   background: var(--primary-hover);
 }
 
+.merge-target-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .merge-target-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -2560,6 +2627,11 @@ main {
 
 .sheet-overflow-item:hover {
   background: var(--surface-subtle);
+}
+
+.sheet-overflow-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .detail-sheet-content {
@@ -2855,18 +2927,28 @@ main {
 
 .danger-button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   border: 1px solid var(--danger-border);
   border-radius: 6px;
   background: var(--danger-bg);
   color: var(--danger-text);
   font-size: 0.82rem;
   font-weight: 600;
-  padding: 6px 11px;
+  padding: 8px 14px;
   cursor: pointer;
 }
 
 .danger-button:hover:not(:disabled) {
   background: #fee2e2;
+}
+
+.danger-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .danger-button:disabled {
@@ -3582,19 +3664,21 @@ main {
   }
 
   .app-header-bar {
-    padding: 10px 16px;
+    gap: 8px;
+    padding: 8px 12px;
   }
 
   .brand-title {
-    font-size: 1.4rem;
+    font-size: 1.25rem;
   }
 
   .app-tabs {
     position: static;
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
+    min-width: 0;
     padding: 4px;
     background: var(--surface-subtle);
     border: 1px solid var(--border);
@@ -3605,11 +3689,18 @@ main {
   .app-tab {
     position: static;
     flex-direction: row;
-    gap: 7px;
-    min-height: 40px;
-    padding: 7px 13px;
-    font-size: 0.9rem;
+    flex-shrink: 0;
+    gap: 5px;
+    min-height: 44px;
+    padding: 7px 10px;
+    font-size: 0.85rem;
+    white-space: nowrap;
     border-radius: 8px;
+  }
+
+  .app-tab-icon {
+    width: 17px;
+    height: 17px;
   }
 
   .app-tab.is-active {
@@ -3634,10 +3725,6 @@ main {
   .app-tab-badge--unread {
     background: #b91c1c;
     color: #ffffff;
-  }
-
-  .alert-banner-action {
-    min-height: 36px;
   }
 
   .sheet-backdrop {
@@ -3679,6 +3766,34 @@ main {
 @media (min-width: 1024px) {
   .app-shell {
     padding: 24px 24px 56px;
+  }
+
+  .app-header-bar {
+    gap: 12px;
+    padding: 10px 16px;
+  }
+
+  .brand-title {
+    font-size: 1.4rem;
+  }
+
+  .app-tabs {
+    gap: 6px;
+  }
+
+  .app-tab {
+    gap: 7px;
+    padding: 7px 13px;
+    font-size: 0.9rem;
+  }
+
+  .app-tab-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .alert-banner-action {
+    min-height: 36px;
   }
 }
 

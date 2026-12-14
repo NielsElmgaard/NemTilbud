@@ -24,6 +24,7 @@ import { ChainFilterBar } from "./ChainFilterBar.js";
 import {
   buildActiveFilterChips,
   FilterToolbar,
+  type OfferSecondaryFilterControlsProps,
   WindowToggle,
   type ViewWindow,
   useIsDesktopFilters,
@@ -131,10 +132,10 @@ const OffersResults = memo(function OffersResults({
       ) : groups.length === 0 ? (
         <div className="empty-state">
           {activeChainIds !== null && activeChainIds.length === 0
-            ? "Ingen kæder valgt. Slå en eller flere kæder til ovenfor for at se tilbud."
+            ? "Ingen kæder valgt. Vælg en eller flere kæder under Filtre for at se tilbud."
             : activeWindow === "upcoming"
               ? "Ingen kommende tilbud fundet for dine valgte filtre."
-              : 'Ingen aktuelle tilbud fundet. Prøv at justere dine filtre eller klik på "Opdater tilbud".'}
+              : 'Ingen aktuelle tilbud fundet. Prøv at justere dine filtre, eller åbn Indstillinger → Kædestatus og vælg "Opdater tilbud nu".'}
         </div>
       ) : groupedByCategory && groupedByCategory.length > 1 ? (
         <div className="category-sections">
@@ -355,36 +356,45 @@ export const OffersView = memo(function OffersView({
     setDetailProductId(null);
   }, []);
 
+  const secondaryFilters: OfferSecondaryFilterControlsProps = useMemo(
+    () => ({
+      categories,
+      selectedCategoryId,
+      onCategoryChange: setSelectedCategoryId,
+      sortMode,
+      onSortChange: setSortMode,
+      goodOffersOnly,
+      onGoodOffersOnlyChange: setGoodOffersOnly,
+      includeNonFood,
+      onIncludeNonFoodChange,
+    }),
+    [
+      categories,
+      selectedCategoryId,
+      sortMode,
+      goodOffersOnly,
+      includeNonFood,
+      onIncludeNonFoodChange,
+    ],
+  );
+
   const activeFilterChips = useMemo(
     () =>
       buildActiveFilterChips({
-        categories,
-        selectedCategoryId,
-        onCategoryChange: setSelectedCategoryId,
-        goodOffersOnly,
-        onGoodOffersOnlyChange: setGoodOffersOnly,
-        sortMode,
-        onSortChange: setSortMode,
+        ...secondaryFilters,
         chains,
         activeChainIds: resolvedActiveChainIds,
         defaultChainIds,
         onResetChains,
-        includeNonFood,
         defaultIncludeNonFood,
-        onIncludeNonFoodChange,
       }),
     [
-      categories,
-      selectedCategoryId,
-      goodOffersOnly,
-      sortMode,
+      secondaryFilters,
       chains,
       resolvedActiveChainIds,
       defaultChainIds,
       onResetChains,
-      includeNonFood,
       defaultIncludeNonFood,
-      onIncludeNonFoodChange,
     ],
   );
 
@@ -465,15 +475,7 @@ export const OffersView = memo(function OffersView({
             onWindowChange={setActiveWindow}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
-            categories={categories}
-            selectedCategoryId={selectedCategoryId}
-            onCategoryChange={setSelectedCategoryId}
-            sortMode={sortMode}
-            onSortChange={setSortMode}
-            goodOffersOnly={goodOffersOnly}
-            onGoodOffersOnlyChange={setGoodOffersOnly}
-            includeNonFood={includeNonFood}
-            onIncludeNonFoodChange={onIncludeNonFoodChange}
+            secondaryFilters={secondaryFilters}
           />
         </>
       ) : (
@@ -555,15 +557,7 @@ export const OffersView = memo(function OffersView({
           defaultChainIds={defaultChainIds}
           onToggleChain={onToggleChain}
           onResetChains={onResetChains}
-          categories={categories}
-          selectedCategoryId={selectedCategoryId}
-          onCategoryChange={setSelectedCategoryId}
-          sortMode={sortMode}
-          onSortChange={setSortMode}
-          goodOffersOnly={goodOffersOnly}
-          onGoodOffersOnlyChange={setGoodOffersOnly}
-          includeNonFood={includeNonFood}
-          onIncludeNonFoodChange={onIncludeNonFoodChange}
+          secondaryFilters={secondaryFilters}
           hasActiveNonDefaultFilters={activeFilterCount > 0}
           onResetAllFilters={handleResetAllFilters}
           liveResultCount={groups.length}

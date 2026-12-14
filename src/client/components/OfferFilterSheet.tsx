@@ -1,11 +1,10 @@
 import { memo } from "react";
-import type {
-  CategoryDto,
-  ChainDto,
-  OfferSortMode,
-} from "../../shared/types.js";
+import type { ChainDto } from "../../shared/types.js";
 import { ChainFilterBar } from "./ChainFilterBar.js";
-import { SecondaryFilterControls } from "./FilterToolbar.js";
+import {
+  type OfferSecondaryFilterControlsProps,
+  SecondaryFilterControls,
+} from "./FilterToolbar.js";
 import { SheetModal } from "./SheetModal.js";
 
 export interface OfferFilterSheetProps {
@@ -14,15 +13,7 @@ export interface OfferFilterSheetProps {
   defaultChainIds: readonly string[];
   onToggleChain: (chainId: string) => void;
   onResetChains: () => void;
-  categories: readonly CategoryDto[];
-  selectedCategoryId: string;
-  onCategoryChange: (categoryId: string) => void;
-  sortMode: OfferSortMode;
-  onSortChange: (sortMode: OfferSortMode) => void;
-  goodOffersOnly: boolean;
-  onGoodOffersOnlyChange: (goodOnly: boolean) => void;
-  includeNonFood: boolean;
-  onIncludeNonFoodChange: (include: boolean) => void;
+  secondaryFilters: OfferSecondaryFilterControlsProps;
   hasActiveNonDefaultFilters: boolean;
   onResetAllFilters: () => void;
   liveResultCount: number;
@@ -36,15 +27,7 @@ export const OfferFilterSheet = memo(function OfferFilterSheet({
   defaultChainIds,
   onToggleChain,
   onResetChains,
-  categories,
-  selectedCategoryId,
-  onCategoryChange,
-  sortMode,
-  onSortChange,
-  goodOffersOnly,
-  onGoodOffersOnlyChange,
-  includeNonFood,
-  onIncludeNonFoodChange,
+  secondaryFilters,
   hasActiveNonDefaultFilters,
   onResetAllFilters,
   liveResultCount,
@@ -87,18 +70,7 @@ export const OfferFilterSheet = memo(function OfferFilterSheet({
           variant="sheet"
         />
 
-        <SecondaryFilterControls
-          categories={categories}
-          selectedCategoryId={selectedCategoryId}
-          onCategoryChange={onCategoryChange}
-          sortMode={sortMode}
-          onSortChange={onSortChange}
-          goodOffersOnly={goodOffersOnly}
-          onGoodOffersOnlyChange={onGoodOffersOnlyChange}
-          includeNonFood={includeNonFood}
-          onIncludeNonFoodChange={onIncludeNonFoodChange}
-          variant="sheet"
-        />
+        <SecondaryFilterControls {...secondaryFilters} variant="sheet" />
       </div>
     </SheetModal>
   );

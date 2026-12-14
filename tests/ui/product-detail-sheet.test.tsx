@@ -1058,4 +1058,161 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
       within(oatlyDialog).getByRole("tab", { name: "Prishistorik" }),
     ).toHaveAttribute("aria-selected", "false");
   });
+
+  it("exposes Sammensmelt in the overflow menu for canonical prod: groups even when only 1 product is loaded and search is active", async () => {
+    const user = userEvent.setup();
+    const havreBest = makeOffer({
+      id: "rema-havre",
+      title: "Økologisk Havredrik Barista",
+      totalPrice: 12,
+      productId: "prod:havredrik",
+      productName: "Økologisk Havredrik Barista",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+    });
+
+    const singleGroup: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:havredrik",
+        productName: "Økologisk Havredrik Barista",
+        brand: null,
+        categoryId: "kaffe-og-te",
+        categoryName: "Kaffe & te",
+        categorySortOrder: 11,
+        bestOffer: havreBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+
+      if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+      if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
+      if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+      if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups: singleGroup,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: 1,
+            totalOffers: 1,
+          },
+        } satisfies OffersResponse);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    const searchInput = await screen.findByRole("searchbox", {
+      name: "Søg i tilbud",
+    });
+    await user.type(searchInput, "Havredrik");
+
+    const havreCard = (
+      await screen.findByRole("heading", { name: "Økologisk Havredrik Barista" })
+    ).closest("article")!;
+    await user.click(havreCard);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: /Økologisk Havredrik Barista/i,
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    const menu = within(dialog).getByRole("menu");
+    const mergeItem = within(menu).getByRole("menuitem", {
+      name: "Sammensmelt",
+    });
+    expect(mergeItem).toBeInTheDocument();
+
+    await user.click(mergeItem);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Sammensmelt "Økologisk Havredrik Barista" med…/i,
+    );
+    expect(screen.getByRole("searchbox", { name: "Søg i tilbud" })).toBeEnabled();
+  });
+
+  it("closes only the overflow menu on first Escape and closes ProductDetailSheet on second Escape", async () => {
+    const user = userEvent.setup();
+    const havreBest = makeOffer({
+      id: "rema-havre",
+      title: "Økologisk Havredrik Barista",
+      totalPrice: 12,
+      productId: "prod:havredrik",
+      productName: "Økologisk Havredrik Barista",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+    });
+
+    const groups: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:havredrik",
+        productName: "Økologisk Havredrik Barista",
+        brand: null,
+        categoryId: "kaffe-og-te",
+        categoryName: "Kaffe & te",
+        categorySortOrder: 11,
+        bestOffer: havreBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+
+      if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+      if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
+      if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+      if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: 1,
+            totalOffers: 1,
+          },
+        } satisfies OffersResponse);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    const havreCard = (
+      await screen.findByRole("heading", { name: "Økologisk Havredrik Barista" })
+    ).closest("article")!;
+    await user.click(havreCard);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: /Økologisk Havredrik Barista/i,
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    expect(within(dialog).getByRole("menu")).toBeInTheDocument();
+
+    // First Escape closes only the overflow menu, keeping the sheet open
+    await user.keyboard("{Escape}");
+    expect(within(dialog).queryByRole("menu")).toBeNull();
+    expect(
+      screen.getByRole("dialog", { name: /Økologisk Havredrik Barista/i }),
+    ).toBeInTheDocument();
+
+    // Second Escape closes the sheet
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

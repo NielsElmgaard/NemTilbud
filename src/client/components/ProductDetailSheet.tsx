@@ -252,8 +252,7 @@ export function ProductDetailSheet({
     ((resolvedCategories.length > 0 &&
       (hasCanonicalProduct || Boolean(onReassignOfferCategory))) ||
       hasOtherTargetProducts);
-  const canStartMerge =
-    Boolean(onStartMerge) && hasCanonicalProduct && hasOtherTargetProducts;
+  const canStartMerge = Boolean(onStartMerge) && hasCanonicalProduct;
   const hasOverflowActions = canOpenCorrectionEditor || canStartMerge;
 
   useEffect(() => {
@@ -268,9 +267,18 @@ export function ProductDetailSheet({
         setIsMenuOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        // Dismiss only the open overflow menu on Escape so SheetModal stays open.
+        event.stopImmediatePropagation();
+        setIsMenuOpen(false);
+      }
+    };
     document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [isMenuOpen]);
 
