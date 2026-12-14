@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -16,9 +23,57 @@ import type {
   UpdateAppSettingsRequest,
 } from "../../src/shared/types.js";
 
+const originalMatchMedia = window.matchMedia;
+
+function setDesktopMatchMedia(isDesktop: boolean) {
+  let currentMatches = isDesktop;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      get matches() {
+        return query.includes("min-width: 1024px") ? currentMatches : false;
+      },
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(
+        (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+          listeners.add(cb);
+        },
+      ),
+      removeEventListener: vi.fn(
+        (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+          listeners.delete(cb);
+        },
+      ),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+
+  return (nextIsDesktop: boolean) => {
+    currentMatches = nextIsDesktop;
+    const event = {
+      matches: nextIsDesktop,
+      media: "(min-width: 1024px)",
+    } as MediaQueryListEvent;
+    for (const listener of listeners) {
+      listener(event);
+    }
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: originalMatchMedia,
+  });
 });
 
 const chainsFixture: ChainDto[] = [
@@ -373,105 +428,112 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
-  it("opens Indkøbsplan tab, displays per-Chain breakdown/savings/uncovered/free-text/top-3 alternatives, configures eligible Chains, N, and priority mode directly, and persists defaults via Settings", async () => {
-    const user = userEvent.setup();
-    let settings: AppSettingsDto = {
-      defaultChainIds: ["rema-1000", "netto", "lidl", "meny"],
-      includeNonFood: false,
-      tripPlanPriorityMode: "max_coverage_then_lowest_total",
-      tripPlanMaxChains: 2,
-      updatedAt: "2026-11-30T10:00:00.000Z",
-    };
+function createTripPlanHarness(options?: { noMatchWhenOnlyRema?: boolean }) {
+  let settings: AppSettingsDto = {
+    defaultChainIds: ["rema-1000", "netto", "lidl", "meny"],
+    includeNonFood: false,
+    tripPlanPriorityMode: "max_coverage_then_lowest_total",
+    tripPlanMaxChains: 2,
+    updatedAt: "2026-11-30T10:00:00.000Z",
+  };
 
-    const optimizeCalls: OptimizeTripPlanRequest[] = [];
-    const settingsPatches: UpdateAppSettingsRequest[] = [];
+  const optimizeCalls: OptimizeTripPlanRequest[] = [];
+  const settingsPatches: UpdateAppSettingsRequest[] = [];
 
-    const stubFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const rawUrl = typeof input === "string" ? input : input.toString();
-      const url = new URL(rawUrl, "http://localhost");
-      const method = (init?.method ?? "GET").toUpperCase();
+  const stubFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl = typeof input === "string" ? input : input.toString();
+    const url = new URL(rawUrl, "http://localhost");
+    const method = (init?.method ?? "GET").toUpperCase();
 
-      if (url.pathname === "/api/chains") {
-        return jsonResponse({ chains: chainsFixture });
-      }
-      if (url.pathname === "/api/categories") {
-        return jsonResponse({ categories: categoriesFixture });
-      }
-      if (url.pathname === "/api/sync/status") {
-        return jsonResponse(syncStatusFixture);
-      }
-      if (url.pathname === "/api/settings") {
-        if (method === "PATCH") {
-          const patch = JSON.parse(
-            String(init?.body ?? "{}"),
-          ) as UpdateAppSettingsRequest;
-          settingsPatches.push(patch);
-          settings = { ...settings, ...patch };
-        }
-        return jsonResponse(settings);
-      }
-      if (url.pathname === "/api/offers") {
-        const res: OffersResponse = {
-          groups: [],
-          meta: { window: "current", sort: "category", totalGroups: 0, totalOffers: 0 },
-        };
-        return jsonResponse(res);
-      }
-      if (url.pathname === "/api/shopping-list") {
-        return jsonResponse(shoppingListFixture);
-      }
-      if (url.pathname === "/api/trip-plan/optimize" && method === "POST") {
-        const body = JSON.parse(
+    if (url.pathname === "/api/chains") {
+      return jsonResponse({ chains: chainsFixture });
+    }
+    if (url.pathname === "/api/categories") {
+      return jsonResponse({ categories: categoriesFixture });
+    }
+    if (url.pathname === "/api/sync/status") {
+      return jsonResponse(syncStatusFixture);
+    }
+    if (url.pathname === "/api/settings") {
+      if (method === "PATCH") {
+        const patch = JSON.parse(
           String(init?.body ?? "{}"),
-        ) as OptimizeTripPlanRequest;
-        optimizeCalls.push(body);
+        ) as UpdateAppSettingsRequest;
+        settingsPatches.push(patch);
+        settings = { ...settings, ...patch };
+      }
+      return jsonResponse(settings);
+    }
+    if (url.pathname === "/api/offers") {
+      const res: OffersResponse = {
+        groups: [],
+        meta: { window: "current", sort: "category", totalGroups: 0, totalOffers: 0 },
+      };
+      return jsonResponse(res);
+    }
+    if (url.pathname === "/api/shopping-list") {
+      return jsonResponse(shoppingListFixture);
+    }
+    if (url.pathname === "/api/trip-plan/optimize" && method === "POST") {
+      const body = JSON.parse(
+        String(init?.body ?? "{}"),
+      ) as OptimizeTripPlanRequest;
+      optimizeCalls.push(body);
 
-        const priorityMode =
-          body.priorityMode ?? settings.tripPlanPriorityMode;
-        const maxChains = body.maxChains ?? settings.tripPlanMaxChains;
-        const eligibleChainIds =
-          body.eligibleChainIds ?? settings.defaultChainIds;
+      const priorityMode =
+        body.priorityMode ?? settings.tripPlanPriorityMode;
+      const maxChains = body.maxChains ?? settings.tripPlanMaxChains;
+      const eligibleChainIds =
+        body.eligibleChainIds ?? settings.defaultChainIds;
 
-        if (priorityMode === "full_coverage_only" && maxChains < 3) {
-          const fallback = makeOption(["netto", "lidl"], 58, 66, 2, true);
-          const response: OptimizeTripPlanResponse = {
-            status: "full_coverage_infeasible",
-            priorityMode,
-            maxChains,
-            effectiveMaxChains: Math.min(maxChains, eligibleChainIds.length),
-            eligibleChainIds,
-            includeNonFood: body.includeNonFood ?? false,
-            evaluatedSubsetCount: 10,
-            totalOfferEntryCount: 3,
-            freeTextEntryCount: 1,
-            fullCoverageFeasible: false,
-            minChainsForFullCoverage: 3,
-            recommendedPlan: fallback,
-            alternatives: [
-              makeOption(["rema-1000", "lidl"], 66, 66, 2, true),
-            ],
-            uncoveredEntries: fallback.uncoveredEntries,
-            freeTextEntries: [
-              { shoppingListEntryId: 4, label: "bagepapir", quantity: 1 },
-            ],
-          };
-          return jsonResponse(response);
-        }
-
-        const primary =
-          priorityMode === "lowest_total_then_max_coverage"
-            ? makeOption(["netto"], 28, 36, 1, true)
-            : makeOption(["netto", "lidl"], 58, 66, 2, true);
-
-        const alternatives = [
-          makeOption(["rema-1000", "lidl"], 66, 66, 2, true),
-          makeOption(["netto", "meny"], 73, 81, 2, false),
-          makeOption(["lidl", "meny"], 75, 75, 2, false),
-        ];
-
+      if (
+        options?.noMatchWhenOnlyRema &&
+        eligibleChainIds.length === 1 &&
+        eligibleChainIds[0] === "rema-1000"
+      ) {
         const response: OptimizeTripPlanResponse = {
-          status: "optimal",
+          status: "no_matching_offers",
+          priorityMode,
+          maxChains,
+          effectiveMaxChains: 1,
+          eligibleChainIds,
+          includeNonFood: body.includeNonFood ?? false,
+          evaluatedSubsetCount: 1,
+          totalOfferEntryCount: 3,
+          freeTextEntryCount: 1,
+          fullCoverageFeasible: false,
+          minChainsForFullCoverage: null,
+          recommendedPlan: null,
+          alternatives: [],
+          uncoveredEntries: [
+            {
+              shoppingListEntryId: 1,
+              label: "Lurpak smør",
+              quantity: 2,
+              productId: "prod:lurpak",
+              productName: "Lurpak Smør",
+              categoryId: "smoer-og-blandingsprodukter",
+              categoryName: "Smør & blandingsprodukter",
+              selectedOfferId: "rema:w49:lurpak",
+              selectedChainId: "rema-1000",
+              selectedChainName: "REMA 1000",
+              selectedOfferTotalPrice: 18,
+              selectedOfferMinBuyQuantity: 1,
+              selectedOfferCheckoutTotal: 36,
+              reason: "no_valid_offer",
+            },
+          ],
+          freeTextEntries: [
+            { shoppingListEntryId: 4, label: "bagepapir", quantity: 1 },
+          ],
+        };
+        return jsonResponse(response);
+      }
+
+      if (priorityMode === "full_coverage_only" && maxChains < 3) {
+        const fallback = makeOption(["netto", "lidl"], 58, 66, 2, true);
+        const response: OptimizeTripPlanResponse = {
+          status: "full_coverage_infeasible",
           priorityMode,
           maxChains,
           effectiveMaxChains: Math.min(maxChains, eligibleChainIds.length),
@@ -480,11 +542,13 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
           evaluatedSubsetCount: 10,
           totalOfferEntryCount: 3,
           freeTextEntryCount: 1,
-          fullCoverageFeasible: maxChains >= 3,
+          fullCoverageFeasible: false,
           minChainsForFullCoverage: 3,
-          recommendedPlan: primary,
-          alternatives,
-          uncoveredEntries: primary.uncoveredEntries,
+          recommendedPlan: fallback,
+          alternatives: [
+            makeOption(["rema-1000", "lidl"], 66, 66, 2, true),
+          ],
+          uncoveredEntries: fallback.uncoveredEntries,
           freeTextEntries: [
             { shoppingListEntryId: 4, label: "bagepapir", quantity: 1 },
           ],
@@ -492,18 +556,57 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
         return jsonResponse(response);
       }
 
-      return jsonResponse({ error: "Not found" }, 404);
-    }) as unknown as typeof fetch;
+      const primary =
+        priorityMode === "lowest_total_then_max_coverage"
+          ? makeOption(["netto"], 28, 36, 1, true)
+          : makeOption(["netto", "lidl"], 58, 66, 2, true);
+
+      const alternatives = [
+        makeOption(["rema-1000", "lidl"], 66, 66, 2, true),
+        makeOption(["netto", "meny"], 73, 81, 2, false),
+        makeOption(["lidl", "meny"], 75, 75, 2, false),
+      ];
+
+      const response: OptimizeTripPlanResponse = {
+        status: "optimal",
+        priorityMode,
+        maxChains,
+        effectiveMaxChains: Math.min(maxChains, eligibleChainIds.length),
+        eligibleChainIds,
+        includeNonFood: body.includeNonFood ?? false,
+        evaluatedSubsetCount: 10,
+        totalOfferEntryCount: 3,
+        freeTextEntryCount: 1,
+        fullCoverageFeasible: maxChains >= 3,
+        minChainsForFullCoverage: 3,
+        recommendedPlan: primary,
+        alternatives,
+        uncoveredEntries: primary.uncoveredEntries,
+        freeTextEntries: [
+          { shoppingListEntryId: 4, label: "bagepapir", quantity: 1 },
+        ],
+      };
+      return jsonResponse(response);
+    }
+
+    return jsonResponse({ error: "Not found" }, 404);
+  }) as unknown as typeof fetch;
+
+  return { stubFetch, optimizeCalls, settingsPatches };
+}
+
+describe("NemTilbud Trip Plan Optimizer Danish UI seam", () => {
+  it("below 1024 px shows compact summary bar + recommended plan above the fold, configures options via Tilpas SheetModal, prevents deselecting last Chain, and switches alternatives", async () => {
+    const user = userEvent.setup();
+    const { stubFetch, optimizeCalls, settingsPatches } = createTripPlanHarness();
 
     render(<App fetchImpl={stubFetch} />);
 
-    // Switch to the "Indkøbsplan" tab
     const tripPlanTab = await screen.findByRole("tab", {
       name: /indkøbsplan/i,
     });
     await user.click(tripPlanTab);
 
-    // Wait for initial optimize call with defaults (maxChains: 2, max_coverage_then_lowest_total)
     await waitFor(() => {
       expect(optimizeCalls.length).toBeGreaterThanOrEqual(1);
     });
@@ -512,13 +615,26 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
       priorityMode: "max_coverage_then_lowest_total",
     });
 
-    // Displays grand total, savings, per-Chain grouped items & multi-buy details
+    // Recommended plan appears immediately beneath compact summary strip (without inline config controls)
     expect(await screen.findByText("58 kr.")).toBeInTheDocument();
     expect(screen.getAllByText(/spar 8 kr\./i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/højst 2 kæder/i)).toBeInTheDocument();
+    expect(screen.getByText(/flest varer/i)).toBeInTheDocument();
+    expect(screen.getByText(/4 kæder/i)).toBeInTheDocument();
+
+    const tilpasButton = screen.getByRole("button", { name: /^tilpas$/i });
+    expect(screen.queryByLabelText(/optimeringsprioritet/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/maks\. antal kæder/i)).not.toBeInTheDocument();
 
     const nettoChainCard = screen.getByRole("region", {
       name: /kædeplan for netto/i,
     });
+    // Summary strip Tilpas button precedes Chain card in DOM order
+    expect(
+      tilpasButton.compareDocumentPosition(nettoChainCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     expect(within(nettoChainCard).getByText("Lurpak smør")).toBeInTheDocument();
     expect(within(nettoChainCard).getAllByText("28 kr.")).toHaveLength(2);
     expect(
@@ -531,7 +647,7 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
     expect(within(lidlChainCard).getByText("Barilla pasta")).toBeInTheDocument();
     expect(within(lidlChainCard).getByText(/min\. 3 stk\./i)).toBeInTheDocument();
 
-    // Displays clearly separated uncovered offer entries and free-text entries
+    // Secondary sections: uncovered, free-text, and alternatives switching
     const uncoveredSection = screen.getByRole("region", {
       name: /ikke dækkede/i,
     });
@@ -542,7 +658,6 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
     });
     expect(within(freeTextSection).getByText("bagepapir")).toBeInTheDocument();
 
-    // Displays top 3 alternative Chain combinations and allows inspecting an alternative
     const alternativesSection = screen.getByRole("region", {
       name: /alternative kædekombinationer/i,
     });
@@ -559,9 +674,16 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
     await user.click(
       screen.getByRole("button", { name: /tilbage til anbefalet/i }),
     );
+    expect(screen.queryByText(/viser alternativ #1/i)).not.toBeInTheDocument();
 
-    // Toggle eligible Chains directly in TripPlanView (exclude MENY)
-    const eligibleChainsGroup = screen.getByRole("group", {
+    // Open mobile Tilpas SheetModal
+    await user.click(tilpasButton);
+    const tilpasDialog = await screen.findByRole("dialog", {
+      name: /tilpas/i,
+    });
+
+    // Toggle eligible Chains inside sheet and verify last remaining Chain cannot be deselected
+    const eligibleChainsGroup = within(tilpasDialog).getByRole("group", {
       name: /vælg mulige kæder/i,
     });
     await user.click(
@@ -577,8 +699,28 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
       ).toBe(true);
     });
 
-    // Switch priority mode directly in TripPlanView to "full_coverage_only" -> shows infeasible notice
-    const prioritySelect = screen.getByLabelText(/optimeringsprioritet/i);
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "Lidl" }),
+    );
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "Netto" }),
+    );
+    const remaChip = within(eligibleChainsGroup).getByRole("button", {
+      name: "REMA 1000",
+    });
+    expect(remaChip).toBeDisabled();
+    // Re-enable Lidl and Netto for the next checks
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "Lidl" }),
+    );
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "Netto" }),
+    );
+
+    // Switch priority mode inside sheet -> live infeasible notice updates
+    const prioritySelect = within(tilpasDialog).getByLabelText(
+      /optimeringsprioritet/i,
+    );
     await user.selectOptions(prioritySelect, "full_coverage_only");
 
     await waitFor(() => {
@@ -591,8 +733,10 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/mindst 3 kæder/i)).toBeInTheDocument();
 
-    // Change max Chain count N to 3 directly in TripPlanView
-    const maxChainsSelect = screen.getByLabelText(/maks\. antal kæder/i);
+    // Change max Chain count N to 3 inside sheet
+    const maxChainsSelect = within(tilpasDialog).getByLabelText(
+      /maks\. antal kæder/i,
+    );
     await user.selectOptions(maxChainsSelect, "3");
 
     await waitFor(() => {
@@ -603,9 +747,9 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
       ).toBe(true);
     });
 
-    // Save current Trip Plan defaults via "Gem som standard" button
+    // Save defaults and trigger Genberegn from inside the sheet
     await user.click(
-      screen.getByRole("button", { name: /gem som standard/i }),
+      within(tilpasDialog).getByRole("button", { name: /gem som standard/i }),
     );
     await waitFor(() => {
       expect(settingsPatches).toHaveLength(1);
@@ -615,7 +759,24 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
       tripPlanMaxChains: 3,
     });
 
-    // Save defaults directly from SettingsModal (test persisting priority mode & N via Settings)
+    const optimizeCallsBeforeRefresh = optimizeCalls.length;
+    await user.click(
+      within(tilpasDialog).getByRole("button", { name: /genberegn/i }),
+    );
+    await waitFor(() => {
+      expect(optimizeCalls.length).toBeGreaterThan(optimizeCallsBeforeRefresh);
+    });
+
+    // Close sheet and confirm summary strip reflects updated configuration
+    await user.click(
+      within(tilpasDialog).getByRole("button", { name: /vis indkøbsplan/i }),
+    );
+    expect(screen.queryByRole("dialog", { name: /tilpas/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/højst 3 kæder/i)).toBeInTheDocument();
+    expect(screen.getByText(/100 % dækning/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 kæder/i)).toBeInTheDocument();
+
+    // Save defaults directly from SettingsModal
     await user.click(screen.getByRole("button", { name: "Indstillinger" }));
     const settingsDialog = await screen.findByRole("dialog", {
       name: "Indstillinger",
@@ -639,5 +800,115 @@ describe("NemTilbud Ticket #9 Trip Plan Optimizer Danish UI seam", () => {
       tripPlanPriorityMode: "lowest_total_then_max_coverage",
       tripPlanMaxChains: 2,
     });
+  });
+
+  it("at >= 1024 px renders Trip Plan controls inline above the plan without Tilpas sheet", async () => {
+    setDesktopMatchMedia(true);
+    const user = userEvent.setup();
+    const { stubFetch, optimizeCalls, settingsPatches } = createTripPlanHarness();
+
+    render(<App fetchImpl={stubFetch} />);
+
+    await user.click(await screen.findByRole("tab", { name: /indkøbsplan/i }));
+
+    await waitFor(() => {
+      expect(optimizeCalls.length).toBeGreaterThanOrEqual(1);
+    });
+    expect(await screen.findByText("58 kr.")).toBeInTheDocument();
+
+    // No Tilpas button or dialog on desktop; controls are inline
+    expect(
+      screen.queryByRole("button", { name: /^tilpas$/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: /tilpas/i }),
+    ).not.toBeInTheDocument();
+
+    const maxChainsSelect = screen.getByLabelText(/maks\. antal kæder/i);
+    const prioritySelect = screen.getByLabelText(/optimeringsprioritet/i);
+    const eligibleChainsGroup = screen.getByRole("group", {
+      name: /vælg mulige kæder/i,
+    });
+
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "MENY" }),
+    );
+    await user.selectOptions(prioritySelect, "lowest_total_then_max_coverage");
+    await user.selectOptions(maxChainsSelect, "3");
+
+    await waitFor(() => {
+      expect(
+        optimizeCalls.some(
+          (c) =>
+            c.maxChains === 3 &&
+            c.priorityMode === "lowest_total_then_max_coverage" &&
+            Array.isArray(c.eligibleChainIds) &&
+            !c.eligibleChainIds.includes("meny"),
+        ),
+      ).toBe(true);
+    });
+
+    const beforeRefresh = optimizeCalls.length;
+    await user.click(screen.getByRole("button", { name: /genberegn/i }));
+    await waitFor(() => {
+      expect(optimizeCalls.length).toBeGreaterThan(beforeRefresh);
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: /gem som standard/i }),
+    );
+    await waitFor(() => {
+      expect(settingsPatches).toHaveLength(1);
+    });
+    expect(settingsPatches[0]).toEqual({
+      tripPlanPriorityMode: "lowest_total_then_max_coverage",
+      tripPlanMaxChains: 3,
+    });
+  });
+
+  it("auto-closes Tilpas SheetModal when viewport widens past 1024 px and displays no-matching-offers notice", async () => {
+    const updateViewport = setDesktopMatchMedia(false);
+    const user = userEvent.setup();
+    const { stubFetch } = createTripPlanHarness({ noMatchWhenOnlyRema: true });
+
+    render(<App fetchImpl={stubFetch} />);
+
+    await user.click(await screen.findByRole("tab", { name: /indkøbsplan/i }));
+    expect(await screen.findByText("58 kr.")).toBeInTheDocument();
+
+    // Open mobile Tilpas sheet and deselect everything except REMA 1000
+    await user.click(screen.getByRole("button", { name: /^tilpas$/i }));
+    const tilpasDialog = await screen.findByRole("dialog", {
+      name: /tilpas/i,
+    });
+    const eligibleChainsGroup = within(tilpasDialog).getByRole("group", {
+      name: /vælg mulige kæder/i,
+    });
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "MENY" }),
+    );
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "Lidl" }),
+    );
+    await user.click(
+      within(eligibleChainsGroup).getByRole("button", { name: "Netto" }),
+    );
+
+    expect(
+      await screen.findByText(
+        /ingen af dine åbne tilbudsvarer har et aktuelt tilbud/i,
+      ),
+    ).toBeInTheDocument();
+
+    // Widen viewport past 1024 px -> Tilpas sheet closes automatically and inline controls appear
+    act(() => {
+      updateViewport(true);
+    });
+
+    expect(
+      screen.queryByRole("dialog", { name: /tilpas/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/maks\. antal kæder/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/optimeringsprioritet/i)).toBeInTheDocument();
   });
 });
