@@ -565,10 +565,16 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
     });
     expect(categoryWarningBtn).toHaveAttribute("data-warning-kind", "category");
 
-    // Multi-buy badge shown on Barilla Pasta entry
+    // Multi-buy badge shown on Barilla Pasta entry; incrementing quantity > 1 shows I alt even within 1 bundle
     const pastaRow = screen.getByText("Barilla Pasta").closest("li")!;
     expect(within(pastaRow).getByText("Lidl")).toBeInTheDocument();
     expect(within(pastaRow).getByText("Min. 3 stk.")).toBeInTheDocument();
+    expect(within(pastaRow).queryByText(/i alt/i)).not.toBeInTheDocument();
+    await user.click(within(pastaRow).getByRole("button", { name: /øg antal/i }));
+    await waitFor(() => {
+      expect(within(pastaRow).getByText("2 stk.")).toBeInTheDocument();
+      expect(within(pastaRow).getByText(/i alt:\s*30 kr\./i)).toBeInTheDocument();
+    });
 
     // 4. Add free-text non-offer entry ("bagepapir")
     const freeTextInput = screen.getByLabelText(/tilføj fritekst/i);

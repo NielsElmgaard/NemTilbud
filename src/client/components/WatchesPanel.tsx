@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import type {
   CategoryDto,
   ChainDto,
@@ -10,6 +10,7 @@ import type {
   WatchTargetType,
 } from "../../shared/types.js";
 import { formatWatchCondition } from "../format.js";
+import { OverflowMenu } from "./OverflowMenu.js";
 import { SheetModal } from "./SheetModal.js";
 
 export interface WatchProductOption {
@@ -80,33 +81,6 @@ export function WatchesPanel({
   const [useDefaultChains, setUseDefaultChains] = useState<boolean>(true);
   const [selectedChainIds, setSelectedChainIds] = useState<string[]>([]);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [openMenuWatchId, setOpenMenuWatchId] = useState<number | null>(null);
-  const openMenuWrapRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (openMenuWatchId === null) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        openMenuWrapRef.current &&
-        !openMenuWrapRef.current.contains(event.target as Node)
-      ) {
-        setOpenMenuWatchId(null);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenMenuWatchId(null);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openMenuWatchId]);
 
   const knownBrands = useMemo(() => {
     const set = new Set<string>();
@@ -155,7 +129,6 @@ export function WatchesPanel({
   };
 
   const handleOpenCreate = () => {
-    setOpenMenuWatchId(null);
     resetForm();
     setIsFormOpen(true);
   };
@@ -166,7 +139,6 @@ export function WatchesPanel({
   };
 
   const handleStartEdit = (watch: WatchDto) => {
-    setOpenMenuWatchId(null);
     setEditingWatchId(watch.id);
     setName(watch.name);
     setTargetType(watch.targetType);
@@ -547,110 +519,62 @@ export function WatchesPanel({
         </div>
       ) : (
         <ul className="watches-list">
-          {watches.map((watch) => {
-            const isMenuOpen = openMenuWatchId === watch.id;
-            return (
-              <li
-                key={watch.id}
-                className={`watch-item ${watch.isActive ? "" : "is-paused"}`}
-              >
-                <div className="watch-item-info">
-                  <div className="watch-item-top">
-                    <strong className="watch-item-name">{watch.name}</strong>
-                    <span
-                      className={`watch-status-pill ${
-                        watch.isActive ? "active" : "paused"
-                      }`}
-                    >
-                      {watch.isActive ? "Aktiv" : "Pauset"}
-                    </span>
-                  </div>
-                  <div className="watch-item-meta">
-                    <span>{formatTargetSummary(watch)}</span>
-                    <span>·</span>
-                    <span>
-                      {formatWatchCondition(
-                        watch.conditionType,
-                        watch.thresholdValue,
-                        watch.thresholdUnit,
-                      )}
-                    </span>
-                    <span>·</span>
-                    <span>{formatChainScope(watch, chains)}</span>
-                  </div>
-                </div>
-
-                <div
-                  className="watch-row-menu-wrap"
-                  ref={isMenuOpen ? openMenuWrapRef : undefined}
-                >
-                  <button
-                    type="button"
-                    className="sheet-overflow-button"
-                    aria-label={`Handlinger for ${watch.name}`}
-                    aria-haspopup="menu"
-                    aria-expanded={isMenuOpen}
-                    disabled={isBusy}
-                    onClick={() =>
-                      setOpenMenuWatchId((prev) =>
-                        prev === watch.id ? null : watch.id,
-                      )
-                    }
+          {watches.map((watch) => (
+            <li
+              key={watch.id}
+              className={`watch-item ${watch.isActive ? "" : "is-paused"}`}
+            >
+              <div className="watch-item-info">
+                <div className="watch-item-top">
+                  <strong className="watch-item-name">{watch.name}</strong>
+                  <span
+                    className={`watch-status-pill ${
+                      watch.isActive ? "active" : "paused"
+                    }`}
                   >
-                    <svg
-                      width="20"
-                      height="20"
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <circle cx="5" cy="12" r="1.75" />
-                      <circle cx="12" cy="12" r="1.75" />
-                      <circle cx="19" cy="12" r="1.75" />
-                    </svg>
-                  </button>
-
-                  {isMenuOpen ? (
-                    <div className="sheet-overflow-menu" role="menu">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="sheet-overflow-item"
-                        onClick={() => handleStartEdit(watch)}
-                        disabled={isBusy}
-                      >
-                        Rediger
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="sheet-overflow-item"
-                        onClick={() => {
-                          setOpenMenuWatchId(null);
-                          onToggleWatchActive(watch);
-                        }}
-                        disabled={isBusy}
-                      >
-                        {watch.isActive ? "Sæt på pause" : "Genoptag"}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="sheet-overflow-item watch-menu-item--danger"
-                        onClick={() => {
-                          setOpenMenuWatchId(null);
-                          onDeleteWatch(watch.id);
-                        }}
-                        disabled={isBusy}
-                      >
-                        Slet
-                      </button>
-                    </div>
-                  ) : null}
+                    {watch.isActive ? "Aktiv" : "Pauset"}
+                  </span>
                 </div>
-              </li>
-            );
-          })}
+                <div className="watch-item-meta">
+                  <span>{formatTargetSummary(watch)}</span>
+                  <span>·</span>
+                  <span>
+                    {formatWatchCondition(
+                      watch.conditionType,
+                      watch.thresholdValue,
+                      watch.thresholdUnit,
+                    )}
+                  </span>
+                  <span>·</span>
+                  <span>{formatChainScope(watch, chains)}</span>
+                </div>
+              </div>
+
+              <OverflowMenu
+                ariaLabel={`Handlinger for ${watch.name}`}
+                wrapperClassName="watch-row-menu-wrap"
+                disabled={isBusy}
+                items={[
+                  {
+                    label: "Rediger",
+                    disabled: isBusy,
+                    onSelect: () => handleStartEdit(watch),
+                  },
+                  {
+                    label: watch.isActive ? "Sæt på pause" : "Genoptag",
+                    disabled: isBusy,
+                    onSelect: () => onToggleWatchActive(watch),
+                  },
+                  {
+                    label: "Slet",
+                    className: "watch-menu-item--danger",
+                    disabled: isBusy,
+                    onSelect: () => onDeleteWatch(watch.id),
+                  },
+                ]}
+              />
+            </li>
+          ))}
         </ul>
       )}
     </section>

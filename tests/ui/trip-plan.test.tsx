@@ -911,4 +911,31 @@ describe("NemTilbud Trip Plan Optimizer Danish UI seam", () => {
     expect(screen.getByLabelText(/maks\. antal kæder/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/optimeringsprioritet/i)).toBeInTheDocument();
   });
+
+  it("never renders 'undefined' in the mobile summary strip when priorityMode has an unexpected value", async () => {
+    setDesktopMatchMedia(false);
+    const user = userEvent.setup();
+    const { stubFetch: baseFetch } = createTripPlanHarness();
+    const stubFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+      if (url.pathname === "/api/settings" && (init?.method ?? "GET").toUpperCase() === "GET") {
+        return jsonResponse({
+          defaultChainIds: ["rema-1000", "netto", "lidl", "meny"],
+          includeNonFood: false,
+          tripPlanPriorityMode: "custom_mode",
+          tripPlanMaxChains: 2,
+          updatedAt: "2026-11-30T10:00:00.000Z",
+        });
+      }
+      return baseFetch(input, init);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    await user.click(await screen.findByRole("tab", { name: /indkøbsplan/i }));
+    expect(await screen.findByText(/højst 2 kæder/i)).toBeInTheDocument();
+    expect(screen.queryByText(/undefined/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/custom_mode/i)).toBeInTheDocument();
+  });
 });

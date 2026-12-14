@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
 import type {
   ClearShoppingListScope,
   ShoppingListEntryDto,
@@ -6,6 +6,7 @@ import type {
 } from "../../shared/types.js";
 import { formatDanishPrice, formatUnitPrice } from "../format.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
+import { OverflowMenu } from "./OverflowMenu.js";
 
 export interface ShoppingListViewProps {
   entries: ShoppingListEntryDto[];
@@ -61,9 +62,7 @@ function ShoppingListItemRow({
     : null;
 
   const showEstimatedLineTotal =
-    offer !== null &&
-    estimatedTotal !== null &&
-    Math.abs(estimatedTotal - offer.totalPrice) >= 0.005;
+    offer !== null && estimatedTotal !== null && entry.quantity > 1;
 
   return (
     <li
@@ -226,38 +225,6 @@ export function ShoppingListView({
 }: ShoppingListViewProps) {
   const [freeTextLabel, setFreeTextLabel] = useState("");
   const [isSubmittingFreeText, setIsSubmittingFreeText] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const menuWrapRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!isMenuOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        menuWrapRef.current &&
-        !menuWrapRef.current.contains(event.target as Node)
-      ) {
-        setIsMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isMenuOpen]);
-
-  const handleClearFromMenu = (scope: ClearShoppingListScope) => {
-    setIsMenuOpen(false);
-    void onClearEntries(scope);
-  };
 
   const uncheckedEntries = entries.filter((entry) => !entry.checked);
   const checkedEntries = entries.filter((entry) => entry.checked);
@@ -299,54 +266,26 @@ export function ShoppingListView({
           </p>
         </div>
 
-        <div className="shopping-list-menu-wrap" ref={menuWrapRef}>
-          <button
-            type="button"
-            className="sheet-overflow-button shopping-list-overflow-button"
-            aria-label="Flere handlinger"
-            aria-haspopup="menu"
-            aria-expanded={isMenuOpen}
-            disabled={isBusy}
-            onClick={() => setIsMenuOpen((prev) => !prev)}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <circle cx="5" cy="12" r="1.75" />
-              <circle cx="12" cy="12" r="1.75" />
-              <circle cx="19" cy="12" r="1.75" />
-            </svg>
-          </button>
-          {isMenuOpen ? (
-            <div
-              className="sheet-overflow-menu shopping-list-overflow-menu"
-              role="menu"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-overflow-item"
-                disabled={isBusy || summary.checkedEntries === 0}
-                onClick={() => handleClearFromMenu("checked")}
-              >
-                Ryd afkrydsede
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-overflow-item shopping-list-overflow-danger"
-                disabled={isBusy || summary.totalEntries === 0}
-                onClick={() => handleClearFromMenu("all")}
-              >
-                Ryd alle
-              </button>
-            </div>
-          ) : null}
-        </div>
+        <OverflowMenu
+          ariaLabel="Flere handlinger"
+          wrapperClassName="shopping-list-menu-wrap"
+          buttonClassName="shopping-list-overflow-button"
+          menuClassName="shopping-list-overflow-menu"
+          disabled={isBusy}
+          items={[
+            {
+              label: "Ryd afkrydsede",
+              disabled: isBusy || summary.checkedEntries === 0,
+              onSelect: () => void onClearEntries("checked"),
+            },
+            {
+              label: "Ryd alle",
+              className: "shopping-list-overflow-danger",
+              disabled: isBusy || summary.totalEntries === 0,
+              onSelect: () => void onClearEntries("all"),
+            },
+          ]}
+        />
       </div>
 
       <form
