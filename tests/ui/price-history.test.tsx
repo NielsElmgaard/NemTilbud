@@ -424,16 +424,19 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     ).toBeInTheDocument();
     await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
 
-    // Toggle "Kun gode tilbud" and verify its explanatory tooltip
-    const goodOffersToggle = screen.getByLabelText("Kun gode tilbud");
+    // Open Filtre sheet to toggle "Kun gode tilbud", verify its explanatory tooltip, and test Escape behavior
+    await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
+    const filterDialog = await screen.findByRole("dialog", { name: "Filtre" });
+
+    const goodOffersToggle = within(filterDialog).getByLabelText("Kun gode tilbud");
     expect(goodOffersToggle).toHaveAccessibleDescription(
       /under 12 mdr\. median.*mindst 3 målinger/i,
     );
 
-    const tooltipTrigger = screen.getByRole("button", {
+    const tooltipTrigger = within(filterDialog).getByRole("button", {
       name: "Hvad betyder Kun gode tilbud?",
     });
-    const tooltip = screen.getByRole("tooltip");
+    const tooltip = within(filterDialog).getByRole("tooltip");
     expect(tooltip).toHaveTextContent(
       /under 12 mdr\. median.*mindst 3 målinger/i,
     );
@@ -442,15 +445,22 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     // Clicking the info trigger opens the tooltip without toggling the checkbox
     await user.click(tooltipTrigger);
     expect(tooltipTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(tooltip).toHaveClass("is-open");
     expect(goodOffersToggle).not.toBeChecked();
 
-    // Pressing Escape dismisses the tooltip
+    // Pressing Escape dismisses only the tooltip while keeping the Filtre sheet open
     await user.keyboard("{Escape}");
     expect(tooltipTrigger).toHaveAttribute("aria-expanded", "false");
-    expect(tooltip).not.toHaveClass("is-open");
+    expect(screen.getByRole("dialog", { name: "Filtre" })).toBeInTheDocument();
 
     await user.click(goodOffersToggle);
+    await waitFor(() => {
+      expect(
+        within(filterDialog).getByRole("button", { name: "Vis 1 tilbud" }),
+      ).toBeInTheDocument();
+    });
+    await user.click(
+      within(filterDialog).getByRole("button", { name: "Vis 1 tilbud" }),
+    );
 
     await waitFor(() => {
       expect(screen.queryByText("Kohberg Rugbrød")).not.toBeInTheDocument();
@@ -459,11 +469,20 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     expect(screen.getByText("Lurpak Smør")).toBeInTheDocument();
     expect(offerRequests).toHaveLength(1);
 
-    // Turn off "Kun gode tilbud" and sort by "Bedste prisvurdering" client-side
-    await user.click(goodOffersToggle);
+    // Clear "Kun gode tilbud" via active chip and sort by "Bedste prisvurdering" inside Filtre sheet
+    await user.click(
+      screen.getByRole("button", { name: /Kun gode tilbud/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
+    const reopenedFilterDialog = await screen.findByRole("dialog", {
+      name: "Filtre",
+    });
     await user.selectOptions(
-      screen.getByLabelText("Sortér efter"),
+      within(reopenedFilterDialog).getByLabelText("Sortér efter"),
       "price_verdict",
+    );
+    await user.click(
+      within(reopenedFilterDialog).getByRole("button", { name: "Vis 3 tilbud" }),
     );
 
     await waitFor(() => {

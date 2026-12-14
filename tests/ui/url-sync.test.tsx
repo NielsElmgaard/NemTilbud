@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -14,10 +14,34 @@ import type {
   SyncStatusResponse,
 } from "../../src/shared/types.js";
 
+const originalMatchMedia = window.matchMedia;
+
+function setDesktopMatchMedia(isDesktop: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("min-width: 1024px") ? isDesktop : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: originalMatchMedia,
+  });
 });
 
 const chainsFixture: ChainDto[] = [
@@ -390,6 +414,7 @@ describe("NemTilbud Ticket #28 browser URL synchronization UI seam", () => {
   });
 
   it("synchronizes tab, window, categoryId, goodOffersOnly, and sort via replaceState, omits defaults, and preserves unrelated params", async () => {
+    setDesktopMatchMedia(true);
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/?foo=bar");
     const { stubFetch, offerRequests, shoppingListRequests } = createStubFetch();
@@ -472,6 +497,7 @@ describe("NemTilbud Ticket #28 browser URL synchronization UI seam", () => {
   });
 
   it("restores window, search query, categoryId, goodOffersOnly, and sort from window.location.search on mount", async () => {
+    setDesktopMatchMedia(true);
     window.history.replaceState(
       null,
       "",
@@ -534,6 +560,7 @@ describe("NemTilbud Ticket #28 browser URL synchronization UI seam", () => {
   });
 
   it("falls back to defaults for invalid URL enum/boolean params and cleans them from window.location.search", async () => {
+    setDesktopMatchMedia(true);
     window.history.replaceState(
       null,
       "",
@@ -603,5 +630,88 @@ describe("NemTilbud Ticket #28 browser URL synchronization UI seam", () => {
       "true",
     );
     expect(screen.getByLabelText("Søg i tilbud")).toHaveValue("kærgården");
+  });
+
+  it("restores active filter chips on mobile (< 1024px), keeps chainIds/includeNonFood out of URL, and syncs chip removal via replaceState with zero redundant fetches", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(
+      null,
+      "",
+      "/?window=upcoming&categoryId=smoer-og-blandingsprodukter&goodOffersOnly=true&sort=unit_price",
+    );
+    const { stubFetch, offerRequests, shoppingListRequests } = createStubFetch();
+    const pushStateSpy = vi.spyOn(window.history, "pushState");
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Kærgården")).toBeInTheDocument();
+    expect(offerRequests).toHaveLength(1);
+    expect(shoppingListRequests).toHaveLength(1);
+
+    // Mobile chrome shows Filtre (3) badge and 3 active chips immediately on mount
+    expect(screen.getByRole("button", { name: /Filtre.*3/i })).toBeInTheDocument();
+    const chipStrip = screen.getByRole("list", { name: "Aktive filtre" });
+    expect(
+      within(chipStrip).getByRole("button", {
+        name: /Kategori: Smør & blandingsprodukter/i,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(chipStrip).getByRole("button", { name: /Kun gode tilbud/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(chipStrip).getByRole("button", { name: /Sortér: Laveste enhedspris/i }),
+    ).toBeInTheDocument();
+
+    // Open Filtre, toggle Chain + includeNonFood -> neither chainIds nor includeNonFood is added to URL
+    await user.click(screen.getByRole("button", { name: /Filtre.*3/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Filtre" });
+    expect(within(dialog).getByLabelText("Kategori")).toHaveValue(
+      "smoer-og-blandingsprodukter",
+    );
+    expect(within(dialog).getByLabelText("Kun gode tilbud")).toBeChecked();
+    expect(within(dialog).getByLabelText("Sortér efter")).toHaveValue("unit_price");
+
+    await user.click(within(dialog).getByRole("button", { name: "Netto" }));
+    await user.click(within(dialog).getByLabelText("Vis nonfood-tilbud"));
+    await user.click(within(dialog).getByRole("button", { name: /Vis \d+ tilbud/i }));
+
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search);
+      expect(params.has("chainIds")).toBe(false);
+      expect(params.has("includeNonFood")).toBe(false);
+      expect(params.get("categoryId")).toBe("smoer-og-blandingsprodukter");
+      expect(params.get("goodOffersOnly")).toBe("true");
+      expect(params.get("sort")).toBe("unit_price");
+    });
+
+    const requestsBeforeChipRemoval = offerRequests.length;
+    const shoppingRequestsBeforeChipRemoval = shoppingListRequests.length;
+
+    // Remove the 3 URL-synced chips directly -> updates URL via replaceState with zero extra fetches
+    await user.click(
+      within(chipStrip).getByRole("button", {
+        name: /Kategori: Smør & blandingsprodukter/i,
+      }),
+    );
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Kun gode tilbud/i }),
+    );
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Sortér: Laveste enhedspris/i }),
+    );
+
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search);
+      expect(params.get("window")).toBe("upcoming");
+      expect(params.has("categoryId")).toBe(false);
+      expect(params.has("goodOffersOnly")).toBe(false);
+      expect(params.has("sort")).toBe(false);
+      expect(params.has("chainIds")).toBe(false);
+      expect(params.has("includeNonFood")).toBe(false);
+    });
+    expect(pushStateSpy).not.toHaveBeenCalled();
+    expect(offerRequests).toHaveLength(requestsBeforeChipRemoval);
+    expect(shoppingListRequests).toHaveLength(shoppingRequestsBeforeChipRemoval);
   });
 });
