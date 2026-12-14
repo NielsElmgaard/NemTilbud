@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -347,21 +347,20 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     expect(screen.getByText("Diverse julepynt")).toBeInTheDocument();
     expect(screen.getByText("25 kr.")).toBeInTheDocument();
 
-    // Alternative REMA 1000 offer is hidden until expanded
+    // Alternative REMA 1000 offer is hidden behind +1 kæde until tapping card to open ProductDetailSheet
+    expect(screen.getByText(/\+1 kæde/i)).toBeInTheDocument();
     expect(screen.queryByText("60,00 kr/kg")).not.toBeInTheDocument();
 
-    // Expand competing Chains section
-    const expandBtn = screen.getByRole("button", { name: /1 andet tilbud/i });
-    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
-    await user.click(expandBtn);
+    await user.click(screen.getByText("Lurpak Smør").closest("article")!);
+    const detailDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    expect(within(detailDialog).getByText("60,00 kr/kg")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("200 g")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("12 kr.")).toBeInTheDocument();
 
-    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("60,00 kr/kg")).toBeInTheDocument();
-    expect(screen.getByText("200 g")).toBeInTheDocument();
-    expect(screen.getByText("12 kr.")).toBeInTheDocument();
-
-    // Collapse back
-    await user.click(expandBtn);
+    // Close detail sheet
+    await user.click(within(detailDialog).getByRole("button", { name: "Luk" }));
     expect(screen.queryByText("60,00 kr/kg")).not.toBeInTheDocument();
   });
 
@@ -550,7 +549,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
       expect(screen.getByText("60,00 kr/kg")).toBeInTheDocument();
     });
     expect(screen.getByText("Avocado")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /andet tilbud/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\+1 kæde/i)).not.toBeInTheDocument();
     expect(offerRequests).toHaveLength(countAfterInit);
     expect(shoppingListRequests).toHaveLength(1);
 
@@ -694,21 +693,33 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
 
     const { unmount } = render(<App fetchImpl={stubFetchA} />);
 
-    // Initially Netto is bestOffer: shows -22,9% verdict and no Next-Week Warning
-    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
-    expect(screen.getByText(/-22,9%.*median/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Vent – billigere snart/i)).not.toBeInTheDocument();
+    // Initially Netto is bestOffer: card shows Skarpt tilbud (-22,9%) and no Next-Week Warning
+    const lurpakCard = (await screen.findByText("Lurpak Smør")).closest("article")!;
+    expect(within(lurpakCard).getByText("Skarpt tilbud")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText(/-22,9%/)).toBeInTheDocument();
+    expect(screen.queryByText(/Vent · billigere snart/i)).not.toBeInTheDocument();
 
     // Searching "rema" narrows to REMA 1000 offer -> group verdict & Next-Week Warning recalculate with zero requests
     const searchInput = screen.getByLabelText("Søg i tilbud");
     await user.type(searchInput, "rema");
     await waitFor(() => {
-      expect(screen.getByText(/\+11,1%.*median/i)).toBeInTheDocument();
-      expect(screen.getByText(/Vent – billigere snart/i)).toBeInTheDocument();
+      expect(within(lurpakCard).queryByText("Skarpt tilbud")).not.toBeInTheDocument();
+      expect(within(lurpakCard).getByText(/Vent · billigere snart/i)).toBeInTheDocument();
     });
-    await user.click(screen.getByRole("button", { name: /Vent – billigere snart/i }));
-    expect(screen.getByText(/Samme vare kommer billigere:/i)).toBeInTheDocument();
-    expect(screen.getByText("48,00 kr/kg")).toBeInTheDocument();
+    // High verdict (+11,1% vs. median) is deferred to detail sheet; expanded warning details also live there
+    expect(screen.queryByText(/\+11,1%/)).not.toBeInTheDocument();
+    await user.click(screen.getByText("Lurpak Smør").closest("article")!);
+    const lurpakDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    expect(
+      within(lurpakDialog).getByText(/\+11,1%.*median/i),
+    ).toBeInTheDocument();
+    expect(
+      within(lurpakDialog).getByText(/Samme vare kommer billigere:/i),
+    ).toBeInTheDocument();
+    expect(within(lurpakDialog).getByText("48,00 kr/kg")).toBeInTheDocument();
+    await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
     expect(offerRequestsA).toHaveLength(1);
 
     // Toggling includeNonFood triggers a fresh GET /api/offers with includeNonFood=true
@@ -895,13 +906,17 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     expect(screen.getAllByRole("article")).toHaveLength(24);
     expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
 
-    // Expand an alternative offer, open & close Settings modal -> expanded card state stays intact
-    await user.click(screen.getByRole("button", { name: /Vis 1 andet tilbud/i }));
-    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+    // Open ProductDetailSheet for Bulk Vare 01 to inspect alternative offer, close, then open & close Settings modal
+    await user.click(screen.getByText("Bulk Vare 01").closest("article")!);
+    const bulkDialog = await screen.findByRole("dialog", {
+      name: /Bulk Vare 01/i,
+    });
+    expect(within(bulkDialog).getByText("99,00 kr/kg")).toBeInTheDocument();
+    await user.click(within(bulkDialog).getByRole("button", { name: "Luk" }));
     await user.click(screen.getByRole("button", { name: "Indstillinger" }));
     expect(screen.getByRole("dialog", { name: "Indstillinger" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Luk" }));
-    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(24);
 
     // Filter with search -> narrows cards immediately, switch tabs & return -> search preserved with zero extra requests
     const searchInput = screen.getByLabelText("Søg i tilbud");

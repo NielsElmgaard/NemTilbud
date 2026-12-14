@@ -23,6 +23,7 @@ import { syncOfferUrlState } from "../url-state.js";
 import { ChainFilterBar } from "./ChainFilterBar.js";
 import { FilterToolbar, type ViewWindow } from "./FilterToolbar.js";
 import type { TargetProductOption } from "./OfferCorrectionControls.js";
+import { ProductDetailSheet } from "./ProductDetailSheet.js";
 import { ProductOfferCard } from "./ProductOfferCard.js";
 
 const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
@@ -46,31 +47,15 @@ interface OffersResultsProps {
   activeChainIds: string[] | null;
   isLoading: boolean;
   groups: readonly ProductOfferGroupDto[];
-  groupedByCategory: readonly CategorySection[] | null;
-  categories: readonly CategoryDto[];
-  availableTargetProducts: readonly TargetProductOption[];
   shoppingListQuantitiesByOfferId: ReadonlyMap<string, number>;
   addingOfferId: string | null;
   mergeSourceProduct: { productId: string; productName: string } | null;
   isCorrectionSubmitting: boolean;
+  groupedByCategory: readonly CategorySection[] | null;
+  onOpenDetail: (group: ProductOfferGroupDto) => void;
   onAddOfferToShoppingList: (offer: OfferDto) => void | Promise<void>;
-  onOpenHistory: (productId: string, productName: string) => void;
-  onStartMerge: (source: { productId: string; productName: string }) => void;
   onConfirmMerge: (targetProductId: string) => Promise<void>;
   onCancelMerge: () => void;
-  onReassignCategory: (
-    productId: string,
-    targetCategoryId: string,
-  ) => Promise<void>;
-  onReassignOfferCategory: (
-    offerId: string,
-    targetCategoryId: string,
-  ) => Promise<void>;
-  onReassignOfferToProduct: (
-    offerId: string,
-    targetProductId: string,
-  ) => Promise<void>;
-  onOpenCorrectionControls: () => void;
 }
 
 const OffersResults = memo(function OffersResults({
@@ -79,21 +64,14 @@ const OffersResults = memo(function OffersResults({
   isLoading,
   groups,
   groupedByCategory,
-  categories,
-  availableTargetProducts,
   shoppingListQuantitiesByOfferId,
   addingOfferId,
   mergeSourceProduct,
   isCorrectionSubmitting,
+  onOpenDetail,
   onAddOfferToShoppingList,
-  onOpenHistory,
-  onStartMerge,
   onConfirmMerge,
   onCancelMerge,
-  onReassignCategory,
-  onReassignOfferCategory,
-  onReassignOfferToProduct,
-  onOpenCorrectionControls,
 }: OffersResultsProps) {
   const headingLabel =
     activeWindow === "upcoming"
@@ -106,21 +84,13 @@ const OffersResults = memo(function OffersResults({
         <ProductOfferCard
           key={group.productId}
           group={group}
+          onOpenDetail={onOpenDetail}
           onAddOfferToShoppingList={onAddOfferToShoppingList}
           shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
           addingOfferId={addingOfferId}
-          onOpenHistory={onOpenHistory}
-          categories={categories}
-          availableTargetProducts={availableTargetProducts}
           mergeSourceProduct={mergeSourceProduct}
           isCorrectionSubmitting={isCorrectionSubmitting}
-          onStartMerge={onStartMerge}
           onConfirmMerge={onConfirmMerge}
-          onCancelMerge={onCancelMerge}
-          onReassignCategory={onReassignCategory}
-          onReassignOfferCategory={onReassignOfferCategory}
-          onReassignOfferToProduct={onReassignOfferToProduct}
-          onOpenCorrectionControls={onOpenCorrectionControls}
         />
       ))}
     </div>
@@ -135,8 +105,8 @@ const OffersResults = memo(function OffersResults({
       {mergeSourceProduct ? (
         <div className="merge-banner" role="status">
           <span>
-            Vælg et produkt at sammensmelte{" "}
-            <strong>&quot;{mergeSourceProduct.productName}&quot;</strong> med.
+            Sammensmelt{" "}
+            <strong>&quot;{mergeSourceProduct.productName}&quot;</strong> med…
           </span>
           <button
             type="button"
@@ -263,6 +233,7 @@ export const OffersView = memo(function OffersView({
     productId: string;
     productName: string;
   } | null>(null);
+  const [detailProductId, setDetailProductId] = useState<string | null>(null);
 
   useEffect(() => {
     if (persistedStateRef) {
@@ -361,8 +332,17 @@ export const OffersView = memo(function OffersView({
     [activeChainIds, chains],
   );
 
+  const handleOpenDetail = useCallback((group: ProductOfferGroupDto) => {
+    setDetailProductId(group.productId);
+  }, []);
+
+  const handleCloseDetail = useCallback(() => {
+    setDetailProductId(null);
+  }, []);
+
   const handleStartMerge = useCallback(
     (source: { productId: string; productName: string }) => {
+      setDetailProductId(null);
       setMergeSourceProduct(source);
     },
     [],
@@ -384,6 +364,16 @@ export const OffersView = memo(function OffersView({
       }
     },
     [onConfirmMerge],
+  );
+
+  const activeDetailGroup = useMemo(
+    () =>
+      detailProductId
+        ? (groups.find((g) => g.productId === detailProductId) ??
+          rawGroups.find((g) => g.productId === detailProductId) ??
+          null)
+        : null,
+    [detailProductId, groups, rawGroups],
   );
 
   const isLoading = isBootstrapping || offersQuery.isPending;
@@ -432,22 +422,35 @@ export const OffersView = memo(function OffersView({
         isLoading={isLoading}
         groups={groups}
         groupedByCategory={groupedByCategory}
-        categories={categories}
-        availableTargetProducts={availableTargetProducts}
         shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
         addingOfferId={addingOfferId}
         mergeSourceProduct={mergeSourceProduct}
         isCorrectionSubmitting={isCorrectionSubmitting}
+        onOpenDetail={handleOpenDetail}
         onAddOfferToShoppingList={onAddOfferToShoppingList}
-        onOpenHistory={onOpenHistory}
-        onStartMerge={handleStartMerge}
         onConfirmMerge={handleConfirmMerge}
         onCancelMerge={handleCancelMerge}
-        onReassignCategory={onReassignCategory}
-        onReassignOfferCategory={onReassignOfferCategory}
-        onReassignOfferToProduct={onReassignOfferToProduct}
-        onOpenCorrectionControls={onOpenCorrectionControls}
       />
+
+      {activeDetailGroup ? (
+        <ProductDetailSheet
+          key={activeDetailGroup.productId}
+          group={activeDetailGroup}
+          shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+          addingOfferId={addingOfferId}
+          onAddOfferToShoppingList={onAddOfferToShoppingList}
+          onOpenHistory={onOpenHistory}
+          categories={categories}
+          availableTargetProducts={availableTargetProducts}
+          isCorrectionSubmitting={isCorrectionSubmitting}
+          onStartMerge={handleStartMerge}
+          onReassignCategory={onReassignCategory}
+          onReassignOfferCategory={onReassignOfferCategory}
+          onReassignOfferToProduct={onReassignOfferToProduct}
+          onOpenCorrectionControls={onOpenCorrectionControls}
+          onClose={handleCloseDetail}
+        />
+      ) : null}
     </>
   );
 });

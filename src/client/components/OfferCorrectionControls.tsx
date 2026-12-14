@@ -27,7 +27,7 @@ export interface OfferCorrectionControlsProps {
   onClose: () => void;
 }
 
-/** Lazily mounted Alias Rule correction form for a single ProductOfferCard. */
+/** Lazily mounted Alias Rule correction form inside ProductDetailSheet. */
 export function OfferCorrectionControls({
   group,
   categories,
