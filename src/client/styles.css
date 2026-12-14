@@ -2223,7 +2223,7 @@ main {
 
 .shopping-list-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -2236,10 +2236,22 @@ main {
   color: var(--text-muted);
 }
 
-.shopping-list-bulk-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.shopping-list-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.shopping-list-overflow-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.shopping-list-overflow-danger {
+  color: var(--danger-text);
+}
+
+.shopping-list-overflow-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
 }
 
 .secondary-button:disabled {
@@ -2258,16 +2270,31 @@ main {
 
 .shopping-list-add-form {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-bottom: 18px;
 }
 
 .shopping-list-input {
   flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1rem;
+  min-height: 44px;
 }
 
 .shopping-list-submit {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+.shopping-list-submit:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .shopping-list-sections {
@@ -2297,13 +2324,14 @@ main {
 .shopping-list-item {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px 14px;
-  background: #fafbfc;
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  background: var(--surface);
+  min-width: 0;
 }
 
 .shopping-list-item.is-checked {
@@ -2314,15 +2342,20 @@ main {
 .shopping-list-item-main {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  flex: 1 1 260px;
+  gap: 8px;
+  flex: 1 1 240px;
   min-width: 0;
 }
 
 .shopping-list-check-wrap {
   display: inline-flex;
   align-items: center;
-  padding-top: 2px;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -6px 0 -6px -6px;
+  border-radius: 10px;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -2333,34 +2366,23 @@ main {
   cursor: pointer;
 }
 
+.shopping-list-checkbox:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .shopping-list-content {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-
-.shopping-list-badges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.freetext-badge {
-  background: #e2e8f0;
-  color: #334155;
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
+  gap: 4px;
 }
 
 .expired-badge {
   background: #fee2e2;
   color: var(--danger-text);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
@@ -2368,7 +2390,7 @@ main {
 
 .shopping-list-title {
   font-size: 0.98rem;
-  font-weight: 700;
+  font-weight: 650;
   color: var(--text);
   word-break: break-word;
 }
@@ -2378,16 +2400,26 @@ main {
   color: var(--text-muted);
 }
 
-.shopping-list-pricing {
+.shopping-list-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shopping-list-chain-meta {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .shopping-list-price {
-  font-size: 1rem;
-  font-weight: 750;
+  font-size: 0.92rem;
+  font-weight: 700;
   color: var(--primary);
 }
 
@@ -2397,8 +2429,17 @@ main {
   color: var(--text);
 }
 
+.shopping-list-signals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
 .shopping-list-warning-wrap {
   max-width: 440px;
+  margin-top: 2px;
 }
 
 .shopping-list-controls {
@@ -2412,25 +2453,32 @@ main {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--surface);
   overflow: hidden;
 }
 
 .quantity-button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--text);
-  font-size: 1rem;
-  font-weight: 700;
-  width: 34px;
-  height: 34px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   cursor: pointer;
 }
 
 .quantity-button:hover:not(:disabled) {
   background: var(--surface-subtle);
+}
+
+.quantity-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .quantity-button:disabled {
@@ -2439,22 +2487,26 @@ main {
 }
 
 .quantity-value {
-  min-width: 52px;
+  min-width: 48px;
   text-align: center;
   font-size: 0.85rem;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
   padding: 0 4px;
 }
 
 .remove-entry-button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--surface);
   color: var(--text-muted);
-  font-size: 0.82rem;
-  font-weight: 600;
-  padding: 7px 11px;
   cursor: pointer;
 }
 
@@ -2462,6 +2514,16 @@ main {
   background: var(--danger-bg);
   border-color: var(--danger-border);
   color: var(--danger-text);
+}
+
+.remove-entry-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.remove-entry-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @media (max-width: 600px) {
@@ -2480,10 +2542,6 @@ main {
 
   .shopping-list-view {
     padding: 14px;
-  }
-
-  .shopping-list-add-form {
-    flex-direction: column;
   }
 
   .shopping-list-controls {
@@ -2625,8 +2683,13 @@ main {
   cursor: pointer;
 }
 
-.sheet-overflow-item:hover {
+.sheet-overflow-item:hover:not(:disabled) {
   background: var(--surface-subtle);
+}
+
+.sheet-overflow-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .sheet-overflow-item:focus-visible {
