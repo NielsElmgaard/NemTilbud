@@ -3246,14 +3246,91 @@ main {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 18px 20px;
+  padding: 14px;
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+.trip-plan-mobile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.trip-plan-mobile-summary-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.trip-plan-mobile-heading {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.trip-plan-mobile-summary {
+  margin: 2px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.trip-plan-customize-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.trip-plan-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.trip-plan-sheet-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.trip-plan-sheet-fields .trip-plan-control-row {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trip-plan-sheet-fields .trip-plan-field,
+.trip-plan-sheet-fields .trip-plan-field-wide {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.trip-plan-sheet-chains .chain-chip {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.trip-plan-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trip-plan-sheet-actions .trip-plan-action-button {
+  flex: 1 1 140px;
+}
+
+.trip-plan-action-button {
+  min-height: 44px;
 }
 
 .trip-plan-header {
@@ -3279,28 +3356,31 @@ main {
 .trip-plan-controls {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px;
+  gap: 12px;
+  padding: 12px 14px;
   border-radius: 10px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
+  min-width: 0;
 }
 
 .trip-plan-control-row {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
 }
 
 .trip-plan-field {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  min-width: 180px;
+  min-width: 0;
+  flex: 1 1 180px;
 }
 
 .trip-plan-field-wide {
-  flex: 1 1 280px;
+  flex: 2 1 260px;
 }
 
 .trip-plan-field-label {
@@ -3313,12 +3393,14 @@ main {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .trip-plan-results {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+  min-width: 0;
 }
 
 .trip-plan-notice {
@@ -3336,21 +3418,23 @@ main {
 
 .trip-plan-summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .trip-plan-stat-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
+  gap: 2px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
+  min-width: 0;
 }
 
 .trip-plan-stat-card.is-primary {
+  grid-column: 1 / -1;
   background: var(--primary-soft);
   border-color: var(--primary);
 }
@@ -3403,6 +3487,7 @@ main {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .trip-plan-chain-header {
@@ -3593,6 +3678,7 @@ main {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
+  min-width: 0;
 }
 
 .trip-plan-alt-item.is-selected {
@@ -3604,6 +3690,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
 .trip-plan-alt-chains {
@@ -3632,11 +3719,18 @@ main {
   color: var(--text);
 }
 
+.trip-plan-alt-banner .secondary-button,
+.trip-plan-alt-actions .secondary-button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .trip-plan-extra-item {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: #fafbfc;
+  min-width: 0;
 }
 
 .trip-plan-extra-item.is-uncovered {
@@ -3645,12 +3739,51 @@ main {
 }
 
 @media (max-width: 600px) {
-  .trip-plan-view {
-    padding: 14px;
-  }
-
   .trip-plan-chain-groups {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 768px) {
+  .trip-plan-view {
+    padding: 18px 20px;
+    gap: 18px;
+  }
+
+  .trip-plan-results {
+    gap: 18px;
+  }
+
+  .trip-plan-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .trip-plan-stat-card {
+    padding: 14px 16px;
+    gap: 4px;
+  }
+
+  .trip-plan-stat-card.is-primary {
+    grid-column: auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .trip-plan-controls {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 16px;
+  }
+
+  .trip-plan-control-row {
+    flex: 1 1 460px;
+    flex-wrap: nowrap;
+  }
+
+  .trip-plan-chains-picker {
+    flex: 1 1 100%;
   }
 }
 
