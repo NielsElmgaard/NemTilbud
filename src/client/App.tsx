@@ -115,6 +115,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [includeNonFood, setIncludeNonFood] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<AppViewTab>(initialUrlState.tab);
+  const [watchesSubTab, setWatchesSubTab] = useState<"matches" | "watches">(
+    "matches",
+  );
   const [tripPlanEligibleChainIds, setTripPlanEligibleChainIds] = useState<
     string[] | null
   >(null);
@@ -891,29 +894,63 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       <main>
         {activeTab === "watch-matches" ? (
           <div className="watches-tab-layout">
-            <WatchMatchesView
-              matches={watchMatches.matches}
-              unreadCount={watchMatches.unreadCount}
-              isBusy={isUpdatingWatches}
-              convertingMatchId={convertingMatchId}
-              shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
-              onMarkSeen={(matchId) => void handleMarkWatchMatchSeen(matchId)}
-              onMarkAllSeen={() => void handleMarkAllWatchMatchesSeen()}
-              onAddMatchToShoppingList={(matchId) =>
-                void handleAddWatchMatchToShoppingList(matchId)
-              }
-            />
-            <WatchesPanel
-              watches={watches}
-              chains={chains}
-              categories={categories}
-              products={watchProductOptions}
-              isBusy={isUpdatingWatches}
-              onCreateWatch={handleCreateWatch}
-              onUpdateWatch={handleUpdateWatch}
-              onToggleWatchActive={handleToggleWatchActive}
-              onDeleteWatch={(id) => void handleDeleteWatch(id)}
-            />
+            <div
+              className="sheet-tabs watches-subtabs"
+              role="tablist"
+              aria-label="Nye fund og overvågninger"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={watchesSubTab === "matches"}
+                className={`sheet-tab ${
+                  watchesSubTab === "matches" ? "is-active" : ""
+                }`}
+                onClick={() => setWatchesSubTab("matches")}
+              >
+                Nye fund ({watchMatches.unreadCount})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={watchesSubTab === "watches"}
+                className={`sheet-tab ${
+                  watchesSubTab === "watches" ? "is-active" : ""
+                }`}
+                onClick={() => setWatchesSubTab("watches")}
+              >
+                Overvågninger ({watches.length})
+              </button>
+            </div>
+
+            {watchesSubTab === "matches" ? (
+              <WatchMatchesView
+                matches={watchMatches.matches}
+                unreadCount={watchMatches.unreadCount}
+                isBusy={isUpdatingWatches}
+                convertingMatchId={convertingMatchId}
+                shoppingListQuantitiesByOfferId={
+                  shoppingListQuantitiesByOfferId
+                }
+                onMarkSeen={(matchId) => void handleMarkWatchMatchSeen(matchId)}
+                onMarkAllSeen={() => void handleMarkAllWatchMatchesSeen()}
+                onAddMatchToShoppingList={(matchId) =>
+                  void handleAddWatchMatchToShoppingList(matchId)
+                }
+              />
+            ) : (
+              <WatchesPanel
+                watches={watches}
+                chains={chains}
+                categories={categories}
+                products={watchProductOptions}
+                isBusy={isUpdatingWatches}
+                onCreateWatch={handleCreateWatch}
+                onUpdateWatch={handleUpdateWatch}
+                onToggleWatchActive={handleToggleWatchActive}
+                onDeleteWatch={(id) => void handleDeleteWatch(id)}
+              />
+            )}
           </div>
         ) : activeTab === "shopping-list" ? (
           <ShoppingListView

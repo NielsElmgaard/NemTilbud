@@ -10,6 +10,8 @@ import {
   formatUnitPrice,
   getChainBadgeStyle,
 } from "../format.js";
+import { useIsDesktopFilters } from "./FilterToolbar.js";
+import { SheetModal } from "./SheetModal.js";
 
 export const TRIP_PLAN_PRIORITY_LABELS: Record<TripPlanPriorityMode, string> = {
   max_coverage_then_lowest_total:
@@ -17,6 +19,12 @@ export const TRIP_PLAN_PRIORITY_LABELS: Record<TripPlanPriorityMode, string> = {
   lowest_total_then_max_coverage:
     "Laveste totalpris først, derefter flest varer",
   full_coverage_only: "Kræv 100 % dækning (hvis muligt)",
+};
+
+const TRIP_PLAN_SHORT_PRIORITY_LABELS: Record<TripPlanPriorityMode, string> = {
+  max_coverage_then_lowest_total: "Flest varer",
+  lowest_total_then_max_coverage: "Laveste totalpris",
+  full_coverage_only: "100 % dækning",
 };
 
 export interface TripPlanViewProps {
@@ -147,6 +155,108 @@ function TripPlanChainGroups({ option }: { option: TripPlanOptionDto }) {
   );
 }
 
+interface TripPlanConfigFieldsProps {
+  chains: readonly ChainDto[];
+  eligibleChainIds: readonly string[];
+  maxChains: number;
+  maxChainChoices: readonly number[];
+  priorityMode: TripPlanPriorityMode;
+  variant: "inline" | "sheet";
+  onToggleEligibleChain: (chainId: string) => void;
+  onMaxChainsChange: (maxChains: number) => void;
+  onPriorityModeChange: (mode: TripPlanPriorityMode) => void;
+}
+
+function TripPlanConfigFields({
+  chains,
+  eligibleChainIds,
+  maxChains,
+  maxChainChoices,
+  priorityMode,
+  variant,
+  onToggleEligibleChain,
+  onMaxChainsChange,
+  onPriorityModeChange,
+}: TripPlanConfigFieldsProps) {
+  const isSheet = variant === "sheet";
+  return (
+    <div className={isSheet ? "trip-plan-sheet-fields" : "trip-plan-controls"}>
+      <div className="trip-plan-control-row">
+        <label className="trip-plan-field">
+          <span className="trip-plan-field-label">Maks. antal kæder (N)</span>
+          <select
+            aria-label="Maks. antal kæder (N)"
+            className="filter-select"
+            value={maxChains}
+            onChange={(event) => onMaxChainsChange(Number(event.target.value))}
+          >
+            {maxChainChoices.map((count) => (
+              <option key={count} value={count}>
+                Højst {count} {count === 1 ? "kæde" : "kæder"}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="trip-plan-field trip-plan-field-wide">
+          <span className="trip-plan-field-label">Optimeringsprioritet</span>
+          <select
+            aria-label="Optimeringsprioritet"
+            className="filter-select"
+            value={priorityMode}
+            onChange={(event) =>
+              onPriorityModeChange(event.target.value as TripPlanPriorityMode)
+            }
+          >
+            {(
+              Object.keys(
+                TRIP_PLAN_PRIORITY_LABELS,
+              ) as TripPlanPriorityMode[]
+            ).map((mode) => (
+              <option key={mode} value={mode}>
+                {TRIP_PLAN_PRIORITY_LABELS[mode]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="trip-plan-chains-picker">
+        <span className="trip-plan-field-label">
+          Mulige kæder ({eligibleChainIds.length} af {chains.length})
+        </span>
+        <div
+          className={`chain-chips${isSheet ? " trip-plan-sheet-chains" : ""}`}
+          role="group"
+          aria-label="Vælg mulige kæder til indkøbsplan"
+        >
+          {chains.map((chain) => {
+            const isSelected = eligibleChainIds.includes(chain.id);
+            const isLastSelected = isSelected && eligibleChainIds.length === 1;
+            return (
+              <button
+                key={chain.id}
+                type="button"
+                className={`chain-chip ${isSelected ? "is-active" : ""}`}
+                aria-pressed={isSelected}
+                disabled={isLastSelected}
+                onClick={() => onToggleEligibleChain(chain.id)}
+              >
+                <span
+                  className="chain-dot"
+                  style={{ backgroundColor: chain.color }}
+                  aria-hidden="true"
+                />
+                {chain.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TripPlanView({
   chains,
   eligibleChainIds,
@@ -164,10 +274,18 @@ export function TripPlanView({
   const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
     number | null
   >(null);
+  const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
+  const isDesktop = useIsDesktopFilters();
 
   useEffect(() => {
     setSelectedAlternativeIndex(null);
   }, [plan]);
+
+  useEffect(() => {
+    if (isDesktop && isCustomizeOpen) {
+      setIsCustomizeOpen(false);
+    }
+  }, [isDesktop, isCustomizeOpen]);
 
   const maxChainChoices = Array.from(
     { length: Math.max(1, chains.length) },
@@ -182,114 +300,113 @@ export function TripPlanView({
   const displayedUncovered =
     displayedOption?.uncoveredEntries ?? plan?.uncoveredEntries ?? [];
 
+  const priorityLabel =
+    TRIP_PLAN_SHORT_PRIORITY_LABELS[priorityMode] ??
+    TRIP_PLAN_PRIORITY_LABELS[priorityMode] ??
+    priorityMode;
+  const summaryText = `Højst ${maxChains} ${maxChains === 1 ? "kæde" : "kæder"} · ${priorityLabel} · ${eligibleChainIds.length} ${eligibleChainIds.length === 1 ? "kæde" : "kæder"}`;
+
+  const actionButtons = (
+    <>
+      <button
+        type="button"
+        className="secondary-button trip-plan-action-button"
+        onClick={() => void onSaveDefaults()}
+        disabled={isSavingDefaults}
+      >
+        {isSavingDefaults ? "Gemmer..." : "Gem som standard"}
+      </button>
+      <button
+        type="button"
+        className="refresh-button trip-plan-action-button"
+        onClick={onRefreshPlan}
+        disabled={isLoading || eligibleChainIds.length === 0}
+      >
+        {isLoading ? "Beregner..." : "Genberegn"}
+      </button>
+    </>
+  );
+
   return (
     <section className="trip-plan-view" aria-labelledby="trip-plan-heading">
-      <div className="trip-plan-header">
-        <div>
-          <h2 id="trip-plan-heading" className="section-heading">
-            Indkøbsplan
-          </h2>
-          <p className="trip-plan-subtitle">
-            Find den optimale kombination af højst {maxChains}{" "}
-            {maxChains === 1 ? "kæde" : "kæder"} til din indkøbsliste
-          </p>
-        </div>
-        <div className="trip-plan-header-actions">
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void onSaveDefaults()}
-            disabled={isSavingDefaults}
-          >
-            {isSavingDefaults ? "Gemmer..." : "Gem som standard"}
-          </button>
-          <button
-            type="button"
-            className="refresh-button"
-            onClick={onRefreshPlan}
-            disabled={isLoading || eligibleChainIds.length === 0}
-          >
-            {isLoading ? "Beregner..." : "Genberegn"}
-          </button>
-        </div>
-      </div>
-
-      <div className="trip-plan-controls">
-        <div className="trip-plan-control-row">
-          <label className="trip-plan-field">
-            <span className="trip-plan-field-label">Maks. antal kæder (N)</span>
-            <select
-              aria-label="Maks. antal kæder (N)"
-              className="filter-select"
-              value={maxChains}
-              onChange={(event) =>
-                onMaxChainsChange(Number(event.target.value))
-              }
-            >
-              {maxChainChoices.map((count) => (
-                <option key={count} value={count}>
-                  Højst {count} {count === 1 ? "kæde" : "kæder"}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="trip-plan-field trip-plan-field-wide">
-            <span className="trip-plan-field-label">Optimeringsprioritet</span>
-            <select
-              aria-label="Optimeringsprioritet"
-              className="filter-select"
-              value={priorityMode}
-              onChange={(event) =>
-                onPriorityModeChange(event.target.value as TripPlanPriorityMode)
-              }
-            >
-              {(
-                Object.keys(
-                  TRIP_PLAN_PRIORITY_LABELS,
-                ) as TripPlanPriorityMode[]
-              ).map((mode) => (
-                <option key={mode} value={mode}>
-                  {TRIP_PLAN_PRIORITY_LABELS[mode]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="trip-plan-chains-picker">
-          <span className="trip-plan-field-label">
-            Mulige kæder ({eligibleChainIds.length} af {chains.length})
-          </span>
-          <div
-            className="chain-chips"
-            role="group"
-            aria-label="Vælg mulige kæder til indkøbsplan"
-          >
-            {chains.map((chain) => {
-              const isSelected = eligibleChainIds.includes(chain.id);
-              const isLastSelected = isSelected && eligibleChainIds.length === 1;
-              return (
-                <button
-                  key={chain.id}
-                  type="button"
-                  className={`chain-chip ${isSelected ? "is-active" : ""}`}
-                  aria-pressed={isSelected}
-                  disabled={isLastSelected}
-                  onClick={() => onToggleEligibleChain(chain.id)}
-                >
-                  <span
-                    className="chain-dot"
-                    style={{ backgroundColor: chain.color }}
-                    aria-hidden="true"
-                  />
-                  {chain.name}
-                </button>
-              );
-            })}
+      {isDesktop ? (
+        <>
+          <div className="trip-plan-header">
+            <div>
+              <h2 id="trip-plan-heading" className="section-heading">
+                Indkøbsplan
+              </h2>
+              <p className="trip-plan-subtitle">
+                Find den optimale kombination af højst {maxChains}{" "}
+                {maxChains === 1 ? "kæde" : "kæder"} til din indkøbsliste
+              </p>
+            </div>
+            <div className="trip-plan-header-actions">{actionButtons}</div>
           </div>
+
+          <TripPlanConfigFields
+            chains={chains}
+            eligibleChainIds={eligibleChainIds}
+            maxChains={maxChains}
+            maxChainChoices={maxChainChoices}
+            priorityMode={priorityMode}
+            variant="inline"
+            onToggleEligibleChain={onToggleEligibleChain}
+            onMaxChainsChange={onMaxChainsChange}
+            onPriorityModeChange={onPriorityModeChange}
+          />
+        </>
+      ) : (
+        <div className="trip-plan-mobile-bar">
+          <div className="trip-plan-mobile-summary-copy">
+            <h2 id="trip-plan-heading" className="trip-plan-mobile-heading">
+              Indkøbsplan
+            </h2>
+            <p className="trip-plan-mobile-summary">{summaryText}</p>
+          </div>
+          <button
+            type="button"
+            className="filter-trigger-button trip-plan-customize-button"
+            aria-haspopup="dialog"
+            aria-expanded={isCustomizeOpen}
+            onClick={() => setIsCustomizeOpen(true)}
+          >
+            Tilpas
+          </button>
         </div>
-      </div>
+      )}
+
+      {!isDesktop && isCustomizeOpen ? (
+        <SheetModal
+          title="Tilpas indkøbsplan"
+          className="trip-plan-customize-sheet"
+          footer={
+            <button
+              type="button"
+              className="filter-sheet-apply-button"
+              onClick={() => setIsCustomizeOpen(false)}
+            >
+              Vis indkøbsplan
+            </button>
+          }
+          onClose={() => setIsCustomizeOpen(false)}
+        >
+          <div className="trip-plan-sheet-body">
+            <TripPlanConfigFields
+              chains={chains}
+              eligibleChainIds={eligibleChainIds}
+              maxChains={maxChains}
+              maxChainChoices={maxChainChoices}
+              priorityMode={priorityMode}
+              variant="sheet"
+              onToggleEligibleChain={onToggleEligibleChain}
+              onMaxChainsChange={onMaxChainsChange}
+              onPriorityModeChange={onPriorityModeChange}
+            />
+            <div className="trip-plan-sheet-actions">{actionButtons}</div>
+          </div>
+        </SheetModal>
+      ) : null}
 
       {isLoading && !plan ? (
         <div className="empty-state">Beregner optimal indkøbsplan...</div>

@@ -597,7 +597,8 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     render(<App fetchImpl={fetchImpl} />);
 
     // 1. Navigation bar shows 'Nye fund' tab with unread badge "2"
-    const watchMatchesTab = await screen.findByRole("tab", {
+    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    const watchMatchesTab = await within(mainNav).findByRole("tab", {
       name: /nye fund/i,
     });
     await waitFor(() => {
@@ -607,25 +608,38 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     // Switch to 'Nye fund' tab
     await user.click(watchMatchesTab);
 
-    // Verify Watch Matches feed displays both unread matches
+    // Sub-tab switcher displays 'Nye fund (2)' and 'Overvågninger (0)'
+    const subTablist = await screen.findByRole("tablist", {
+      name: /nye fund og overvågninger/i,
+    });
     expect(
-      await screen.findByRole("heading", { name: /nye fund/i }),
-    ).toBeInTheDocument();
-    const lurpakMatchCard = screen
-      .getByText("LURPAK Smør 250 g")
-      .closest("li")!;
+      within(subTablist).getByRole("tab", { name: "Nye fund (2)" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(subTablist).getByRole("tab", { name: "Overvågninger (2)" }),
+    ).toHaveAttribute("aria-selected", "false");
+
+    // Verify Watch Matches feed displays both unread matches
+    const lurpakMatchCard = (await screen.findByText("LURPAK Smør 250 g")).closest(
+      "li",
+    )!;
     expect(within(lurpakMatchCard).getByText("Netto")).toBeInTheDocument();
     expect(within(lurpakMatchCard).getByText("50,00 kr/kg")).toBeInTheDocument();
     expect(within(lurpakMatchCard).getByText(/kommende/i)).toBeInTheDocument();
 
+    // Filter to Ulæste (2) and back to Alle (2)
+    await user.click(screen.getByRole("button", { name: "Ulæste (2)" }));
+    expect(screen.getByText("LURPAK Smør 250 g")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Alle (2)" }));
+
     // 2. 1-click conversion of Watch Match to Shopping List
     await user.click(
       within(lurpakMatchCard).getByRole("button", {
-        name: /tilføj til indkøbsliste/i,
+        name: /tilføj.*indkøbsliste/i,
       }),
     );
 
-    const shoppingListTab = screen.getByRole("tab", {
+    const shoppingListTab = within(mainNav).getByRole("tab", {
       name: /indkøbsliste/i,
     });
     await waitFor(() => {
@@ -634,54 +648,84 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
 
     // 3. Mark single Watch Match as seen -> unread badge drops from 2 to 1
     await user.click(
-      within(lurpakMatchCard).getByRole("button", { name: /markér som set/i }),
+      within(lurpakMatchCard).getByRole("button", { name: /^set$/i }),
     );
     await waitFor(() => {
       expect(within(watchMatchesTab).getByText("1")).toBeInTheDocument();
+      expect(
+        within(subTablist).getByRole("tab", { name: "Nye fund (1)" }),
+      ).toBeInTheDocument();
     });
 
     // 4. Mark all Watch Matches as seen -> unread badge disappears
     await user.click(
-      screen.getByRole("button", { name: /markér alle som set/i }),
+      screen.getByRole("button", { name: /markér alle set/i }),
     );
     await waitFor(() => {
       expect(within(watchMatchesTab).queryByText("1")).not.toBeInTheDocument();
+      expect(
+        within(subTablist).getByRole("tab", { name: "Nye fund (0)" }),
+      ).toBeInTheDocument();
     });
 
-    // 5. Create a new Keyword Watch with max_unit_price and restricted Chain
+    // 5. Switch to Overvågninger sub-tab and create a new Keyword Watch inside SheetModal
+    await user.click(
+      within(subTablist).getByRole("tab", { name: "Overvågninger (2)" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const createDialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
     await user.selectOptions(
-      screen.getByLabelText(/overvågningstype/i),
+      within(createDialog).getByLabelText(/overvågningstype/i),
       "keyword",
     );
-    await user.type(screen.getByLabelText(/søgeord/i), "kaffe");
+    await user.type(within(createDialog).getByLabelText(/søgeord/i), "kaffe");
     await user.selectOptions(
-      screen.getByLabelText(/prisbetingelse/i),
+      within(createDialog).getByLabelText(/prisbetingelse/i),
       "max_unit_price",
     );
-    await user.type(screen.getByLabelText(/maks\. pris/i), "85");
-    await user.selectOptions(screen.getByLabelText(/enhed/i), "kg");
+    await user.type(within(createDialog).getByLabelText(/maks\. pris/i), "85");
+    await user.selectOptions(
+      within(createDialog).getByLabelText(/enhed/i),
+      "kg",
+    );
 
-    // Uncheck default active chains -> submitting with 0 selected chains shows validation error and does not POST
-    const useDefaultsCheckbox = screen.getByLabelText(/brug mine aktive kæder/i);
+    // Uncheck default active chains -> submitting with 0 selected chains shows validation error inside SheetModal without closing it
+    const useDefaultsCheckbox = within(createDialog).getByLabelText(
+      /brug mine aktive kæder/i,
+    );
     await user.click(useDefaultsCheckbox);
-    const watchForm = useDefaultsCheckbox.closest("form")!;
     await user.click(
-      within(watchForm).getByRole("button", { name: /opret overvågning/i }),
+      within(createDialog).getByRole("button", { name: /opret overvågning/i }),
     );
     expect(
-      within(watchForm).getByRole("alert"),
+      within(createDialog).getByRole("alert"),
     ).toHaveTextContent(/vælg mindst én kæde/i);
+    expect(
+      screen.getByRole("dialog", { name: /ny overvågning/i }),
+    ).toBeInTheDocument();
 
-    // Now restrict to Netto and submit successfully
-    await user.click(within(watchForm).getByLabelText("Netto"));
-
+    // Now restrict to Netto and submit successfully -> SheetModal closes and resets
+    await user.click(within(createDialog).getByLabelText("Netto"));
     await user.click(
-      within(watchForm).getByRole("button", { name: /opret overvågning/i }),
+      within(createDialog).getByRole("button", { name: /opret overvågning/i }),
     );
 
-    // New watch appears in the Watches list
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /ny overvågning/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    // New watch appears in the Watches list and count increments
+    expect(
+      within(subTablist).getByRole("tab", { name: "Overvågninger (3)" }),
+    ).toBeInTheDocument();
     const watchesSection = screen
-      .getByRole("heading", { name: /mine overvågninger/i })
+      .getByRole("heading", { name: /overvågninger/i })
       .closest("section")!;
     expect(await within(watchesSection).findByText("kaffe")).toBeInTheDocument();
 
@@ -689,38 +733,105 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     expect(within(kaffeRow).getByText(/85.*kr\/kg/i)).toBeInTheDocument();
     expect(within(kaffeRow).getByText(/netto/i)).toBeInTheDocument();
 
-    // 6. Pause and resume the newly created Watch
+    // 6. Row actions live in a '...' overflow menu: verify Escape and outside-click dismiss it, then pause & resume
+    const openKaffeMenu = async () => {
+      await user.click(
+        within(kaffeRow).getByRole("button", { name: /handlinger for kaffe/i }),
+      );
+      return within(kaffeRow).getByRole("menu");
+    };
+
+    await openKaffeMenu();
+    await user.keyboard("{Escape}");
+    expect(within(kaffeRow).queryByRole("menu")).not.toBeInTheDocument();
+
+    await openKaffeMenu();
+    await user.click(watchesSection);
+    expect(within(kaffeRow).queryByRole("menu")).not.toBeInTheDocument();
+
+    const pauseMenu = await openKaffeMenu();
     await user.click(
-      within(kaffeRow).getByRole("button", { name: /sæt på pause/i }),
+      within(pauseMenu).getByRole("menuitem", { name: /sæt på pause/i }),
     );
     await waitFor(() => {
       expect(within(kaffeRow).getByText(/pauset/i)).toBeInTheDocument();
     });
-    await user.click(within(kaffeRow).getByRole("button", { name: /genoptag/i }));
+
+    const resumeMenu = await openKaffeMenu();
+    await user.click(
+      within(resumeMenu).getByRole("menuitem", { name: /genoptag/i }),
+    );
     await waitFor(() => {
       expect(within(kaffeRow).getByText(/aktiv/i)).toBeInTheDocument();
     });
 
-    // 7. Edit the Watch name
-    await user.click(within(kaffeRow).getByRole("button", { name: /rediger/i }));
-    const nameInput = screen.getByLabelText(/navn/i);
+    // 7. Edit the Watch inside SheetModal (pre-populated) and verify save closes & resets sheet
+    const editMenu = await openKaffeMenu();
+    await user.click(
+      within(editMenu).getByRole("menuitem", { name: /rediger/i }),
+    );
+    const editDialog = await screen.findByRole("dialog", {
+      name: /rediger overvågning/i,
+    });
+    expect(within(editDialog).getByLabelText(/søgeord/i)).toHaveValue("kaffe");
+    expect(within(editDialog).getByLabelText(/maks\. pris/i)).toHaveValue(85);
+    expect(within(editDialog).getByLabelText("Netto")).toBeChecked();
+
+    const nameInput = within(editDialog).getByLabelText(/navn/i);
     await user.clear(nameInput);
     await user.type(nameInput, "Billig kaffe");
-    await user.click(screen.getByRole("button", { name: /gem ændringer/i }));
+    await user.click(
+      within(editDialog).getByRole("button", { name: /gem ændringer/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /rediger overvågning/i }),
+      ).not.toBeInTheDocument();
+    });
     expect(
       await within(watchesSection).findByText("Billig kaffe"),
     ).toBeInTheDocument();
 
-    // 8. Delete the Watch
+    // Opening + Ny overvågning after editing starts cleanly reset
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const freshCreateDialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
+    expect(within(freshCreateDialog).getByLabelText(/navn/i)).toHaveValue("");
+    expect(within(freshCreateDialog).getByLabelText(/søgeord/i)).toHaveValue("");
+    await user.click(
+      within(freshCreateDialog).getByRole("button", { name: /annuller/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /ny overvågning/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    // 8. Delete the Watch via '...' overflow menu
     const editedRow = within(watchesSection)
       .getByText("Billig kaffe")
       .closest("li")!;
-    await user.click(within(editedRow).getByRole("button", { name: /slet/i }));
+    await user.click(
+      within(editedRow).getByRole("button", {
+        name: /handlinger for billig kaffe/i,
+      }),
+    );
+    await user.click(
+      within(within(editedRow).getByRole("menu")).getByRole("menuitem", {
+        name: /slet/i,
+      }),
+    );
     await waitFor(() => {
       expect(
         within(watchesSection).queryByText("Billig kaffe"),
       ).not.toBeInTheDocument();
     });
+    expect(
+      within(subTablist).getByRole("tab", { name: "Overvågninger (2)" }),
+    ).toBeInTheDocument();
 
     // 9. Verify the converted Watch Match is present in the Shopping List tab
     await user.click(shoppingListTab);
@@ -788,7 +899,8 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     ).toBeInTheDocument();
     expect(productRequests).toHaveLength(0);
 
-    const watchMatchesTab = screen.getByRole("tab", {
+    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    const watchMatchesTab = within(mainNav).getByRole("tab", {
       name: /nye fund/i,
     });
     await user.click(watchMatchesTab);
@@ -798,16 +910,30 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     });
 
     // Switch back to Tilbud and return to Nye fund -> served from cache without refetching GET /api/products
-    await user.click(screen.getByRole("tab", { name: /^tilbud$/i }));
+    await user.click(within(mainNav).getByRole("tab", { name: /^tilbud$/i }));
     await user.click(watchMatchesTab);
     expect(productRequests).toHaveLength(1);
 
+    // Switch to Overvågninger sub-tab and open + Ny overvågning SheetModal
+    const subTablist = screen.getByRole("tablist", {
+      name: /nye fund og overvågninger/i,
+    });
+    await user.click(
+      within(subTablist).getByRole("tab", { name: /overvågninger/i }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
+
     await user.selectOptions(
-      screen.getByLabelText(/overvågningstype/i),
+      within(dialog).getByLabelText(/overvågningstype/i),
       "product",
     );
 
-    const productSelect = screen.getByLabelText(/^produkt$/i);
+    const productSelect = within(dialog).getByLabelText(/^produkt$/i);
     expect(
       await within(productSelect).findByRole("option", {
         name: "Merrild Mellemristet Kaffe",
@@ -815,15 +941,121 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     ).toBeInTheDocument();
 
     await user.selectOptions(productSelect, "prod:merrild-kaffe");
-    await user.click(screen.getByRole("button", { name: /opret overvågning/i }));
+    await user.click(
+      within(dialog).getByRole("button", { name: /opret overvågning/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /ny overvågning/i }),
+      ).not.toBeInTheDocument();
+    });
 
     const watchesSection = screen
-      .getByRole("heading", { name: /mine overvågninger/i })
+      .getByRole("heading", { name: /overvågninger/i })
       .closest("section")!;
     expect(
       await within(watchesSection).findByText(
         "Produkt: Merrild Mellemristet Kaffe",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("supports brand and category watches with max_total_price in SheetModal, plus unread-empty and added-to-list card states", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = createStatefulWatchesFetch();
+
+    render(<App fetchImpl={fetchImpl} />);
+
+    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    await user.click(await within(mainNav).findByRole("tab", { name: /nye fund/i }));
+
+    // Add match to shopping list and verify button updates to 'På indkøbslisten (1)'
+    const lurpakCard = (await screen.findByText("LURPAK Smør 250 g")).closest(
+      "li",
+    )!;
+    await user.click(
+      within(lurpakCard).getByRole("button", {
+        name: /tilføj.*indkøbsliste/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        within(lurpakCard).getByRole("button", {
+          name: /på indkøbslisten \(1\)/i,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    // Mark all seen and filter to Ulæste -> empty state shown
+    await user.click(screen.getByRole("button", { name: /markér alle set/i }));
+    await user.click(screen.getByRole("button", { name: "Ulæste (0)" }));
+    expect(
+      screen.getByText(/ingen ulæste fund lige nu/i),
+    ).toBeInTheDocument();
+
+    // Switch to Overvågninger and create a Brand Watch with max_total_price
+    const subTablist = screen.getByRole("tablist", {
+      name: /nye fund og overvågninger/i,
+    });
+    await user.click(
+      within(subTablist).getByRole("tab", { name: /overvågninger/i }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const brandDialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
+    await user.selectOptions(
+      within(brandDialog).getByLabelText(/overvågningstype/i),
+      "brand",
+    );
+    await user.type(within(brandDialog).getByLabelText(/^mærke$/i), "Arla");
+    await user.selectOptions(
+      within(brandDialog).getByLabelText(/prisbetingelse/i),
+      "max_total_price",
+    );
+    await user.type(within(brandDialog).getByLabelText(/maks\. pris/i), "18");
+    await user.click(
+      within(brandDialog).getByRole("button", { name: /opret overvågning/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /ny overvågning/i }),
+      ).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText("Mærke: Arla")).toBeInTheDocument();
+    expect(screen.getByText(/maks\. 18 kr\./i)).toBeInTheDocument();
+
+    // Create a Category Watch
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const categoryDialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
+    await user.selectOptions(
+      within(categoryDialog).getByLabelText(/overvågningstype/i),
+      "category",
+    );
+    await user.selectOptions(
+      within(categoryDialog).getByLabelText(/^kategori$/i),
+      "kaffe-og-te",
+    );
+    await user.click(
+      within(categoryDialog).getByRole("button", { name: /opret overvågning/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /ny overvågning/i }),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText("Kategori: Kaffe & te"),
     ).toBeInTheDocument();
   });
 });

@@ -617,8 +617,9 @@ describe("NemTilbud Ticket #28 browser URL synchronization UI seam", () => {
     render(<App fetchImpl={secondMount.stubFetch} />);
 
     await waitFor(() => {
+      const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
       expect(
-        screen.getByRole("tab", { name: /Nye fund/i }),
+        within(mainNav).getByRole("tab", { name: /Nye fund/i }),
       ).toHaveAttribute("aria-selected", "true");
     });
 

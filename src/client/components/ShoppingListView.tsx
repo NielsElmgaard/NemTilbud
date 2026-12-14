@@ -4,12 +4,9 @@ import type {
   ShoppingListEntryDto,
   ShoppingListSummaryDto,
 } from "../../shared/types.js";
-import {
-  formatDanishPrice,
-  formatUnitPrice,
-  getChainBadgeStyle,
-} from "../format.js";
+import { formatDanishPrice, formatUnitPrice } from "../format.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
+import { OverflowMenu } from "./OverflowMenu.js";
 
 export interface ShoppingListViewProps {
   entries: ShoppingListEntryDto[];
@@ -65,9 +62,7 @@ function ShoppingListItemRow({
     : null;
 
   const showEstimatedLineTotal =
-    offer !== null &&
-    estimatedTotal !== null &&
-    Math.abs(estimatedTotal - offer.totalPrice) >= 0.005;
+    offer !== null && estimatedTotal !== null && entry.quantity > 1;
 
   return (
     <li
@@ -89,39 +84,18 @@ function ShoppingListItemRow({
         </label>
 
         <div className="shopping-list-content">
-          <div className="shopping-list-badges">
-            {offer ? (
-              <>
-                <span
-                  className="chain-badge chain-badge-sm"
-                  style={getChainBadgeStyle(offer.chainColor)}
-                >
-                  {offer.chainName}
-                </span>
-                {offer.minBuyQuantity > 1 ? (
-                  <span className="multibuy-badge multibuy-badge-sm">
-                    Min. {offer.minBuyQuantity} stk.
-                  </span>
-                ) : null}
-                {offer.isUpcoming ? (
-                  <span className="upcoming-badge">Kommende</span>
-                ) : null}
-                {offer.isExpired ? (
-                  <span className="expired-badge">Udløbet</span>
-                ) : null}
-                {entry.categoryName ? (
-                  <span className="category-pill">{entry.categoryName}</span>
-                ) : null}
-              </>
-            ) : (
-              <span className="freetext-badge">Fritekst</span>
-            )}
-          </div>
-
           <div className="shopping-list-title">{entry.label}</div>
 
           {offer ? (
-            <div className="shopping-list-pricing">
+            <div className="shopping-list-meta">
+              <span className="shopping-list-chain-meta">
+                <span
+                  className="chain-dot"
+                  style={{ backgroundColor: offer.chainColor }}
+                  aria-hidden="true"
+                />
+                <span>{offer.chainName}</span>
+              </span>
               <span className="shopping-list-price">
                 {formatDanishPrice(offer.totalPrice)}
               </span>
@@ -135,6 +109,19 @@ function ShoppingListItemRow({
                 <span className="shopping-list-line-total">
                   I alt: {formatDanishPrice(estimatedTotal)}
                 </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {offer && (offer.minBuyQuantity > 1 || offer.isExpired) ? (
+            <div className="shopping-list-signals">
+              {offer.minBuyQuantity > 1 ? (
+                <span className="multibuy-badge multibuy-badge-sm">
+                  Min. {offer.minBuyQuantity} stk.
+                </span>
+              ) : null}
+              {offer.isExpired ? (
+                <span className="expired-badge">Udløbet</span>
               ) : null}
             </div>
           ) : null}
@@ -162,7 +149,18 @@ function ShoppingListItemRow({
               void onUpdateQuantity(entry.id, Math.max(1, entry.quantity - 1))
             }
           >
-            −
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M5 12h14" />
+            </svg>
           </button>
           <span className="quantity-value">{entry.quantity} stk.</span>
           <button
@@ -172,7 +170,18 @@ function ShoppingListItemRow({
             disabled={isBusy}
             onClick={() => void onUpdateQuantity(entry.id, entry.quantity + 1)}
           >
-            +
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
           </button>
         </div>
 
@@ -183,7 +192,21 @@ function ShoppingListItemRow({
           disabled={isBusy}
           onClick={() => void onDeleteEntry(entry.id)}
         >
-          Fjern
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 6h18" />
+            <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+            <path d="M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6" />
+          </svg>
         </button>
       </div>
     </li>
@@ -243,24 +266,26 @@ export function ShoppingListView({
           </p>
         </div>
 
-        <div className="shopping-list-bulk-actions">
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={isBusy || summary.checkedEntries === 0}
-            onClick={() => void onClearEntries("checked")}
-          >
-            Ryd afkrydsede
-          </button>
-          <button
-            type="button"
-            className="secondary-button danger-button"
-            disabled={isBusy || summary.totalEntries === 0}
-            onClick={() => void onClearEntries("all")}
-          >
-            Ryd alle
-          </button>
-        </div>
+        <OverflowMenu
+          ariaLabel="Flere handlinger"
+          wrapperClassName="shopping-list-menu-wrap"
+          buttonClassName="shopping-list-overflow-button"
+          menuClassName="shopping-list-overflow-menu"
+          disabled={isBusy}
+          items={[
+            {
+              label: "Ryd afkrydsede",
+              disabled: isBusy || summary.checkedEntries === 0,
+              onSelect: () => void onClearEntries("checked"),
+            },
+            {
+              label: "Ryd alle",
+              className: "shopping-list-overflow-danger",
+              disabled: isBusy || summary.totalEntries === 0,
+              onSelect: () => void onClearEntries("all"),
+            },
+          ]}
+        />
       </div>
 
       <form
@@ -282,9 +307,21 @@ export function ShoppingListView({
         <button
           type="submit"
           className="refresh-button shopping-list-submit"
+          aria-label="Tilføj"
           disabled={isSubmittingFreeText || freeTextLabel.trim().length === 0}
         >
-          Tilføj
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.25"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M12 5v14M5 12h14" />
+          </svg>
         </button>
       </form>
 

@@ -10,6 +10,8 @@ import type {
   WatchTargetType,
 } from "../../shared/types.js";
 import { formatWatchCondition } from "../format.js";
+import { OverflowMenu } from "./OverflowMenu.js";
+import { SheetModal } from "./SheetModal.js";
 
 export interface WatchProductOption {
   productId: string;
@@ -64,6 +66,7 @@ export function WatchesPanel({
   onToggleWatchActive,
   onDeleteWatch,
 }: WatchesPanelProps) {
+  const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingWatchId, setEditingWatchId] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [targetType, setTargetType] = useState<WatchTargetType>("keyword");
@@ -125,6 +128,16 @@ export function WatchesPanel({
     setValidationError(null);
   };
 
+  const handleOpenCreate = () => {
+    resetForm();
+    setIsFormOpen(true);
+  };
+
+  const handleCloseForm = () => {
+    resetForm();
+    setIsFormOpen(false);
+  };
+
   const handleStartEdit = (watch: WatchDto) => {
     setEditingWatchId(watch.id);
     setName(watch.name);
@@ -147,6 +160,7 @@ export function WatchesPanel({
       setSelectedChainIds([...watch.chainIds]);
     }
     setValidationError(null);
+    setIsFormOpen(true);
   };
 
   const handleToggleChainSelection = (chainId: string) => {
@@ -230,6 +244,7 @@ export function WatchesPanel({
 
     if (ok) {
       resetForm();
+      setIsFormOpen(false);
     }
   };
 
@@ -243,230 +258,264 @@ export function WatchesPanel({
             hver opdatering af tilbudsaviserne.
           </p>
         </div>
+
+        <button
+          type="button"
+          className="refresh-button watches-new-button"
+          onClick={handleOpenCreate}
+          disabled={isBusy}
+        >
+          + Ny overvågning
+        </button>
       </div>
 
-      <form className="watch-form" onSubmit={(e) => void handleSubmit(e)}>
-        <div className="watch-form-grid">
-          <label className="watch-field">
-            <span className="watch-field-label">Overvågningstype</span>
-            <select
-              className="filter-select"
-              value={targetType}
-              onChange={(e) => {
-                const nextType = e.target.value as WatchTargetType;
-                setTargetType(nextType);
-                if (nextType === "product" && !targetProductId && products[0]) {
-                  setTargetProductId(products[0].productId);
-                }
-                if (
-                  nextType === "category" &&
-                  !targetCategoryId &&
-                  categories[0]
-                ) {
-                  setTargetCategoryId(categories[0].id);
-                }
-              }}
-              disabled={isBusy}
-            >
-              <option value="keyword">Søgeord</option>
-              <option value="product">Produkt</option>
-              <option value="brand">Mærke</option>
-              <option value="category">Kategori</option>
-            </select>
-          </label>
+      {isFormOpen ? (
+        <SheetModal
+          title={
+            editingWatchId !== null ? "Rediger overvågning" : "Ny overvågning"
+          }
+          className="watch-form-sheet"
+          onClose={handleCloseForm}
+        >
+          <form className="watch-form" onSubmit={(e) => void handleSubmit(e)}>
+            <div className="watch-form-grid">
+              <label className="watch-field">
+                <span className="watch-field-label">Overvågningstype</span>
+                <select
+                  className="filter-select"
+                  value={targetType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as WatchTargetType;
+                    setTargetType(nextType);
+                    if (
+                      nextType === "product" &&
+                      !targetProductId &&
+                      products[0]
+                    ) {
+                      setTargetProductId(products[0].productId);
+                    }
+                    if (
+                      nextType === "category" &&
+                      !targetCategoryId &&
+                      categories[0]
+                    ) {
+                      setTargetCategoryId(categories[0].id);
+                    }
+                  }}
+                  disabled={isBusy}
+                >
+                  <option value="keyword">Søgeord</option>
+                  <option value="product">Produkt</option>
+                  <option value="brand">Mærke</option>
+                  <option value="category">Kategori</option>
+                </select>
+              </label>
 
-          {targetType === "product" ? (
-            <label className="watch-field">
-              <span className="watch-field-label">Produkt</span>
-              <select
-                className="filter-select"
-                value={targetProductId}
-                onChange={(e) => setTargetProductId(e.target.value)}
-                disabled={isBusy || productOptions.length === 0}
-              >
-                {productOptions.length === 0 ? (
-                  <option value="">Ingen produkter indlæst</option>
-                ) : (
-                  productOptions.map((product) => (
-                    <option key={product.productId} value={product.productId}>
-                      {product.productName}
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-          ) : targetType === "category" ? (
-            <label className="watch-field">
-              <span className="watch-field-label">Kategori</span>
-              <select
-                className="filter-select"
-                value={targetCategoryId}
-                onChange={(e) => setTargetCategoryId(e.target.value)}
-                disabled={isBusy}
-              >
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : targetType === "brand" ? (
-            <label className="watch-field">
-              <span className="watch-field-label">Mærke</span>
-              <input
-                type="text"
-                className="search-input"
-                list="watch-brand-suggestions"
-                placeholder="f.eks. Arla, Lurpak, Änglamark"
-                value={targetQuery}
-                onChange={(e) => setTargetQuery(e.target.value)}
-                disabled={isBusy}
-              />
-              <datalist id="watch-brand-suggestions">
-                {knownBrands.map((brand) => (
-                  <option key={brand} value={brand} />
-                ))}
-              </datalist>
-            </label>
-          ) : (
-            <label className="watch-field">
-              <span className="watch-field-label">Søgeord</span>
-              <input
-                type="text"
-                className="search-input"
-                placeholder="f.eks. kaffe, øko mælk, skrabeæg"
-                value={targetQuery}
-                onChange={(e) => setTargetQuery(e.target.value)}
-                disabled={isBusy}
-              />
-            </label>
-          )}
-
-          <label className="watch-field">
-            <span className="watch-field-label">Navn (valgfrit)</span>
-            <input
-              type="text"
-              className="search-input"
-              placeholder="Udfyldes automatisk hvis tomt"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={isBusy}
-            />
-          </label>
-
-          <label className="watch-field">
-            <span className="watch-field-label">Prisbetingelse</span>
-            <select
-              className="filter-select"
-              value={conditionType}
-              onChange={(e) =>
-                setConditionType(e.target.value as WatchConditionType)
-              }
-              disabled={isBusy}
-            >
-              <option value="any">Alle matchende tilbud</option>
-              <option value="max_total_price">Maks. totalpris</option>
-              <option value="max_unit_price">Maks. enhedspris</option>
-            </select>
-          </label>
-
-          {conditionType !== "any" ? (
-            <label className="watch-field">
-              <span className="watch-field-label">Maks. pris (kr.)</span>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                className="search-input"
-                placeholder={conditionType === "max_unit_price" ? "f.eks. 55" : "f.eks. 15"}
-                value={thresholdValue}
-                onChange={(e) => setThresholdValue(e.target.value)}
-                disabled={isBusy}
-              />
-            </label>
-          ) : null}
-
-          {conditionType === "max_unit_price" ? (
-            <label className="watch-field">
-              <span className="watch-field-label">Enhed</span>
-              <select
-                className="filter-select"
-                value={thresholdUnit}
-                onChange={(e) =>
-                  setThresholdUnit(e.target.value as StandardUnit)
-                }
-                disabled={isBusy}
-              >
-                <option value="kg">kr/kg</option>
-                <option value="l">kr/l</option>
-                <option value="stk">kr/stk</option>
-              </select>
-            </label>
-          ) : null}
-        </div>
-
-        <fieldset className="watch-chains-fieldset">
-          <legend className="watch-field-label">Kæder</legend>
-          <label className="settings-checkbox">
-            <input
-              type="checkbox"
-              checked={useDefaultChains}
-              onChange={(e) => {
-                const next = e.target.checked;
-                setUseDefaultChains(next);
-                if (next) {
-                  setSelectedChainIds([]);
-                }
-              }}
-              disabled={isBusy}
-            />
-            <span>Brug mine aktive kæder (standard)</span>
-          </label>
-
-          {!useDefaultChains ? (
-            <div className="watch-chain-options">
-              {chains.map((chain) => (
-                <label key={chain.id} className="settings-checkbox">
+              {targetType === "product" ? (
+                <label className="watch-field">
+                  <span className="watch-field-label">Produkt</span>
+                  <select
+                    className="filter-select"
+                    value={targetProductId}
+                    onChange={(e) => setTargetProductId(e.target.value)}
+                    disabled={isBusy || productOptions.length === 0}
+                  >
+                    {productOptions.length === 0 ? (
+                      <option value="">Ingen produkter indlæst</option>
+                    ) : (
+                      productOptions.map((product) => (
+                        <option
+                          key={product.productId}
+                          value={product.productId}
+                        >
+                          {product.productName}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </label>
+              ) : targetType === "category" ? (
+                <label className="watch-field">
+                  <span className="watch-field-label">Kategori</span>
+                  <select
+                    className="filter-select"
+                    value={targetCategoryId}
+                    onChange={(e) => setTargetCategoryId(e.target.value)}
+                    disabled={isBusy}
+                  >
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : targetType === "brand" ? (
+                <label className="watch-field">
+                  <span className="watch-field-label">Mærke</span>
                   <input
-                    type="checkbox"
-                    checked={selectedChainIds.includes(chain.id)}
-                    onChange={() => handleToggleChainSelection(chain.id)}
+                    type="text"
+                    className="search-input"
+                    list="watch-brand-suggestions"
+                    placeholder="f.eks. Arla, Lurpak, Änglamark"
+                    value={targetQuery}
+                    onChange={(e) => setTargetQuery(e.target.value)}
                     disabled={isBusy}
                   />
-                  <span>{chain.name}</span>
+                  <datalist id="watch-brand-suggestions">
+                    {knownBrands.map((brand) => (
+                      <option key={brand} value={brand} />
+                    ))}
+                  </datalist>
                 </label>
-              ))}
+              ) : (
+                <label className="watch-field">
+                  <span className="watch-field-label">Søgeord</span>
+                  <input
+                    type="text"
+                    className="search-input"
+                    placeholder="f.eks. kaffe, øko mælk, skrabeæg"
+                    value={targetQuery}
+                    onChange={(e) => setTargetQuery(e.target.value)}
+                    disabled={isBusy}
+                  />
+                </label>
+              )}
+
+              <label className="watch-field">
+                <span className="watch-field-label">Navn (valgfrit)</span>
+                <input
+                  type="text"
+                  className="search-input"
+                  placeholder="Udfyldes automatisk hvis tomt"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  disabled={isBusy}
+                />
+              </label>
+
+              <label className="watch-field">
+                <span className="watch-field-label">Prisbetingelse</span>
+                <select
+                  className="filter-select"
+                  value={conditionType}
+                  onChange={(e) =>
+                    setConditionType(e.target.value as WatchConditionType)
+                  }
+                  disabled={isBusy}
+                >
+                  <option value="any">Alle matchende tilbud</option>
+                  <option value="max_total_price">Maks. totalpris</option>
+                  <option value="max_unit_price">Maks. enhedspris</option>
+                </select>
+              </label>
+
+              {conditionType !== "any" ? (
+                <label className="watch-field">
+                  <span className="watch-field-label">Maks. pris (kr.)</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    className="search-input"
+                    placeholder={
+                      conditionType === "max_unit_price"
+                        ? "f.eks. 55"
+                        : "f.eks. 15"
+                    }
+                    value={thresholdValue}
+                    onChange={(e) => setThresholdValue(e.target.value)}
+                    disabled={isBusy}
+                  />
+                </label>
+              ) : null}
+
+              {conditionType === "max_unit_price" ? (
+                <label className="watch-field">
+                  <span className="watch-field-label">Enhed</span>
+                  <select
+                    className="filter-select"
+                    value={thresholdUnit}
+                    onChange={(e) =>
+                      setThresholdUnit(e.target.value as StandardUnit)
+                    }
+                    disabled={isBusy}
+                  >
+                    <option value="kg">kr/kg</option>
+                    <option value="l">kr/l</option>
+                    <option value="stk">kr/stk</option>
+                  </select>
+                </label>
+              ) : null}
             </div>
-          ) : null}
-        </fieldset>
 
-        {validationError ? (
-          <div role="alert" className="alert-banner">
-            {validationError}
-          </div>
-        ) : null}
+            <fieldset className="watch-chains-fieldset">
+              <legend className="watch-field-label">Kæder</legend>
+              <label className="settings-checkbox watch-chain-check">
+                <input
+                  type="checkbox"
+                  checked={useDefaultChains}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setUseDefaultChains(next);
+                    if (next) {
+                      setSelectedChainIds([]);
+                    }
+                  }}
+                  disabled={isBusy}
+                />
+                <span>Brug mine aktive kæder (standard)</span>
+              </label>
 
-        <div className="watch-form-actions">
-          <button type="submit" className="refresh-button" disabled={isBusy}>
-            {editingWatchId !== null ? "Gem ændringer" : "Opret overvågning"}
-          </button>
-          {editingWatchId !== null ? (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={resetForm}
-              disabled={isBusy}
-            >
-              Annuller
-            </button>
-          ) : null}
-        </div>
-      </form>
+              {!useDefaultChains ? (
+                <div className="watch-chain-options">
+                  {chains.map((chain) => (
+                    <label
+                      key={chain.id}
+                      className="settings-checkbox watch-chain-check"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedChainIds.includes(chain.id)}
+                        onChange={() => handleToggleChainSelection(chain.id)}
+                        disabled={isBusy}
+                      />
+                      <span>{chain.name}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+            </fieldset>
+
+            {validationError ? (
+              <div role="alert" className="alert-banner">
+                {validationError}
+              </div>
+            ) : null}
+
+            <div className="watch-form-actions">
+              <button type="submit" className="refresh-button" disabled={isBusy}>
+                {editingWatchId !== null
+                  ? "Gem ændringer"
+                  : "Opret overvågning"}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={handleCloseForm}
+                disabled={isBusy}
+              >
+                Annuller
+              </button>
+            </div>
+          </form>
+        </SheetModal>
+      ) : null}
 
       {watches.length === 0 ? (
         <div className="empty-state">
-          Du har ingen overvågninger endnu. Opret din første regel ovenfor.
+          Du har ingen overvågninger endnu. Tryk på + Ny overvågning for at
+          komme i gang.
         </div>
       ) : (
         <ul className="watches-list">
@@ -501,32 +550,29 @@ export function WatchesPanel({
                 </div>
               </div>
 
-              <div className="watch-item-actions">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => handleStartEdit(watch)}
-                  disabled={isBusy}
-                >
-                  Rediger
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => onToggleWatchActive(watch)}
-                  disabled={isBusy}
-                >
-                  {watch.isActive ? "Sæt på pause" : "Genoptag"}
-                </button>
-                <button
-                  type="button"
-                  className="danger-button"
-                  onClick={() => onDeleteWatch(watch.id)}
-                  disabled={isBusy}
-                >
-                  Slet
-                </button>
-              </div>
+              <OverflowMenu
+                ariaLabel={`Handlinger for ${watch.name}`}
+                wrapperClassName="watch-row-menu-wrap"
+                disabled={isBusy}
+                items={[
+                  {
+                    label: "Rediger",
+                    disabled: isBusy,
+                    onSelect: () => handleStartEdit(watch),
+                  },
+                  {
+                    label: watch.isActive ? "Sæt på pause" : "Genoptag",
+                    disabled: isBusy,
+                    onSelect: () => onToggleWatchActive(watch),
+                  },
+                  {
+                    label: "Slet",
+                    className: "watch-menu-item--danger",
+                    disabled: isBusy,
+                    onSelect: () => onDeleteWatch(watch.id),
+                  },
+                ]}
+              />
             </li>
           ))}
         </ul>

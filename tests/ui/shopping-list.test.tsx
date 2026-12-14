@@ -541,6 +541,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
     expect(within(lurpakRow).getByText("REMA 1000")).toBeInTheDocument();
     expect(within(lurpakRow).getByText("12 kr.")).toBeInTheDocument();
     expect(within(lurpakRow).getByText("60,00 kr/kg")).toBeInTheDocument();
+    expect(within(lurpakRow).getByText("200 g")).toBeInTheDocument();
+    expect(
+      within(lurpakRow).queryByText("Smør & blandingsprodukter"),
+    ).not.toBeInTheDocument();
+    expect(within(lurpakRow).queryByText(/i alt/i)).not.toBeInTheDocument();
 
     // Exact-Product Next-Week Warning is surfaced directly on the Shopping List entry
     const productWarningBtn = within(lurpakRow).getByRole("button", {
@@ -560,10 +565,16 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
     });
     expect(categoryWarningBtn).toHaveAttribute("data-warning-kind", "category");
 
-    // Multi-buy badge shown on Barilla Pasta entry
+    // Multi-buy badge shown on Barilla Pasta entry; incrementing quantity > 1 shows I alt even within 1 bundle
     const pastaRow = screen.getByText("Barilla Pasta").closest("li")!;
     expect(within(pastaRow).getByText("Lidl")).toBeInTheDocument();
     expect(within(pastaRow).getByText("Min. 3 stk.")).toBeInTheDocument();
+    expect(within(pastaRow).queryByText(/i alt/i)).not.toBeInTheDocument();
+    await user.click(within(pastaRow).getByRole("button", { name: /øg antal/i }));
+    await waitFor(() => {
+      expect(within(pastaRow).getByText("2 stk.")).toBeInTheDocument();
+      expect(within(pastaRow).getByText(/i alt:\s*30 kr\./i)).toBeInTheDocument();
+    });
 
     // 4. Add free-text non-offer entry ("bagepapir")
     const freeTextInput = screen.getByLabelText(/tilføj fritekst/i);
@@ -571,10 +582,11 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
     await user.click(screen.getByRole("button", { name: /^tilføj$/i }));
 
     expect(await screen.findByText("bagepapir")).toBeInTheDocument();
+    expect(freeTextInput).toHaveValue("");
     const bakingPaperRow = screen.getByText("bagepapir").closest("li")!;
-    expect(within(bakingPaperRow).getByText("Fritekst")).toBeInTheDocument();
+    expect(within(bakingPaperRow).queryByText("Fritekst")).not.toBeInTheDocument();
 
-    // 5. Adjust quantity: increment Lurpak from 1 -> 2, decrement back to 1 (and disabled at 1)
+    // 5. Adjust quantity: increment Lurpak from 1 -> 2 (shows "I alt: 24 kr."), decrement back to 1 (and disabled at 1)
     const decreaseLurpak = within(lurpakRow).getByRole("button", {
       name: /mindsk antal/i,
     });
@@ -585,23 +597,32 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
     await user.click(increaseLurpak);
     await waitFor(() => {
       expect(within(lurpakRow).getByText("2 stk.")).toBeInTheDocument();
+      expect(within(lurpakRow).getByText(/i alt:\s*24 kr\./i)).toBeInTheDocument();
     });
     expect(decreaseLurpak).toBeEnabled();
     await user.click(decreaseLurpak);
     await waitFor(() => {
       expect(within(lurpakRow).getByText("1 stk.")).toBeInTheDocument();
+      expect(within(lurpakRow).queryByText(/i alt/i)).not.toBeInTheDocument();
     });
 
-    // 6. Toggle checked state on "bagepapir", delete "Barilla Pasta", clear checked, then clear all
+    // 6. Toggle checked state on "bagepapir" -> moves into "Afkrydsede" while active entries stay in "Skal købes"
     const bakingPaperCheckbox = within(bakingPaperRow).getByRole("checkbox");
     await user.click(bakingPaperCheckbox);
     await waitFor(() => {
+      const checkedHeading = screen.getByRole("heading", {
+        name: /afkrydsede/i,
+      });
+      const checkedSection = checkedHeading.closest("div")!;
+      expect(within(checkedSection).getByText("bagepapir")).toBeInTheDocument();
       expect(
-        within(screen.getByText("bagepapir").closest("li")!).getByRole(
-          "checkbox",
-        ),
+        within(checkedSection).getByRole("checkbox"),
       ).toBeChecked();
     });
+    const toBuyHeading = screen.getByRole("heading", { name: /skal købes/i });
+    const toBuySection = toBuyHeading.closest("div")!;
+    expect(within(toBuySection).getByText("Lurpak smør")).toBeInTheDocument();
+    expect(within(toBuySection).queryByText("bagepapir")).not.toBeInTheDocument();
 
     await user.click(
       within(pastaRow).getByRole("button", { name: /fjern/i }),
@@ -610,20 +631,169 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
       expect(screen.queryByText("Barilla Pasta")).not.toBeInTheDocument();
     });
 
+    // Bulk clear actions live inside the header "..." overflow menu
+    expect(
+      screen.queryByRole("menuitem", { name: /ryd afkrydsede/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /ryd afkrydsede/i }),
+    ).not.toBeInTheDocument();
+
     // Clear checked -> removes "bagepapir", keeps Lurpak + Merrild
-    await user.click(screen.getByRole("button", { name: /ryd afkrydsede/i }));
+    const menuTrigger = screen.getByRole("button", {
+      name: /flere handlinger/i,
+    });
+    expect(menuTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(menuTrigger);
+    expect(menuTrigger).toHaveAttribute("aria-expanded", "true");
+    const overflowMenu = screen.getByRole("menu");
+    await user.click(
+      within(overflowMenu).getByRole("menuitem", { name: /ryd afkrydsede/i }),
+    );
     await waitFor(() => {
       expect(screen.queryByText("bagepapir")).not.toBeInTheDocument();
     });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(screen.getByText("Lurpak smør")).toBeInTheDocument();
     expect(screen.getByText("Merrild Mellemristet Kaffe")).toBeInTheDocument();
 
+    // Re-open menu: Ryd afkrydsede is now disabled (0 checked), Ryd alle is enabled
+    await user.click(screen.getByRole("button", { name: /flere handlinger/i }));
+    const secondMenu = screen.getByRole("menu");
+    expect(
+      within(secondMenu).getByRole("menuitem", { name: /ryd afkrydsede/i }),
+    ).toBeDisabled();
+    const clearAllItem = within(secondMenu).getByRole("menuitem", {
+      name: /ryd alle/i,
+    });
+    expect(clearAllItem).toBeEnabled();
+
     // Clear all -> empties entire Shopping List
-    await user.click(screen.getByRole("button", { name: /ryd alle/i }));
+    await user.click(clearAllItem);
     await waitFor(() => {
       expect(
         screen.getByText(/din indkøbsliste er tom/i),
       ).toBeInTheDocument();
     });
+
+    // Empty state: both Ryd afkrydsede and Ryd alle remain disabled in the menu
+    await user.click(screen.getByRole("button", { name: /flere handlinger/i }));
+    const emptyMenu = screen.getByRole("menu");
+    expect(
+      within(emptyMenu).getByRole("menuitem", { name: /ryd afkrydsede/i }),
+    ).toBeDisabled();
+    expect(
+      within(emptyMenu).getByRole("menuitem", { name: /ryd alle/i }),
+    ).toBeDisabled();
+
+    // Escape closes the menu, and outside click also closes it
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /flere handlinger/i }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("heading", { name: /indkøbsliste/i }),
+    );
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("preserves Udløbet on expired offers while omitting Category and Kommende badges on Shopping List rows", async () => {
+    const user = userEvent.setup();
+    const preseededEntries: ShoppingListEntryDto[] = [
+      {
+        id: 101,
+        kind: "offer",
+        label: "Udløbet Smør",
+        quantity: 1,
+        checked: false,
+        selectedOfferId: "netto:w48:expired",
+        productId: "prod:lurpak-smoer",
+        productName: "Lurpak Smør",
+        brand: "Lurpak",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        selectedOffer: {
+          id: "netto:w48:expired",
+          chainId: "netto",
+          chainName: "Netto",
+          chainColor: "#E5B800",
+          title: "Udløbet Smør",
+          description: null,
+          totalPrice: 15,
+          currency: "DKK",
+          validFrom: "2026-11-21T23:00:00.000Z",
+          validTo: "2026-11-28T22:59:59.000Z",
+          isNonFood: false,
+          isUpcoming: true,
+          isExpired: true,
+          unitPriceMin: 60,
+          unitPriceMax: 60,
+          standardUnit: "kg",
+          minBuyQuantity: 1,
+          packSizeDisplay: "250 g",
+        },
+        nextWeekWarning: null,
+        createdAt: "2026-11-30T10:00:00.000Z",
+        updatedAt: "2026-11-30T10:00:00.000Z",
+      },
+    ];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(
+        typeof input === "string" ? input : input.toString(),
+        "http://localhost",
+      );
+      if (url.pathname === "/api/chains") {
+        return jsonResponse({ chains: chainsFixture });
+      }
+      if (url.pathname === "/api/categories") {
+        return jsonResponse({ categories: categoriesFixture });
+      }
+      if (url.pathname === "/api/settings") {
+        return jsonResponse(settingsFixture);
+      }
+      if (url.pathname === "/api/sync/status") {
+        return jsonResponse(syncStatusFixture);
+      }
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups: groupsFixture,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsFixture.length,
+            totalOffers: allOffersFixture.length,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.pathname === "/api/shopping-list") {
+        return jsonResponse({
+          entries: preseededEntries,
+          summary: {
+            totalEntries: 1,
+            uncheckedEntries: 1,
+            checkedEntries: 0,
+            offerEntries: 1,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    }) as unknown as typeof fetch;
+
+    render(<App fetchImpl={fetchImpl} />);
+    const shoppingListTab = await screen.findByRole("tab", {
+      name: /indkøbsliste/i,
+    });
+    await user.click(shoppingListTab);
+
+    const row = (await screen.findByText("Udløbet Smør")).closest("li")!;
+    expect(within(row).getByText("Udløbet")).toBeInTheDocument();
+    expect(within(row).queryByText("Kommende")).not.toBeInTheDocument();
+    expect(
+      within(row).queryByText("Smør & blandingsprodukter"),
+    ).not.toBeInTheDocument();
   });
 });
