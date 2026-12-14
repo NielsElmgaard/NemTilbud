@@ -958,7 +958,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
             addingOfferId={addingOfferId}
             isCorrectionSubmitting={isCorrectionSubmitting}
-            hasGlobalError={Boolean(displayedError)}
+            hasGlobalError={Boolean(bannerMessage)}
             persistedStateRef={offersFilterStateRef}
             onToggleChain={handleToggleChain}
             onResetChains={handleResetChains}

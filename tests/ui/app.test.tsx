@@ -632,6 +632,124 @@ describe("NemTilbud Danish UI seam", () => {
     expect(
       await within(dialog).findByText(/Ingen gemte aliasregler endnu/i),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        /Åbn et tilbud og vælg "Sammensmelt" eller "Ret match"/i,
+      ),
+    ).toBeInTheDocument();
     expect(deletedRuleIds).toEqual([1]);
+  });
+
+  it("displays accurate Stage 1 empty-state Danish microcopy when no offers match or no chains are selected", async () => {
+    const user = userEvent.setup();
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+
+      if (url.startsWith("/api/sync/status")) {
+        return new Response(
+          JSON.stringify({
+            ...freshStatusWithPartialError,
+            chains: [freshStatusWithPartialError.chains[0]!],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url.startsWith("/api/chains")) {
+        return new Response(
+          JSON.stringify({
+            chains: [{ id: "rema-1000", name: "REMA 1000", color: "#014693" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url.startsWith("/api/settings")) {
+        return new Response(
+          JSON.stringify({
+            defaultChainIds: ["rema-1000"],
+            includeNonFood: false,
+            tripPlanPriorityMode: "max_coverage_then_lowest_total",
+            tripPlanMaxChains: 2,
+            updatedAt: "2026-11-30T10:00:00.000Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url.startsWith("/api/offers")) {
+        return new Response(JSON.stringify(makeOffersResponse([])), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(
+      await screen.findByText(
+        /Ingen aktuelle tilbud fundet\. Prøv at justere dine filtre, eller åbn Indstillinger → Kædestatus og vælg "Opdater tilbud nu"\./i,
+      ),
+    ).toBeInTheDocument();
+
+    // Deselect the only active chain via Filtre sheet
+    await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
+    const filterDialog = await screen.findByRole("dialog", { name: "Filtre" });
+    await user.click(
+      within(filterDialog).getByRole("button", { name: "REMA 1000" }),
+    );
+    await user.click(
+      within(filterDialog).getByRole("button", { name: /Vis \d+ tilbud/i }),
+    );
+
+    expect(
+      await screen.findByText(
+        /Ingen kæder valgt\. Vælg en eller flere kæder under Filtre for at se tilbud\./i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("renders only one role='alert' banner when both a Chain sync error and an Offers fetch failure occur", async () => {
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+
+      if (url.startsWith("/api/sync/status")) {
+        return new Response(JSON.stringify(freshStatusWithPartialError), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      if (url.startsWith("/api/offers")) {
+        return new Response(
+          JSON.stringify({ error: "Tilbudsdatabase utilgængelig" }),
+          {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(
+      await screen.findByText(/Kunne ikke hente tilbud fra Netto\./i),
+    ).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Henter tilbud..."),
+      ).not.toBeInTheDocument();
+    });
+
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(/Kunne ikke hente tilbud fra Netto\./i);
   });
 });

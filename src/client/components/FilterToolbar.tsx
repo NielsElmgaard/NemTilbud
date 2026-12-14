@@ -27,21 +27,25 @@ export interface ActiveFilterChip {
   onRemove: () => void;
 }
 
-export interface BuildActiveFilterChipsInput {
+export interface OfferSecondaryFilterControlsProps {
   categories: readonly CategoryDto[];
   selectedCategoryId: string;
   onCategoryChange: (categoryId: string) => void;
-  goodOffersOnly: boolean;
-  onGoodOffersOnlyChange: (goodOnly: boolean) => void;
   sortMode: OfferSortMode;
   onSortChange: (sortMode: OfferSortMode) => void;
+  goodOffersOnly: boolean;
+  onGoodOffersOnlyChange: (goodOnly: boolean) => void;
+  includeNonFood: boolean;
+  onIncludeNonFoodChange: (include: boolean) => void;
+}
+
+export interface BuildActiveFilterChipsInput
+  extends OfferSecondaryFilterControlsProps {
   chains: readonly ChainDto[];
   activeChainIds: readonly string[];
   defaultChainIds: readonly string[];
   onResetChains: () => void;
-  includeNonFood: boolean;
   defaultIncludeNonFood: boolean;
-  onIncludeNonFoodChange: (include: boolean) => void;
 }
 
 /**
@@ -202,16 +206,8 @@ export const WindowToggle = memo(function WindowToggle({
   );
 });
 
-export interface SecondaryFilterControlsProps {
-  categories: readonly CategoryDto[];
-  selectedCategoryId: string;
-  onCategoryChange: (categoryId: string) => void;
-  sortMode: OfferSortMode;
-  onSortChange: (sortMode: OfferSortMode) => void;
-  goodOffersOnly: boolean;
-  onGoodOffersOnlyChange: (goodOnly: boolean) => void;
-  includeNonFood: boolean;
-  onIncludeNonFoodChange: (include: boolean) => void;
+export interface SecondaryFilterControlsProps
+  extends OfferSecondaryFilterControlsProps {
   variant?: "inline" | "sheet";
 }
 
@@ -353,15 +349,7 @@ export interface FilterToolbarProps {
   onWindowChange: (window: ViewWindow) => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
-  categories: readonly CategoryDto[];
-  selectedCategoryId: string;
-  onCategoryChange: (categoryId: string) => void;
-  sortMode: OfferSortMode;
-  onSortChange: (sortMode: OfferSortMode) => void;
-  goodOffersOnly: boolean;
-  onGoodOffersOnlyChange: (goodOnly: boolean) => void;
-  includeNonFood: boolean;
-  onIncludeNonFoodChange: (include: boolean) => void;
+  secondaryFilters: OfferSecondaryFilterControlsProps;
 }
 
 /** Inline desktop filter toolbar (>= 1024 px). */
@@ -370,15 +358,7 @@ export const FilterToolbar = memo(function FilterToolbar({
   onWindowChange,
   searchQuery,
   onSearchQueryChange,
-  categories,
-  selectedCategoryId,
-  onCategoryChange,
-  sortMode,
-  onSortChange,
-  goodOffersOnly,
-  onGoodOffersOnlyChange,
-  includeNonFood,
-  onIncludeNonFoodChange,
+  secondaryFilters,
 }: FilterToolbarProps) {
   return (
     <div className="filters-panel">
@@ -396,17 +376,7 @@ export const FilterToolbar = memo(function FilterToolbar({
           />
         </div>
 
-        <SecondaryFilterControls
-          categories={categories}
-          selectedCategoryId={selectedCategoryId}
-          onCategoryChange={onCategoryChange}
-          sortMode={sortMode}
-          onSortChange={onSortChange}
-          goodOffersOnly={goodOffersOnly}
-          onGoodOffersOnlyChange={onGoodOffersOnlyChange}
-          includeNonFood={includeNonFood}
-          onIncludeNonFoodChange={onIncludeNonFoodChange}
-        />
+        <SecondaryFilterControls {...secondaryFilters} />
       </div>
     </div>
   );
