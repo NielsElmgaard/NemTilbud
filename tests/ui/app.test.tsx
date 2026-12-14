@@ -476,8 +476,13 @@ describe("NemTilbud Danish UI seam", () => {
     // Netto is inactive by default, so no alert banner yet
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    // Activate Netto -> alert banner appears with Prøv igen
-    await user.click(screen.getByRole("button", { name: "Netto" }));
+    // Activate Netto via mobile Filtre sheet -> alert banner appears with Prøv igen
+    await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
+    const filterDialog = await screen.findByRole("dialog", { name: "Filtre" });
+    await user.click(within(filterDialog).getByRole("button", { name: "Netto" }));
+    await user.click(
+      within(filterDialog).getByRole("button", { name: /Vis \d+ tilbud/i }),
+    );
     const alert = await screen.findByRole("alert");
     await user.click(within(alert).getByRole("button", { name: "Prøv igen" }));
     expect(syncTriggers).toEqual(["manual"]);

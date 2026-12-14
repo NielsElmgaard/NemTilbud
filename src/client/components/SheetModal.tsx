@@ -5,6 +5,7 @@ export interface SheetModalProps {
   ariaLabel?: string;
   subtitle?: ReactNode;
   headerActions?: ReactNode;
+  footer?: ReactNode;
   closeLabel?: string;
   className?: string;
   onClose: () => void;
@@ -20,6 +21,7 @@ export function SheetModal({
   ariaLabel,
   subtitle,
   headerActions,
+  footer,
   closeLabel = "Luk",
   className,
   onClose,
@@ -88,6 +90,7 @@ export function SheetModal({
           </div>
         </header>
         <div className="sheet-body">{children}</div>
+        {footer ? <footer className="sheet-footer">{footer}</footer> : null}
       </section>
     </div>
   );
