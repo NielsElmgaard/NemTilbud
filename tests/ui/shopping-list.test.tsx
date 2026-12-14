@@ -492,18 +492,20 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
 
     render(<App fetchImpl={fetchImpl} />);
 
-    // 1. Add competing REMA 1000 Lurpak alternative Offer (not Netto bestOffer) from unified view
+    // 1. Add competing REMA 1000 Lurpak alternative Offer (not Netto bestOffer) from ProductDetailSheet
     const lurpakHeading = await screen.findByRole("heading", {
       name: "Lurpak Smør",
     });
     const lurpakCard = lurpakHeading.closest("article")!;
-    await user.click(
-      within(lurpakCard).getByRole("button", { name: /1 andet tilbud/i }),
-    );
-    const altList = within(lurpakCard).getByRole("list");
+    await user.click(lurpakCard);
+    const lurpakDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    const altList = within(lurpakDialog).getByRole("list");
     await user.click(
       within(altList).getByRole("button", { name: /tilføj.*indkøbsliste/i }),
     );
+    await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
 
     // 2. Add Merrild coffee (which carries a soft Category Next-Week Warning)
     const merrildCard = screen

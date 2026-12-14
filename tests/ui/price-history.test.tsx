@@ -395,14 +395,34 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
 
     render(<App fetchImpl={stubFetch} />);
 
-    // Cards display Price Verdict badges with +/- delta vs median & neutral insufficient-history state
-    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+    // Default cards show only positive Price Verdict (-23,1%); Over median (+18,2%) and For få prisdata live inside ProductDetailSheet
+    const lurpakCard = (await screen.findByText("Lurpak Smør")).closest("article")!;
     await waitFor(() => {
       expect(offerRequests).toHaveLength(1);
     });
-    expect(screen.getByText(/-23,1%.*median/i)).toBeInTheDocument();
-    expect(screen.getByText(/\+18,2%.*median/i)).toBeInTheDocument();
-    expect(screen.getByText(/For få prisdata/i)).toBeInTheDocument();
+    expect(within(lurpakCard).getByText("Skarpt tilbud")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText(/-23,1%/)).toBeInTheDocument();
+    expect(screen.queryByText(/\+18,2%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/For få prisdata/i)).not.toBeInTheDocument();
+
+    // Inspect Kohberg Rugbrød and Merrild Kaffe detail sheets for full Price Verdicts
+    await user.click(screen.getByText("Kohberg Rugbrød").closest("article")!);
+    const kohbergDialog = await screen.findByRole("dialog", {
+      name: /Kohberg Rugbrød/i,
+    });
+    expect(
+      within(kohbergDialog).getByText(/\+18,2%.*median/i),
+    ).toBeInTheDocument();
+    await user.click(within(kohbergDialog).getByRole("button", { name: "Luk" }));
+
+    await user.click(screen.getByText("Merrild Kaffe").closest("article")!);
+    const merrildDialog = await screen.findByRole("dialog", {
+      name: /Merrild Kaffe/i,
+    });
+    expect(
+      within(merrildDialog).getByText(/For få prisdata/i),
+    ).toBeInTheDocument();
+    await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
 
     // Open Filtre sheet to toggle "Kun gode tilbud", verify its explanatory tooltip, and test Escape behavior
     await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
@@ -579,8 +599,12 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
 
     expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
 
-    // Open Product detail / Price History modal for Lurpak Smør
-    const historyBtn = screen.getByRole("button", {
+    // Open Product detail sheet, then Price History modal for Lurpak Smør
+    await user.click(screen.getByText("Lurpak Smør").closest("article")!);
+    const lurpakDetailDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    const historyBtn = within(lurpakDetailDialog).getByRole("button", {
       name: /Prishistorik for Lurpak Smør/i,
     });
     await user.click(historyBtn);
@@ -612,9 +636,15 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     await user.click(screen.getByRole("button", { name: "Luk" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    // Open modal for Merrild Kaffe (< 3 points) -> shows neutral insufficient-history notice
+    // Open detail sheet then modal for Merrild Kaffe (< 3 points) -> shows neutral insufficient-history notice
+    await user.click(screen.getByText("Merrild Kaffe").closest("article")!);
+    const merrildDetailDialog = await screen.findByRole("dialog", {
+      name: /Merrild Kaffe/i,
+    });
     await user.click(
-      screen.getByRole("button", { name: /Prishistorik for Merrild Kaffe/i }),
+      within(merrildDetailDialog).getByRole("button", {
+        name: /Prishistorik for Merrild Kaffe/i,
+      }),
     );
     const merrildDialog = await screen.findByRole("dialog", {
       name: /Merrild Kaffe/i,
@@ -629,8 +659,14 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict Danish UI seam", () 
     await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
+    await user.click(screen.getByText("Lurpak Smør").closest("article")!);
+    const reopenedLurpakDetail = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
     await user.click(
-      screen.getByRole("button", { name: /Prishistorik for Lurpak Smør/i }),
+      within(reopenedLurpakDetail).getByRole("button", {
+        name: /Prishistorik for Lurpak Smør/i,
+      }),
     );
     const reopenedLurpakDialog = await screen.findByRole("dialog", {
       name: /Lurpak Smør/i,

@@ -1,0 +1,931 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/client/App.js";
+import type {
+  AppSettingsDto,
+  CategoryDto,
+  ChainDto,
+  NextWeekWarningDto,
+  OfferDto,
+  OffersResponse,
+  PriceVerdictDto,
+  ProductOfferGroupDto,
+  ShoppingListEntryDto,
+  ShoppingListResponse,
+  SyncStatusResponse,
+} from "../../src/shared/types.js";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const chainsFixture: ChainDto[] = [
+  {
+    id: "rema-1000",
+    name: "REMA 1000",
+    externalId: "rema-1000",
+    color: "#014693",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+  {
+    id: "netto",
+    name: "Netto",
+    externalId: "netto",
+    color: "#E5B800",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+];
+
+const categoriesFixture: CategoryDto[] = [
+  {
+    id: "smoer-og-blandingsprodukter",
+    name: "Smør & blandingsprodukter",
+    sortOrder: 7,
+  },
+  { id: "kaffe-og-te", name: "Kaffe & te", sortOrder: 11 },
+  { id: "ost", name: "Ost", sortOrder: 8 },
+];
+
+const syncStatusFixture: SyncStatusResponse = {
+  lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+  isStale: false,
+  staleThresholdHours: 24,
+  chains: chainsFixture.map((chain) => ({
+    chainId: chain.id,
+    chainName: chain.name,
+    chainColor: chain.color,
+    lastSyncAt: "2026-11-30T10:00:00.000Z",
+    lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+    lastStatus: "success",
+    lastError: null,
+    circularsCount: 1,
+    offersCount: 4,
+  })),
+};
+
+const settingsFixture: AppSettingsDto = {
+  defaultChainIds: ["rema-1000", "netto"],
+  includeNonFood: false,
+  tripPlanPriorityMode: "max_coverage_then_lowest_total",
+  tripPlanMaxChains: 2,
+  updatedAt: "2026-11-30T10:00:00.000Z",
+};
+
+function makeOffer(overrides: Partial<OfferDto> & Pick<OfferDto, "id" | "title">): OfferDto {
+  return {
+    chainId: "rema-1000",
+    chainName: "REMA 1000",
+    chainColor: "#014693",
+    circularId: "c1",
+    circularLabel: "Uge 49",
+    externalId: overrides.id,
+    description: null,
+    totalPrice: 15,
+    prePrice: null,
+    currency: "DKK",
+    imageUrl: null,
+    validFrom: "2026-11-28T23:00:00.000Z",
+    validTo: "2026-12-05T22:59:59.000Z",
+    isNonFood: false,
+    isUpcoming: false,
+    isExpired: false,
+    productId: "prod:default",
+    productName: overrides.title,
+    brand: null,
+    categoryId: "smoer-og-blandingsprodukter",
+    categoryName: "Smør & blandingsprodukter",
+    unitPriceMin: 60,
+    unitPriceMax: 60,
+    standardUnit: "kg",
+    minBuyQuantity: 1,
+    packSizeDisplay: "250 g",
+    ...overrides,
+  };
+}
+
+const greatVerdict: PriceVerdictDto = {
+  status: "great",
+  standardUnit: "kg",
+  currentUnitPrice: 54,
+  medianUnitPrice: 70,
+  minUnitPrice: 50,
+  maxUnitPrice: 80,
+  deltaAbsolute: -16,
+  deltaPercent: -22.9,
+  dataPointCount: 5,
+  minimumDataPoints: 3,
+};
+
+const goodVerdict: PriceVerdictDto = {
+  status: "good",
+  standardUnit: "kg",
+  currentUnitPrice: 80,
+  medianUnitPrice: 90,
+  minUnitPrice: 75,
+  maxUnitPrice: 100,
+  deltaAbsolute: -10,
+  deltaPercent: -11.1,
+  dataPointCount: 5,
+  minimumDataPoints: 3,
+};
+
+const highVerdict: PriceVerdictDto = {
+  status: "high",
+  standardUnit: "kg",
+  currentUnitPrice: 65,
+  medianUnitPrice: 55,
+  minUnitPrice: 50,
+  maxUnitPrice: 70,
+  deltaAbsolute: 10,
+  deltaPercent: 18.2,
+  dataPointCount: 4,
+  minimumDataPoints: 3,
+};
+
+const productWarning: NextWeekWarningDto = {
+  kind: "product",
+  upcomingOfferId: "netto-lurpak-next",
+  upcomingTitle: "Lurpak Smør",
+  upcomingProductId: "prod:lurpak-smoer",
+  upcomingProductName: "Lurpak Smør",
+  upcomingBrand: "Lurpak",
+  upcomingChainId: "netto",
+  upcomingChainName: "Netto",
+  upcomingChainColor: "#E5B800",
+  upcomingValidFrom: "2026-12-06T00:00:00.000Z",
+  upcomingValidTo: "2026-12-12T23:59:59.000Z",
+  upcomingTotalPrice: 11,
+  upcomingUnitPriceMin: 44,
+  upcomingUnitPriceMax: 44,
+  upcomingStandardUnit: "kg",
+  upcomingPackSizeDisplay: "250 g",
+  upcomingMinBuyQuantity: 1,
+  savingsPerUnit: 10,
+  savingsPercent: 18.5,
+};
+
+const categoryWarning: NextWeekWarningDto = {
+  kind: "category",
+  upcomingOfferId: "netto-kaffe-next",
+  upcomingTitle: "Gevalia Kaffe",
+  upcomingProductId: "prod:gevalia",
+  upcomingProductName: "Gevalia Mellemristet Kaffe",
+  upcomingBrand: "Gevalia",
+  upcomingChainId: "netto",
+  upcomingChainName: "Netto",
+  upcomingChainColor: "#E5B800",
+  upcomingValidFrom: "2026-12-06T00:00:00.000Z",
+  upcomingValidTo: "2026-12-12T23:59:59.000Z",
+  upcomingTotalPrice: 30,
+  upcomingUnitPriceMin: 75,
+  upcomingUnitPriceMax: 75,
+  upcomingStandardUnit: "kg",
+  upcomingPackSizeDisplay: "400 g",
+  upcomingMinBuyQuantity: 1,
+  savingsPerUnit: 10,
+  savingsPercent: 12,
+};
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", () => {
+  it("enforces the 5-data-point Offer card budget, strict signal priority, and + button add without opening details", async () => {
+    const user = userEvent.setup();
+    let shoppingEntries: ShoppingListEntryDto[] = [];
+
+    const lurpakBest = makeOffer({
+      id: "rema-lurpak",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "LURPAK SMØR BLOK 250G",
+      description: "Kun denne uge i REMA 1000",
+      totalPrice: 13.5,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 54,
+      unitPriceMax: 54,
+      packSizeDisplay: "250 g",
+      minBuyQuantity: 2,
+      isUpcoming: true,
+      priceVerdict: greatVerdict,
+      nextWeekWarning: productWarning,
+    });
+    const lurpakAlt = makeOffer({
+      id: "netto-lurpak",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Lurpak Smør",
+      totalPrice: 15,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 60,
+      unitPriceMax: 60,
+      packSizeDisplay: "250 g",
+    });
+
+    const merrildBest = makeOffer({
+      id: "rema-merrild",
+      title: "Merrild Mellemristet Kaffe",
+      totalPrice: 32,
+      productId: "prod:merrild",
+      productName: "Merrild Mellemristet Kaffe",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+      unitPriceMin: 80,
+      unitPriceMax: 80,
+      packSizeDisplay: "400 g",
+      priceVerdict: goodVerdict,
+      nextWeekWarning: categoryWarning,
+    });
+
+    const ostBest = makeOffer({
+      id: "netto-ost",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Danbo Mellemlagret",
+      totalPrice: 39,
+      productId: "prod:danbo",
+      productName: "Danbo Mellemlagret",
+      categoryId: "ost",
+      categoryName: "Ost",
+      unitPriceMin: 65,
+      unitPriceMax: 65,
+      packSizeDisplay: "600 g",
+      priceVerdict: highVerdict,
+      nextWeekWarning: null,
+    });
+
+    const groups: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:lurpak-smoer",
+        productName: "Lurpak Smør",
+        brand: "Lurpak",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        categorySortOrder: 7,
+        bestOffer: lurpakBest,
+        alternativeOffers: [lurpakAlt],
+        offerCount: 2,
+        chainCount: 2,
+        priceVerdict: greatVerdict,
+        nextWeekWarning: productWarning,
+      },
+      {
+        productId: "prod:merrild",
+        productName: "Merrild Mellemristet Kaffe",
+        brand: "Merrild",
+        categoryId: "kaffe-og-te",
+        categoryName: "Kaffe & te",
+        categorySortOrder: 11,
+        bestOffer: merrildBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+        priceVerdict: goodVerdict,
+        nextWeekWarning: categoryWarning,
+      },
+      {
+        productId: "prod:danbo",
+        productName: "Danbo Mellemlagret",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: ostBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+        priceVerdict: highVerdict,
+        nextWeekWarning: null,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+      if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
+      if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+      if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groups.length,
+            totalOffers: 4,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "GET") {
+        return jsonResponse({
+          entries: shoppingEntries,
+          summary: {
+            totalEntries: shoppingEntries.length,
+            uncheckedEntries: shoppingEntries.filter((e) => !e.checked).length,
+            checkedEntries: 0,
+            offerEntries: shoppingEntries.length,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          selectedOfferId: string;
+        };
+        const existing = shoppingEntries.find(
+          (e) => e.selectedOfferId === body.selectedOfferId,
+        );
+        if (existing) {
+          shoppingEntries = shoppingEntries.map((e) =>
+            e.id === existing.id ? { ...e, quantity: e.quantity + 1 } : e,
+          );
+          return jsonResponse(
+            shoppingEntries.find((e) => e.id === existing.id),
+            200,
+          );
+        }
+        const created: ShoppingListEntryDto = {
+          id: 1,
+          kind: "offer",
+          label: lurpakBest.productName ?? lurpakBest.title,
+          quantity: 1,
+          checked: false,
+          selectedOfferId: body.selectedOfferId,
+          productId: lurpakBest.productId,
+          productName: lurpakBest.productName,
+          brand: lurpakBest.brand,
+          categoryId: lurpakBest.categoryId,
+          categoryName: lurpakBest.categoryName,
+          selectedOffer: lurpakBest,
+          nextWeekWarning: productWarning,
+          createdAt: "2026-11-30T10:05:00.000Z",
+          updatedAt: "2026-11-30T10:05:00.000Z",
+        };
+        shoppingEntries = [created];
+        return jsonResponse(created, 201);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    // 1. Lurpak card: Product-level warning wins over "Skarpt tilbud" verdict; metadata shows chain, pack size, multibuy, +1 kæde; hides raw title, description, Kommende
+    const lurpakCard = (
+      await screen.findByRole("heading", { name: "Lurpak Smør" })
+    ).closest("article")!;
+    expect(within(lurpakCard).getByText("REMA 1000")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText("250 g")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText("Min. 2 stk.")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText(/\+1 kæde/i)).toBeInTheDocument();
+    expect(within(lurpakCard).getByText("13,50 kr.")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText("54,00 kr/kg")).toBeInTheDocument();
+    expect(
+      within(lurpakCard).getByText("Vent · billigere snart"),
+    ).toBeInTheDocument();
+
+    expect(within(lurpakCard).queryByText(/Skarpt tilbud/i)).toBeNull();
+    expect(within(lurpakCard).queryByText("LURPAK SMØR BLOK 250G")).toBeNull();
+    expect(within(lurpakCard).queryByText(/Kun denne uge/i)).toBeNull();
+    expect(within(lurpakCard).queryByText("Kommende")).toBeNull();
+
+    // 2. Merrild card: no product warning, so positive Price Verdict ("Godt tilbud" -11,1%) wins; category warning hidden from card
+    const merrildCard = screen
+      .getByRole("heading", { name: "Merrild Mellemristet Kaffe" })
+      .closest("article")!;
+    expect(within(merrildCard).getByText(/Godt tilbud/i)).toBeInTheDocument();
+    expect(within(merrildCard).getByText(/-11,1%/)).toBeInTheDocument();
+    expect(
+      within(merrildCard).queryByText(/Billigere i kategorien/i),
+    ).toBeNull();
+
+    // 3. Danbo card: "Over median" verdict is hidden on default card
+    const danboCard = screen
+      .getByRole("heading", { name: "Danbo Mellemlagret" })
+      .closest("article")!;
+    expect(within(danboCard).queryByText(/Over median/i)).toBeNull();
+    expect(within(danboCard).queryByText(/\+18,2%/)).toBeNull();
+
+    // 4. Clicking + button adds to Shopping List without opening the detail dialog
+    const addBtn = within(lurpakCard).getByRole("button", {
+      name: /tilføj lurpak smør til indkøbsliste/i,
+    });
+    await user.click(addBtn);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      const updatedAddBtn = within(lurpakCard).getByRole("button", {
+        name: /på indkøbslisten \(1\)/i,
+      });
+      expect(updatedAddBtn).toHaveTextContent("1");
+    });
+  });
+
+  it("opens ProductDetailSheet on card tap with full disclosures, expanded Next-Week Warnings, alternative Offers, and Escape/backdrop dismissal", async () => {
+    const user = userEvent.setup();
+    const addedOfferIds: string[] = [];
+
+    const insufficientVerdict: PriceVerdictDto = {
+      status: "insufficient_history",
+      standardUnit: "kg",
+      currentUnitPrice: 80,
+      medianUnitPrice: null,
+      minUnitPrice: null,
+      maxUnitPrice: null,
+      deltaAbsolute: null,
+      deltaPercent: null,
+      dataPointCount: 2,
+      minimumDataPoints: 3,
+    };
+
+    const lurpakBest = makeOffer({
+      id: "rema-lurpak",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "LURPAK SMØR BLOK 250G",
+      description: "Kun denne uge i REMA 1000",
+      imageUrl: "https://example.com/lurpak.jpg",
+      totalPrice: 13.5,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 54,
+      unitPriceMax: 54,
+      packSizeDisplay: "250 g",
+      minBuyQuantity: 2,
+      priceVerdict: greatVerdict,
+      nextWeekWarning: productWarning,
+    });
+    const lurpakAlt = makeOffer({
+      id: "netto-lurpak",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Lurpak Smør",
+      totalPrice: 15,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 60,
+      unitPriceMax: 60,
+      packSizeDisplay: "250 g",
+    });
+
+    const merrildBest = makeOffer({
+      id: "rema-merrild",
+      title: "Merrild Mellemristet Kaffe",
+      totalPrice: 32,
+      productId: "prod:merrild",
+      productName: "Merrild Mellemristet Kaffe",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+      unitPriceMin: 80,
+      unitPriceMax: 80,
+      packSizeDisplay: "400 g",
+      priceVerdict: insufficientVerdict,
+      nextWeekWarning: categoryWarning,
+    });
+
+    const unlinkedBest = makeOffer({
+      id: "rema-unlinked",
+      title: "Løst Tilbud",
+      totalPrice: 19,
+      productId: null,
+      productName: null,
+      categoryId: "ost",
+      categoryName: "Ost",
+      unitPriceMin: null,
+      unitPriceMax: null,
+      standardUnit: null,
+      packSizeDisplay: null,
+    });
+
+    const groups: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:lurpak-smoer",
+        productName: "Lurpak Smør",
+        brand: "Lurpak",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        categorySortOrder: 7,
+        bestOffer: lurpakBest,
+        alternativeOffers: [lurpakAlt],
+        offerCount: 2,
+        chainCount: 2,
+        priceVerdict: greatVerdict,
+        nextWeekWarning: productWarning,
+      },
+      {
+        productId: "prod:merrild",
+        productName: "Merrild Mellemristet Kaffe",
+        brand: "Merrild",
+        categoryId: "kaffe-og-te",
+        categoryName: "Kaffe & te",
+        categorySortOrder: 11,
+        bestOffer: merrildBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+        priceVerdict: insufficientVerdict,
+        nextWeekWarning: categoryWarning,
+      },
+      {
+        productId: "offer:rema-unlinked",
+        productName: "Løst Tilbud",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: unlinkedBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+      if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
+      if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+      if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groups.length,
+            totalOffers: 4,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "GET") {
+        return jsonResponse({
+          entries: [],
+          summary: {
+            totalEntries: 0,
+            uncheckedEntries: 0,
+            checkedEntries: 0,
+            offerEntries: 0,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          selectedOfferId: string;
+        };
+        addedOfferIds.push(body.selectedOfferId);
+        return jsonResponse(
+          {
+            id: addedOfferIds.length,
+            kind: "offer",
+            label: "Tilbud",
+            quantity: 1,
+            checked: false,
+            selectedOfferId: body.selectedOfferId,
+            productId: null,
+            productName: null,
+            brand: null,
+            categoryId: null,
+            categoryName: null,
+            selectedOffer: null,
+            nextWeekWarning: null,
+            createdAt: "2026-11-30T10:05:00.000Z",
+            updatedAt: "2026-11-30T10:05:00.000Z",
+          } satisfies ShoppingListEntryDto,
+          201,
+        );
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    const lurpakCard = (
+      await screen.findByRole("heading", { name: "Lurpak Smør" })
+    ).closest("article")!;
+    await user.click(lurpakCard);
+
+    const dialog = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
+    expect(
+      within(dialog).getByText("Smør & blandingsprodukter"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("LURPAK SMØR BLOK 250G")).toBeInTheDocument();
+    expect(within(dialog).getByText("Kun denne uge i REMA 1000")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Skarpt tilbud/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/-22,9% vs\. median/i)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Samme vare kommer billigere:/i),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("44,00 kr/kg")).toBeInTheDocument();
+    expect(within(dialog).getByText("60,00 kr/kg")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: /Prishistorik/i }),
+    ).toBeInTheDocument();
+
+    // Add alternative offer from inside detail sheet
+    const altList = within(dialog).getByRole("list");
+    await user.click(
+      within(altList).getByRole("button", { name: /tilføj til indkøbsliste/i }),
+    );
+    await waitFor(() => {
+      expect(addedOfferIds).toContain("netto-lurpak");
+    });
+
+    // Escape closes detail sheet
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Reopen and close via backdrop click
+    await user.click(lurpakCard);
+    const reopened = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
+    await user.click(reopened.parentElement!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Merrild shows expanded category warning and insufficient-history explanation
+    const merrildCard = screen
+      .getByRole("heading", { name: "Merrild Mellemristet Kaffe" })
+      .closest("article")!;
+    await user.click(merrildCard);
+    const merrildDialog = await screen.findByRole("dialog", {
+      name: /Merrild Mellemristet Kaffe/i,
+    });
+    expect(
+      within(merrildDialog).getByText(
+        /Billigere alternativ i kategorien: Gevalia Mellemristet Kaffe/i,
+      ),
+    ).toBeInTheDocument();
+    expect(within(merrildDialog).getByText("75,00 kr/kg")).toBeInTheDocument();
+    expect(
+      within(merrildDialog).getByText(/For få prisdata/i),
+    ).toBeInTheDocument();
+    expect(
+      within(merrildDialog).getByText(/\(2\/3 mdr\.-data\)/i),
+    ).toBeInTheDocument();
+    await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
+
+    // Unlinked offer:* group hides Prishistorik
+    const unlinkedCard = screen
+      .getByRole("heading", { name: "Løst Tilbud" })
+      .closest("article")!;
+    await user.click(unlinkedCard);
+    const unlinkedDialog = await screen.findByRole("dialog", {
+      name: /Løst Tilbud/i,
+    });
+    expect(
+      within(unlinkedDialog).queryByRole("button", { name: /Prishistorik/i }),
+    ).toBeNull();
+  });
+
+  it("exposes Ret match (with lazy /api/products and Tilbage navigation) and Sammensmelt (with sticky merge banner and detail suppression) via the header overflow menu", async () => {
+    const user = userEvent.setup();
+    const productRequests: string[] = [];
+
+    const havreBest = makeOffer({
+      id: "rema-havre",
+      title: "Økologisk Havredrik Barista",
+      totalPrice: 12,
+      productId: "prod:havredrik",
+      productName: "Økologisk Havredrik Barista",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+    });
+    const oatlyBest = makeOffer({
+      id: "netto-oatly",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Oatly iKaffe",
+      totalPrice: 15,
+      productId: "prod:oatly",
+      productName: "Oatly iKaffe",
+      categoryId: "kaffe-og-te",
+      categoryName: "Kaffe & te",
+    });
+    const unlinkedBest = makeOffer({
+      id: "rema-unlinked",
+      title: "Løst Tilbud",
+      totalPrice: 19,
+      productId: null,
+      productName: null,
+      categoryId: "ost",
+      categoryName: "Ost",
+    });
+
+    const groups: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:havredrik",
+        productName: "Økologisk Havredrik Barista",
+        brand: null,
+        categoryId: "kaffe-og-te",
+        categoryName: "Kaffe & te",
+        categorySortOrder: 11,
+        bestOffer: havreBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+      {
+        productId: "prod:oatly",
+        productName: "Oatly iKaffe",
+        brand: "Oatly",
+        categoryId: "kaffe-og-te",
+        categoryName: "Kaffe & te",
+        categorySortOrder: 11,
+        bestOffer: oatlyBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+      {
+        productId: "offer:rema-unlinked",
+        productName: "Løst Tilbud",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: unlinkedBest,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+
+      if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+      if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
+      if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+      if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/shopping-list") {
+        return jsonResponse({
+          entries: [],
+          summary: {
+            totalEntries: 0,
+            uncheckedEntries: 0,
+            checkedEntries: 0,
+            offerEntries: 0,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      if (url.pathname === "/api/products") {
+        productRequests.push(url.pathname);
+        return jsonResponse({
+          products: [
+            {
+              id: "prod:havredrik",
+              name: "Økologisk Havredrik Barista",
+              brand: null,
+              categoryId: "kaffe-og-te",
+              categoryName: "Kaffe & te",
+              standardUnit: "kg",
+            },
+            {
+              id: "prod:oatly",
+              name: "Oatly iKaffe",
+              brand: "Oatly",
+              categoryId: "kaffe-og-te",
+              categoryName: "Kaffe & te",
+              standardUnit: "kg",
+            },
+            {
+              id: "prod:arla",
+              name: "Arla Barista",
+              brand: "Arla",
+              categoryId: "kaffe-og-te",
+              categoryName: "Kaffe & te",
+              standardUnit: "kg",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groups.length,
+            totalOffers: groups.length,
+          },
+        } satisfies OffersResponse);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    const havreCard = (
+      await screen.findByRole("heading", { name: "Økologisk Havredrik Barista" })
+    ).closest("article")!;
+    expect(productRequests).toHaveLength(0);
+
+    // Open detail sheet -> overflow menu -> Ret match lazily fetches /api/products
+    await user.click(havreCard);
+    const dialog = await screen.findByRole("dialog", {
+      name: /Økologisk Havredrik Barista/i,
+    });
+    expect(productRequests).toHaveLength(0);
+
+    const overflowBtn = within(dialog).getByRole("button", {
+      name: /flere handlinger/i,
+    });
+    await user.click(overflowBtn);
+    const menu = within(dialog).getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Sammensmelt" })).toBeInTheDocument();
+    await user.click(within(menu).getByRole("menuitem", { name: "Ret match" }));
+
+    await waitFor(() => {
+      expect(productRequests).toHaveLength(1);
+    });
+    const targetSelect = within(dialog).getByLabelText("Flyt tilbud til produkt");
+    expect(
+      await within(targetSelect).findByRole("option", { name: /Arla Barista/ }),
+    ).toBeInTheDocument();
+
+    // Tilbage returns to Tilbud details view inside the same sheet
+    await user.click(within(dialog).getByRole("button", { name: /tilbage/i }));
+    expect(
+      within(dialog).queryByLabelText("Flyt tilbud til produkt"),
+    ).toBeNull();
+    expect(
+      within(dialog).getByRole("button", { name: /tilføj til indkøbsliste/i }),
+    ).toBeInTheDocument();
+
+    // Choose Sammensmelt -> closes sheet, shows sticky merge banner, marks source selected, replaces + on canonical candidates
+    await user.click(
+      within(dialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(dialog).getByRole("menuitem", { name: "Sammensmelt" }),
+    );
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const mergeBanner = screen.getByRole("status");
+    expect(mergeBanner).toHaveTextContent(
+      /Sammensmelt "Økologisk Havredrik Barista" med…/i,
+    );
+    expect(havreCard).toHaveAttribute("aria-current", "true");
+    expect(within(havreCard).getByText("Valgt")).toBeInTheDocument();
+
+    const oatlyCard = screen
+      .getByRole("heading", { name: "Oatly iKaffe" })
+      .closest("article")!;
+    expect(
+      within(oatlyCard).getByRole("button", { name: "Sammensmelt" }),
+    ).toBeInTheDocument();
+
+    const unlinkedCard = screen
+      .getByRole("heading", { name: "Løst Tilbud" })
+      .closest("article")!;
+    expect(
+      within(unlinkedCard).queryByRole("button", { name: "Sammensmelt" }),
+    ).toBeNull();
+
+    // Tapping candidate card body during merge mode does NOT open detail sheet
+    await user.click(within(oatlyCard).getByText("15 kr."));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Cancel merge mode restores normal + buttons and allows opening detail sheet on unlinked card
+    await user.click(within(mergeBanner).getByRole("button", { name: "Annuller" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    await user.click(unlinkedCard);
+    const unlinkedDialog2 = await screen.findByRole("dialog", {
+      name: /Løst Tilbud/i,
+    });
+    await user.click(
+      within(unlinkedDialog2).getByRole("button", { name: /flere handlinger/i }),
+    );
+    const unlinkedMenu = within(unlinkedDialog2).getByRole("menu");
+    expect(
+      within(unlinkedMenu).getByRole("menuitem", { name: "Ret match" }),
+    ).toBeInTheDocument();
+    expect(
+      within(unlinkedMenu).queryByRole("menuitem", { name: "Sammensmelt" }),
+    ).toBeNull();
+  });
+});

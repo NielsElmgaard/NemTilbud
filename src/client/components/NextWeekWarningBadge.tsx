@@ -9,10 +9,14 @@ import {
 
 export interface NextWeekWarningBadgeProps {
   warning: NextWeekWarningDto;
+  defaultExpanded?: boolean;
 }
 
-export function NextWeekWarningBadge({ warning }: NextWeekWarningBadgeProps) {
-  const [isOpen, setIsOpen] = useState(false);
+export function NextWeekWarningBadge({
+  warning,
+  defaultExpanded = false,
+}: NextWeekWarningBadgeProps) {
+  const [isOpen, setIsOpen] = useState(defaultExpanded);
 
   const isProductWarning = warning.kind === "product";
   const startDate = formatDanishDate(warning.upcomingValidFrom);
