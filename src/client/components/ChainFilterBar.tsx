@@ -7,9 +7,15 @@ export interface ChainFilterBarProps {
   defaultChainIds: readonly string[];
   onToggleChain: (chainId: string) => void;
   onResetToDefaults: () => void;
+  showResetButton?: boolean;
+  variant?: "inline" | "sheet";
 }
 
-function sameChainSet(a: readonly string[], b: readonly string[]): boolean {
+/** Compare two Chain ID lists as unordered sets. */
+export function sameChainSet(
+  a: readonly string[],
+  b: readonly string[],
+): boolean {
   if (a.length !== b.length) {
     return false;
   }
@@ -23,6 +29,8 @@ export const ChainFilterBar = memo(function ChainFilterBar({
   defaultChainIds,
   onToggleChain,
   onResetToDefaults,
+  showResetButton = true,
+  variant = "inline",
 }: ChainFilterBarProps) {
   if (chains.length === 0) {
     return null;
@@ -33,7 +41,15 @@ export const ChainFilterBar = memo(function ChainFilterBar({
     defaultChainIds.length > 0 && !sameChainSet(activeChainIds, defaultChainIds);
 
   return (
-    <div className="chain-filter-bar" role="group" aria-label="Vælg aktive kæder">
+    <div
+      className={
+        variant === "sheet"
+          ? "chain-filter-bar chain-filter-bar--sheet"
+          : "chain-filter-bar"
+      }
+      role="group"
+      aria-label="Vælg aktive kæder"
+    >
       <span className="chain-filter-label">Kæder:</span>
       <div className="chain-chips">
         {chains.map((chain) => {
@@ -56,7 +72,7 @@ export const ChainFilterBar = memo(function ChainFilterBar({
           );
         })}
       </div>
-      {differsFromDefault ? (
+      {showResetButton && differsFromDefault ? (
         <button
           type="button"
           className="link-button"

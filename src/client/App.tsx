@@ -964,6 +964,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             categories={categories}
             defaultChainIds={defaultChainIds}
             activeChainIds={activeChainIds}
+            defaultIncludeNonFood={defaultIncludeNonFood}
             includeNonFood={includeNonFood}
             allProducts={allProducts}
             shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
