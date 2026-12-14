@@ -365,21 +365,30 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     expect(screen.getByText("Oatly iKaffe")).toBeInTheDocument();
     expect(screen.getByText("Gårdens Specialitet")).toBeInTheDocument();
 
-    // 1. 1-click Product merge: click "Sammensmelt" on Havredrik card, then "Sammensmelt her" on Oatly card
+    // 1. 1-click Product merge: open Havredrik detail sheet -> ... -> Sammensmelt, then Sammensmelt on Oatly card
     const havredrikCard = screen
       .getByText("Økologisk Havredrik Barista")
       .closest("article")!;
+    await user.click(havredrikCard);
+    const havredrikDialog = await screen.findByRole("dialog", {
+      name: /Økologisk Havredrik Barista/i,
+    });
     await user.click(
-      within(havredrikCard).getByRole("button", { name: "Sammensmelt" }),
+      within(havredrikDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(havredrikDialog).getByRole("menuitem", { name: "Sammensmelt" }),
     );
 
-    expect(
-      screen.getByText(/Vælg et produkt at sammensmelte/i),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Sammensmelt "Økologisk Havredrik Barista" med…/i,
+    );
+    expect(havredrikCard).toHaveAttribute("aria-current", "true");
 
     const oatlyCard = screen.getByText("Oatly iKaffe").closest("article")!;
     await user.click(
-      within(oatlyCard).getByRole("button", { name: "Sammensmelt her" }),
+      within(oatlyCard).getByRole("button", { name: "Sammensmelt" }),
     );
 
     await waitFor(() => {
@@ -391,29 +400,34 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
       ]);
     });
 
-    // Collapsed immediately into Oatly iKaffe with 1 alternative offer
+    // Collapsed immediately into Oatly iKaffe with +1 kæde metadata
     await waitFor(() => {
       expect(
         screen.queryByRole("heading", { name: "Økologisk Havredrik Barista" }),
       ).not.toBeInTheDocument();
     });
-    expect(
-      screen.getByRole("button", { name: /Vis 1 andet tilbud/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/\+1 kæde/i)).toBeInTheDocument();
 
-    // 2. Category reassignment on Gårdens Specialitet
+    // 2. Category reassignment on Gårdens Specialitet via detail sheet -> ... -> Ret match
     const specialCard = screen
       .getByText("Gårdens Specialitet")
       .closest("article")!;
+    await user.click(specialCard);
+    const specialDialog = await screen.findByRole("dialog", {
+      name: /Gårdens Specialitet/i,
+    });
     await user.click(
-      within(specialCard).getByRole("button", { name: "Ret match" }),
+      within(specialDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(specialDialog).getByRole("menuitem", { name: "Ret match" }),
     );
     await user.selectOptions(
-      within(specialCard).getByLabelText("Ny kategori"),
+      within(specialDialog).getByLabelText("Ny kategori"),
       "ost",
     );
     await user.click(
-      within(specialCard).getByRole("button", { name: "Gem kategori" }),
+      within(specialDialog).getByRole("button", { name: "Gem kategori" }),
     );
 
     await waitFor(() => {
@@ -426,18 +440,17 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     });
 
     await waitFor(() => {
-      const updatedCard = screen
-        .getByText("Gårdens Specialitet")
-        .closest("article")!;
-      expect(within(updatedCard).getByText("Ost")).toBeInTheDocument();
+      expect(within(specialDialog).getByText("Ost")).toBeInTheDocument();
     });
+    await user.click(within(specialDialog).getByRole("button", { name: "Luk" }));
 
-    // 3. Open "Aliasregler" management view, verify both rules appear, and delete one
-    await user.click(screen.getByRole("button", { name: "Aliasregler" }));
+    // 3. Open "Aliasregler" tab inside Settings, verify both rules appear, and delete one
+    await user.click(screen.getByRole("button", { name: "Indstillinger" }));
 
-    const dialog = await screen.findByRole("dialog", { name: "Aliasregler" });
+    const dialog = await screen.findByRole("dialog", { name: "Indstillinger" });
+    await user.click(within(dialog).getByRole("tab", { name: "Aliasregler" }));
     expect(
-      within(dialog).getByText("Økologisk Havredrik Barista"),
+      await within(dialog).findByText("Økologisk Havredrik Barista"),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("Oatly iKaffe")).toBeInTheDocument();
     expect(within(dialog).getByText("Gårdens Specialitet")).toBeInTheDocument();
@@ -588,15 +601,22 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     expect(await screen.findByText("Mejeriet Guldblok")).toBeInTheDocument();
 
     const guldblokCard = screen.getByText("Mejeriet Guldblok").closest("article")!;
+    await user.click(guldblokCard);
+    const guldblokDialog = await screen.findByRole("dialog", {
+      name: /Mejeriet Guldblok/i,
+    });
     await user.click(
-      within(guldblokCard).getByRole("button", { name: "Ret match" }),
+      within(guldblokDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(guldblokDialog).getByRole("menuitem", { name: "Ret match" }),
     );
     await user.selectOptions(
-      within(guldblokCard).getByLabelText("Flyt tilbud til produkt"),
+      within(guldblokDialog).getByLabelText("Flyt tilbud til produkt"),
       "prod:lurpak-smoer",
     );
     await user.click(
-      within(guldblokCard).getByRole("button", { name: "Flyt tilbud" }),
+      within(guldblokDialog).getByRole("button", { name: "Flyt tilbud" }),
     );
 
     await waitFor(() => {
@@ -609,9 +629,7 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     });
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: /Vis 1 andet tilbud/i }),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/\+1 kæde/i)).toBeInTheDocument();
     });
   });
 
@@ -716,13 +734,20 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     expect(await screen.findByText("Gårdens Specialitet")).toBeInTheDocument();
 
     const card = screen.getByText("Gårdens Specialitet").closest("article")!;
-    await user.click(within(card).getByRole("button", { name: "Ret match" }));
+    await user.click(card);
+    const dialog = await screen.findByRole("dialog", {
+      name: /Gårdens Specialitet/i,
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(within(dialog).getByRole("menuitem", { name: "Ret match" }));
     await user.selectOptions(
-      within(card).getByLabelText("Gælder for"),
+      within(dialog).getByLabelText("Gælder for"),
       "offer",
     );
-    await user.selectOptions(within(card).getByLabelText("Ny kategori"), "ost");
-    await user.click(within(card).getByRole("button", { name: "Gem kategori" }));
+    await user.selectOptions(within(dialog).getByLabelText("Ny kategori"), "ost");
+    await user.click(within(dialog).getByRole("button", { name: "Gem kategori" }));
 
     await waitFor(() => {
       expect(reassignPayloads).toEqual([
@@ -734,10 +759,7 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     });
 
     await waitFor(() => {
-      const updatedCard = screen
-        .getByText("Gårdens Specialitet")
-        .closest("article")!;
-      expect(within(updatedCard).getByText("Ost")).toBeInTheDocument();
+      expect(within(dialog).getByText("Ost")).toBeInTheDocument();
     });
   });
 
@@ -839,11 +861,17 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     expect(await screen.findByText("Løst Tilbud")).toBeInTheDocument();
 
     const card = screen.getByText("Løst Tilbud").closest("article")!;
-    expect(within(card).queryByRole("button", { name: "Sammensmelt" })).not.toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "Ret match" }));
-    expect(within(card).queryByLabelText("Gælder for")).not.toBeInTheDocument();
-    await user.selectOptions(within(card).getByLabelText("Ny kategori"), "ost");
-    await user.click(within(card).getByRole("button", { name: "Gem kategori" }));
+    await user.click(card);
+    const dialog = await screen.findByRole("dialog", { name: /Løst Tilbud/i });
+    await user.click(
+      within(dialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    const menu = within(dialog).getByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Sammensmelt" })).not.toBeInTheDocument();
+    await user.click(within(menu).getByRole("menuitem", { name: "Ret match" }));
+    expect(within(dialog).queryByLabelText("Gælder for")).not.toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText("Ny kategori"), "ost");
+    await user.click(within(dialog).getByRole("button", { name: "Gem kategori" }));
 
     await waitFor(() => {
       expect(reassignPayloads).toEqual([
@@ -969,14 +997,24 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     // Initial load must NOT request GET /api/products
     expect(productRequests).toHaveLength(0);
 
-    // Open Alias Rule correction controls on Oatly card -> triggers GET /api/products once
+    // Open detail sheet then Ret match on Oatly card -> triggers GET /api/products once
     const oatlyCard = screen.getByText("Oatly iKaffe").closest("article")!;
-    await user.click(within(oatlyCard).getByRole("button", { name: "Ret match" }));
+    await user.click(oatlyCard);
+    const oatlyDialog = await screen.findByRole("dialog", {
+      name: /Oatly iKaffe/i,
+    });
+    expect(productRequests).toHaveLength(0);
+    await user.click(
+      within(oatlyDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(oatlyDialog).getByRole("menuitem", { name: "Ret match" }),
+    );
 
     await waitFor(() => {
       expect(productRequests).toHaveLength(1);
     });
-    const targetSelect = within(oatlyCard).getByLabelText("Flyt tilbud til produkt");
+    const targetSelect = within(oatlyDialog).getByLabelText("Flyt tilbud til produkt");
     expect(
       await within(targetSelect).findByRole("option", {
         name: /Arla Letmælk/,
@@ -984,11 +1022,20 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     ).toBeInTheDocument();
 
     // Close and open correction controls on another card -> served from cache (still 1 request)
-    await user.click(within(oatlyCard).getByRole("button", { name: "Luk ret match" }));
+    await user.click(within(oatlyDialog).getByRole("button", { name: "Luk" }));
     const havreCard = screen.getByText("Havredrik Barista").closest("article")!;
-    await user.click(within(havreCard).getByRole("button", { name: "Ret match" }));
+    await user.click(havreCard);
+    const havreDialog = await screen.findByRole("dialog", {
+      name: /Havredrik Barista/i,
+    });
+    await user.click(
+      within(havreDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(havreDialog).getByRole("menuitem", { name: "Ret match" }),
+    );
 
-    const havreTargetSelect = within(havreCard).getByLabelText("Flyt tilbud til produkt");
+    const havreTargetSelect = within(havreDialog).getByLabelText("Flyt tilbud til produkt");
     expect(
       within(havreTargetSelect).getByRole("option", { name: /Arla Letmælk/ }),
     ).toBeInTheDocument();
@@ -1088,29 +1135,26 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
     ).not.toBeInTheDocument();
 
     const milkCard = screen.getByText("Økologisk Sødmælk").closest("article")!;
-    const cheeseCard = screen
-      .getByText("Danbo Mellemlagret")
-      .closest("article")!;
 
-    const milkToggle = within(milkCard).getByRole("button", {
-      name: "Ret match",
+    // Open detail sheet and Ret match on milkCard
+    await user.click(milkCard);
+    const milkDialog = await screen.findByRole("dialog", {
+      name: /Økologisk Sødmælk/i,
     });
-    const cheeseToggle = within(cheeseCard).getByRole("button", {
-      name: "Ret match",
-    });
-    expect(milkToggle).toHaveAttribute("aria-expanded", "false");
-    expect(cheeseToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(milkDialog).queryByLabelText("Ny kategori")).not.toBeInTheDocument();
 
-    // Open corrections only on milkCard
-    await user.click(milkToggle);
-    expect(milkToggle).toHaveAttribute("aria-expanded", "true");
-    expect(cheeseToggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(
+      within(milkDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(milkDialog).getByRole("menuitem", { name: "Ret match" }),
+    );
 
-    // Correction editor mounted only inside milkCard, excluding self from target products
-    expect(within(milkCard).getByLabelText("Ny kategori")).toHaveValue(
+    // Correction editor mounted inside milkDialog, excluding self from target products
+    expect(within(milkDialog).getByLabelText("Ny kategori")).toHaveValue(
       "maelk-og-mejeri",
     );
-    const targetProductSelect = within(milkCard).getByLabelText(
+    const targetProductSelect = within(milkDialog).getByLabelText(
       "Flyt tilbud til produkt",
     );
     expect(
@@ -1123,46 +1167,45 @@ describe("Alias Rules Danish UI seam (Ticket #6)", () => {
         name: /Danbo Mellemlagret/,
       }),
     ).toBeInTheDocument();
-    expect(
-      within(cheeseCard).queryByLabelText("Ny kategori"),
-    ).not.toBeInTheDocument();
 
-    // Modify category without saving, then close -> unmounts cleanly
+    // Modify category without saving, then go back -> unmounts cleanly
     await user.selectOptions(
-      within(milkCard).getByLabelText("Ny kategori"),
+      within(milkDialog).getByLabelText("Ny kategori"),
       "ost",
     );
     await user.click(
-      within(milkCard).getByRole("button", { name: "Luk ret match" }),
+      within(milkDialog).getByRole("button", { name: /tilbage/i }),
     );
     expect(
-      within(milkCard).queryByLabelText("Ny kategori"),
+      within(milkDialog).queryByLabelText("Ny kategori"),
     ).not.toBeInTheDocument();
-    expect(
-      within(milkCard).getByRole("button", { name: "Ret match" }),
-    ).toHaveAttribute("aria-expanded", "false");
 
-    // Reopening starts fresh at the card's current category
+    // Reopening starts fresh at the product's current category
     await user.click(
-      within(milkCard).getByRole("button", { name: "Ret match" }),
+      within(milkDialog).getByRole("button", { name: /flere handlinger/i }),
     );
-    expect(within(milkCard).getByLabelText("Ny kategori")).toHaveValue(
+    await user.click(
+      within(milkDialog).getByRole("menuitem", { name: "Ret match" }),
+    );
+    expect(within(milkDialog).getByLabelText("Ny kategori")).toHaveValue(
       "maelk-og-mejeri",
     );
 
-    // Starting and cancelling a merge closes the correction editor cleanly
+    // Returning back and starting + cancelling a merge closes the sheet cleanly
     await user.click(
-      within(milkCard).getByRole("button", { name: "Sammensmelt" }),
+      within(milkDialog).getByRole("button", { name: /tilbage/i }),
     );
-    expect(
-      within(milkCard).queryByLabelText("Ny kategori"),
-    ).not.toBeInTheDocument();
-    await user.click(within(milkCard).getByRole("button", { name: "Annuller" }));
-    expect(
-      within(milkCard).queryByLabelText("Ny kategori"),
-    ).not.toBeInTheDocument();
-    expect(
-      within(milkCard).getByRole("button", { name: "Ret match" }),
-    ).toHaveAttribute("aria-expanded", "false");
+    await user.click(
+      within(milkDialog).getByRole("button", { name: /flere handlinger/i }),
+    );
+    await user.click(
+      within(milkDialog).getByRole("menuitem", { name: "Sammensmelt" }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const mergeBanner = screen.getByRole("status");
+    await user.click(
+      within(mergeBanner).getByRole("button", { name: "Annuller" }),
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 });

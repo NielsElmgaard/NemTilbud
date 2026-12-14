@@ -1,0 +1,627 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  CategoryDto,
+  OfferDto,
+  ProductOfferGroupDto,
+} from "../../shared/types.js";
+import {
+  formatDanishPrice,
+  formatShortDate,
+  formatUnitPrice,
+  formatValidityWindow,
+  getChainBadgeStyle,
+} from "../format.js";
+import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
+import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
+import {
+  OfferCorrectionControls,
+  type TargetProductOption,
+} from "./OfferCorrectionControls.js";
+import { PriceHistoryChart } from "./PriceHistoryChart.js";
+import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
+import { SheetModal } from "./SheetModal.js";
+
+const EMPTY_CATEGORIES: readonly CategoryDto[] = [];
+const EMPTY_TARGET_PRODUCTS: readonly TargetProductOption[] = [];
+const defaultFetch: typeof fetch = (input, init) =>
+  globalThis.fetch(input, init);
+
+export interface ProductDetailSheetProps {
+  group: ProductOfferGroupDto;
+  fetcher?: typeof fetch;
+  shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
+  addingOfferId?: string | null;
+  onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
+  categories?: readonly CategoryDto[];
+  availableTargetProducts?: readonly TargetProductOption[];
+  isCorrectionSubmitting?: boolean;
+  onStartMerge?: (source: { productId: string; productName: string }) => void;
+  onReassignCategory?: (
+    productId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
+  onReassignOfferCategory?: (
+    offerId: string,
+    targetCategoryId: string,
+  ) => Promise<void>;
+  onReassignOfferToProduct?: (
+    offerId: string,
+    targetProductId: string,
+  ) => Promise<void>;
+  onOpenCorrectionControls?: () => void;
+  onClose: () => void;
+}
+
+/**
+ * Single-layer Product detail SheetModal displaying Tilbud details, lazy-loaded
+ * Prishistorik tab for canonical Products, and an overflow menu for Ret match
+ * (in-sheet sub-view) and Sammensmelt.
+ */
+function ProductHistoryPanel({
+  productId,
+  fetcher,
+  id,
+  labelledBy,
+}: {
+  productId: string;
+  fetcher: typeof fetch;
+  id?: string;
+  labelledBy?: string;
+}) {
+  const historyQuery = useProductHistoryQuery(fetcher, productId, true);
+  const history = historyQuery.data ?? null;
+  const isLoading = historyQuery.isPending;
+  const error =
+    historyQuery.error instanceof Error
+      ? historyQuery.error.message
+      : historyQuery.error
+        ? "Kunne ikke indlæse prishistorik."
+        : null;
+
+  const medianText = history?.summary
+    ? (formatUnitPrice(
+        history.summary.medianUnitPrice,
+        history.summary.medianUnitPrice,
+        history.summary.standardUnit,
+      ) ?? "—")
+    : "—";
+  const minText = history?.summary
+    ? (formatUnitPrice(
+        history.summary.minUnitPrice,
+        history.summary.minUnitPrice,
+        history.summary.standardUnit,
+      ) ?? "—")
+    : "—";
+  const maxText = history?.summary
+    ? (formatUnitPrice(
+        history.summary.maxUnitPrice,
+        history.summary.maxUnitPrice,
+        history.summary.standardUnit,
+      ) ?? "—")
+    : "—";
+
+  if (isLoading) {
+    return (
+      <div
+        id={id}
+        role="tabpanel"
+        aria-labelledby={labelledBy}
+        className="history-loading"
+      >
+        Henter prishistorik...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        id={id}
+        role="tabpanel"
+        aria-labelledby={labelledBy}
+        className="detail-sheet-history"
+      >
+        <div role="alert" className="alert-banner">
+          {error}
+        </div>
+      </div>
+    );
+  }
+
+  if (!history) {
+    return null;
+  }
+
+  return (
+    <div
+      id={id}
+      role="tabpanel"
+      aria-labelledby={labelledBy}
+      className="detail-sheet-history"
+    >
+      {!history.summary.hasSufficientHistory ? (
+        <div className="history-neutral-notice">
+          Neutral prisvurdering: Kun {history.summary.dataPointCount}{" "}
+          {history.summary.dataPointCount === 1 ? "måling" : "målinger"} de
+          seneste 12 mdr. — kræver mindst {history.summary.minimumDataPoints}{" "}
+          målinger for en fuld prisvurdering.
+        </div>
+      ) : null}
+
+      <div className="history-stats-grid">
+        <div className="history-stat-card">
+          <span className="history-stat-label">12 mdr. median</span>
+          <strong className="history-stat-value">{medianText}</strong>
+        </div>
+        <div className="history-stat-card is-low">
+          <span className="history-stat-label">Laveste (12 mdr.)</span>
+          <strong className="history-stat-value">{minText}</strong>
+        </div>
+        <div className="history-stat-card is-high">
+          <span className="history-stat-label">Højeste (12 mdr.)</span>
+          <strong className="history-stat-value">{maxText}</strong>
+        </div>
+      </div>
+
+      <PriceHistoryChart points={history.points} summary={history.summary} />
+
+      {history.points.length > 0 ? (
+        <div className="history-points-section">
+          <h3 className="history-points-heading">
+            Historiske tilbud ({history.points.length})
+          </h3>
+          <ul className="history-points-list">
+            {[...history.points].reverse().map((point) => (
+              <li
+                key={point.offerId}
+                className={`history-point-row${!point.withinRolling12Months ? " is-outside-12m" : ""}`}
+              >
+                <span
+                  className="chain-badge chain-badge-sm"
+                  style={getChainBadgeStyle(point.chainColor)}
+                >
+                  {point.chainName}
+                </span>
+                <span className="history-point-date">
+                  {formatShortDate(point.validFrom)}
+                </span>
+                <span className="history-point-pack">
+                  {point.packSizeDisplay ?? ""}
+                </span>
+                <span className="history-point-total">
+                  {formatDanishPrice(point.totalPrice)}
+                </span>
+                <strong className="history-point-unit">
+                  {formatUnitPrice(
+                    point.unitPriceMin,
+                    point.unitPriceMax,
+                    point.standardUnit,
+                  )}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ProductDetailSheet({
+  group,
+  fetcher,
+  shoppingListQuantitiesByOfferId,
+  addingOfferId = null,
+  onAddOfferToShoppingList,
+  categories,
+  availableTargetProducts,
+  isCorrectionSubmitting = false,
+  onStartMerge,
+  onReassignCategory,
+  onReassignOfferCategory,
+  onReassignOfferToProduct,
+  onOpenCorrectionControls,
+  onClose,
+}: ProductDetailSheetProps) {
+  const [subView, setSubView] = useState<"details" | "correction">("details");
+  const [activeTab, setActiveTab] = useState<"offers" | "history">("offers");
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const safeIdSuffix = group.productId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const offersTabId = `detail-tab-offers-${safeIdSuffix}`;
+  const historyTabId = `detail-tab-history-${safeIdSuffix}`;
+  const offersPanelId = `detail-panel-offers-${safeIdSuffix}`;
+  const historyPanelId = `detail-panel-history-${safeIdSuffix}`;
+
+  const resolvedFetcher = fetcher ?? defaultFetch;
+  const { bestOffer, alternativeOffers } = group;
+  const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
+  const nextWeekWarning =
+    group.nextWeekWarning ?? bestOffer.nextWeekWarning ?? null;
+  const hasCanonicalProduct =
+    Boolean(group.productId) && !group.productId.startsWith("offer:");
+  const resolvedTab = hasCanonicalProduct ? activeTab : "offers";
+
+  const resolvedCategories = categories ?? EMPTY_CATEGORIES;
+  const targetProducts = availableTargetProducts ?? EMPTY_TARGET_PRODUCTS;
+  const hasOtherTargetProducts = targetProducts.some(
+    (p) => p.productId !== group.productId,
+  );
+  const canOpenCorrectionEditor =
+    Boolean(onReassignCategory && onReassignOfferToProduct) &&
+    ((resolvedCategories.length > 0 &&
+      (hasCanonicalProduct || Boolean(onReassignOfferCategory))) ||
+      hasOtherTargetProducts);
+  const canStartMerge = Boolean(onStartMerge) && hasCanonicalProduct;
+  const hasOverflowActions = canOpenCorrectionEditor || canStartMerge;
+
+  useEffect(() => {
+    if (!isMenuOpen) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        menuWrapRef.current &&
+        !menuWrapRef.current.contains(event.target as Node)
+      ) {
+        setIsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        // Dismiss only the open overflow menu on Escape so SheetModal stays open.
+        event.stopImmediatePropagation();
+        setIsMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [isMenuOpen]);
+
+  const formattedUnitPrice = formatUnitPrice(
+    bestOffer.unitPriceMin,
+    bestOffer.unitPriceMax,
+    bestOffer.standardUnit,
+  );
+  const showRawTitle =
+    bestOffer.title.trim().toLowerCase() !==
+    group.productName.trim().toLowerCase();
+
+  const bestOfferQty = shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
+  const isAddingBestOffer = addingOfferId === bestOffer.id;
+
+  const handleOpenCorrection = useCallback(() => {
+    setIsMenuOpen(false);
+    onOpenCorrectionControls?.();
+    setSubView("correction");
+  }, [onOpenCorrectionControls]);
+
+  const handleStartMerge = useCallback(() => {
+    setIsMenuOpen(false);
+    onStartMerge?.({
+      productId: group.productId,
+      productName: group.productName,
+    });
+  }, [group.productId, group.productName, onStartMerge]);
+
+  const handleBackToDetails = useCallback(() => {
+    setSubView("details");
+  }, []);
+
+  const subtitleContent = (
+    <span className="detail-sheet-subtitle-row">
+      <span className="category-pill">{group.categoryName}</span>
+      {bestOffer.isNonFood ? (
+        <span className="nonfood-badge">Nonfood</span>
+      ) : null}
+      {bestOffer.isUpcoming ? (
+        <span className="upcoming-badge">Kommende</span>
+      ) : null}
+    </span>
+  );
+
+  const headerActions =
+    subView === "correction" ? (
+      <button
+        type="button"
+        className="sheet-back-button"
+        onClick={handleBackToDetails}
+        disabled={isCorrectionSubmitting}
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+        <span>Tilbage</span>
+      </button>
+    ) : hasOverflowActions ? (
+      <div className="detail-sheet-menu-wrap" ref={menuWrapRef}>
+        <button
+          type="button"
+          className="sheet-overflow-button"
+          aria-label="Flere handlinger"
+          aria-haspopup="menu"
+          aria-expanded={isMenuOpen}
+          disabled={isCorrectionSubmitting}
+          onClick={() => setIsMenuOpen((prev) => !prev)}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <circle cx="5" cy="12" r="1.75" />
+            <circle cx="12" cy="12" r="1.75" />
+            <circle cx="19" cy="12" r="1.75" />
+          </svg>
+        </button>
+        {isMenuOpen ? (
+          <div className="sheet-overflow-menu" role="menu">
+            {canOpenCorrectionEditor ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-overflow-item"
+                onClick={handleOpenCorrection}
+              >
+                Ret match
+              </button>
+            ) : null}
+            {canStartMerge ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-overflow-item"
+                onClick={handleStartMerge}
+              >
+                Sammensmelt
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    ) : null;
+
+  return (
+    <SheetModal
+      title={group.productName}
+      subtitle={subtitleContent}
+      headerActions={headerActions}
+      onClose={onClose}
+      className="product-detail-sheet"
+    >
+      {subView === "correction" ? (
+        <div className="detail-sheet-correction-view">
+          <OfferCorrectionControls
+            group={group}
+            categories={resolvedCategories}
+            availableTargetProducts={targetProducts}
+            isSubmitting={isCorrectionSubmitting}
+            onReassignCategory={onReassignCategory!}
+            onReassignOfferCategory={onReassignOfferCategory}
+            onReassignOfferToProduct={onReassignOfferToProduct!}
+            onClose={handleBackToDetails}
+          />
+        </div>
+      ) : (
+        <>
+          {hasCanonicalProduct ? (
+            <div
+              className="sheet-tabs"
+              role="tablist"
+              aria-label="Produktvisninger"
+            >
+              <button
+                id={offersTabId}
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === "offers"}
+                aria-controls={offersPanelId}
+                className={`sheet-tab ${resolvedTab === "offers" ? "is-active" : ""}`}
+                onClick={() => setActiveTab("offers")}
+              >
+                Tilbud
+              </button>
+              <button
+                id={historyTabId}
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === "history"}
+                aria-controls={historyPanelId}
+                className={`sheet-tab ${resolvedTab === "history" ? "is-active" : ""}`}
+                onClick={() => setActiveTab("history")}
+              >
+                Prishistorik
+              </button>
+            </div>
+          ) : null}
+
+          {resolvedTab === "history" ? (
+            <ProductHistoryPanel
+              id={historyPanelId}
+              labelledBy={historyTabId}
+              productId={group.productId}
+              fetcher={resolvedFetcher}
+            />
+          ) : (
+            <div
+              id={hasCanonicalProduct ? offersPanelId : undefined}
+              role={hasCanonicalProduct ? "tabpanel" : undefined}
+              aria-labelledby={hasCanonicalProduct ? offersTabId : undefined}
+              className="detail-sheet-content"
+            >
+          {bestOffer.imageUrl ? (
+            <div className="detail-sheet-image-wrap">
+              <img
+                className="detail-sheet-image"
+                src={bestOffer.imageUrl}
+                alt={bestOffer.title}
+              />
+            </div>
+          ) : null}
+
+          {showRawTitle || bestOffer.description ? (
+            <div className="detail-sheet-copy">
+              {showRawTitle ? (
+                <p className="detail-sheet-raw-title">{bestOffer.title}</p>
+              ) : null}
+              {bestOffer.description ? (
+                <p className="detail-sheet-description">
+                  {bestOffer.description}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <section className="detail-sheet-best-offer">
+            <div className="detail-sheet-offer-top">
+              <div className="detail-sheet-badges">
+                <span
+                  className="chain-badge"
+                  style={getChainBadgeStyle(bestOffer.chainColor)}
+                >
+                  {bestOffer.chainName}
+                </span>
+                {bestOffer.packSizeDisplay ? (
+                  <span className="pack-size">{bestOffer.packSizeDisplay}</span>
+                ) : null}
+                {bestOffer.minBuyQuantity > 1 ? (
+                  <span className="multibuy-badge">
+                    Min. {bestOffer.minBuyQuantity} stk.
+                  </span>
+                ) : null}
+              </div>
+              <span className="offer-validity">
+                {formatValidityWindow(bestOffer.validFrom, bestOffer.validTo)}
+              </span>
+            </div>
+
+            <div className="detail-sheet-pricing">
+              <span className="detail-sheet-price">
+                {formatDanishPrice(bestOffer.totalPrice)}
+              </span>
+              {formattedUnitPrice ? (
+                <span className="unit-price-pill">{formattedUnitPrice}</span>
+              ) : null}
+            </div>
+
+            {priceVerdict ? <PriceVerdictBadge verdict={priceVerdict} /> : null}
+
+            <div className="detail-sheet-primary-actions">
+              {onAddOfferToShoppingList ? (
+                <button
+                  type="button"
+                  className={`add-to-list-button${
+                    bestOfferQty > 0 ? " is-on-list" : ""
+                  }`}
+                  disabled={isAddingBestOffer}
+                  onClick={() => void onAddOfferToShoppingList(bestOffer)}
+                >
+                  {isAddingBestOffer
+                    ? "Tilføjer..."
+                    : bestOfferQty > 0
+                      ? `På indkøbslisten (${bestOfferQty}) · +1`
+                      : "Tilføj til indkøbsliste"}
+                </button>
+              ) : null}
+            </div>
+          </section>
+
+          {nextWeekWarning ? (
+            <NextWeekWarningBadge warning={nextWeekWarning} defaultExpanded />
+          ) : null}
+
+          {alternativeOffers.length > 0 ? (
+            <section className="detail-sheet-alternatives">
+              <h3 className="detail-sheet-section-title">
+                Andre tilbud ({alternativeOffers.length})
+              </h3>
+              <ul className="alternatives-list">
+                {alternativeOffers.map((alt) => {
+                  const altUnitPrice = formatUnitPrice(
+                    alt.unitPriceMin,
+                    alt.unitPriceMax,
+                    alt.standardUnit,
+                  );
+                  const altExistingQty =
+                    shoppingListQuantitiesByOfferId?.get(alt.id) ?? 0;
+                  const altIsAdding = addingOfferId === alt.id;
+                  return (
+                    <li key={alt.id} className="alternative-item">
+                      <div className="alternative-top">
+                        <span
+                          className="chain-badge chain-badge-sm"
+                          style={getChainBadgeStyle(alt.chainColor)}
+                        >
+                          {alt.chainName}
+                        </span>
+                        <span className="alternative-price">
+                          {formatDanishPrice(alt.totalPrice)}
+                        </span>
+                      </div>
+                      <div className="alternative-details">
+                        {altUnitPrice ? (
+                          <span className="alternative-unit-price">
+                            {altUnitPrice}
+                          </span>
+                        ) : null}
+                        {alt.packSizeDisplay ? (
+                          <span className="alternative-pack">
+                            {alt.packSizeDisplay}
+                          </span>
+                        ) : null}
+                        {alt.minBuyQuantity > 1 ? (
+                          <span className="multibuy-badge multibuy-badge-sm">
+                            Min. {alt.minBuyQuantity} stk.
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="alternative-footer">
+                        <span className="alternative-validity">
+                          {formatValidityWindow(alt.validFrom, alt.validTo)}
+                        </span>
+                        {onAddOfferToShoppingList ? (
+                          <button
+                            type="button"
+                            className={`add-to-list-button add-to-list-button-sm${
+                              altExistingQty > 0 ? " is-on-list" : ""
+                            }`}
+                            disabled={altIsAdding}
+                            onClick={() => void onAddOfferToShoppingList(alt)}
+                          >
+                            {altIsAdding
+                              ? "Tilføjer..."
+                              : altExistingQty > 0
+                                ? `På liste (${altExistingQty}) · +1`
+                                : "Tilføj til indkøbsliste"}
+                          </button>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
+            </div>
+          )}
+        </>
+      )}
+    </SheetModal>
+  );
+}

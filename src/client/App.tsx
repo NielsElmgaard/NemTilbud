@@ -20,22 +20,18 @@ import type {
   UpdateWatchRequest,
   WatchDto,
 } from "../shared/types.js";
-import { AliasRulesModal } from "./components/AliasRulesModal.js";
 import {
   OffersView,
   type OffersViewFilterState,
 } from "./components/OffersView.js";
-import { ProductHistoryModal } from "./components/ProductHistoryModal.js";
-import { SettingsModal } from "./components/SettingsModal.js";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
-import { SyncStatusPanel } from "./components/SyncStatusPanel.js";
 import { TripPlanView } from "./components/TripPlanView.js";
 import {
   WatchesPanel,
   type WatchProductOption,
 } from "./components/WatchesPanel.js";
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
-import { formatSyncTimestamp } from "./format.js";
 import { buildMergedProductOptions } from "./product-options.js";
 import { createAppQueryClient } from "./query-client.js";
 import {
@@ -130,11 +126,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [hasOpenedCorrectionControls, setHasOpenedCorrectionControls] =
     useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [historyTarget, setHistoryTarget] = useState<{
-    productId: string;
-    productName: string;
-  } | null>(null);
-  const [isAliasRulesOpen, setIsAliasRulesOpen] = useState<boolean>(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("defaults");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasInitializedSettingsRef = useRef(false);
@@ -281,7 +273,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const watchMatchesQuery = useWatchMatchesQuery(fetcher, isBootstrapped);
   const aliasRulesQuery = useAliasRulesQuery(
     fetcher,
-    isBootstrapped && isAliasRulesOpen,
+    isBootstrapped && isSettingsOpen && settingsTab === "alias-rules",
   );
   const tripPlanQuery = useTripPlanQuery(
     fetcher,
@@ -559,10 +551,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     return map;
   }, [shoppingList.entries]);
 
-  const handleToggleAliasRules = () => {
-    setIsAliasRulesOpen((prev) => !prev);
-  };
-
   const handleConfirmMerge = useCallback(
     (sourceProductId: string, targetProductId: string): Promise<boolean> =>
       runWithErrorBanner(async () => {
@@ -616,13 +604,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     }, "Kunne ikke slette aliasregel.");
   };
 
-  const handleOpenHistory = useCallback(
-    (productId: string, productName: string) => {
-      setHistoryTarget({ productId, productName });
-    },
-    [],
-  );
-
   const handleOpenCorrectionControls = useCallback(() => {
     setHasOpenedCorrectionControls(true);
   }, []);
@@ -664,7 +645,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const queryError =
     syncStatusQuery.error ??
     tripPlanQuery.error ??
-    (isAliasRulesOpen ? aliasRulesQuery.error : null);
+    (isSettingsOpen && settingsTab === "alias-rules"
+      ? aliasRulesQuery.error
+      : null);
 
   const displayedError =
     errorMessage ??
@@ -672,135 +655,238 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
       ? extractErrorMessage(queryError, "Kunne ikke indlæse tilbud.")
       : null);
 
+  const hasAnyChainSyncError = Boolean(
+    syncStatus?.chains.some((chain) => chain.lastStatus === "error"),
+  );
+
+  const failingActiveChains = useMemo(() => {
+    if (!syncStatus) {
+      return [];
+    }
+    const activeSet = activeChainIds === null ? null : new Set(activeChainIds);
+    return syncStatus.chains.filter(
+      (chain) =>
+        chain.lastStatus === "error" &&
+        (activeSet === null || activeSet.has(chain.chainId)),
+    );
+  }, [syncStatus, activeChainIds]);
+
+  const syncBannerMessage =
+    failingActiveChains.length === 0
+      ? null
+      : failingActiveChains.length === 1
+        ? `Kunne ikke hente tilbud fra ${failingActiveChains[0]!.chainName}.`
+        : `Kunne ikke hente tilbud fra ${failingActiveChains.length} kæder.`;
+
+  const bannerMessage = displayedError ?? syncBannerMessage;
+
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
+        <div className="app-header-bar">
           <h1 className="brand-title">NemTilbud</h1>
-          <p className="brand-subtitle">
-            Samlet oversigt over ugens dagligvaretilbud
-          </p>
-        </div>
 
-        <div className="header-actions">
-          <span className="sync-meta">
-            Senest opdateret:{" "}
-            <strong>
-              {formatSyncTimestamp(syncStatus?.lastSuccessfulSyncAt ?? null)}
-            </strong>
-          </span>
-          {chains.length > 0 ? (
-            <>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={handleToggleAliasRules}
+          <nav className="app-tabs" role="tablist" aria-label="Hovednavigation">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "offers"}
+              className={`app-tab ${activeTab === "offers" ? "is-active" : ""}`}
+              onClick={() => setActiveTab("offers")}
+            >
+              <svg
+                className="app-tab-icon"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                Aliasregler
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setIsSettingsOpen((prev) => !prev)}
+                <path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                <line x1="7" y1="7" x2="7.01" y2="7" />
+              </svg>
+              <span>Tilbud</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "watch-matches"}
+              className={`app-tab ${
+                activeTab === "watch-matches" ? "is-active" : ""
+              }`}
+              onClick={() => setActiveTab("watch-matches")}
+            >
+              <svg
+                className="app-tab-icon"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                Indstillinger
-              </button>
-            </>
-          ) : null}
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              <span>Nye fund</span>
+              {watchMatches.unreadCount > 0 ? (
+                <span className="app-tab-badge app-tab-badge--unread">
+                  {watchMatches.unreadCount}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "shopping-list"}
+              className={`app-tab ${
+                activeTab === "shopping-list" ? "is-active" : ""
+              }`}
+              onClick={() => setActiveTab("shopping-list")}
+            >
+              <svg
+                className="app-tab-icon"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="8" y1="6" x2="21" y2="6" />
+                <line x1="8" y1="12" x2="21" y2="12" />
+                <line x1="8" y1="18" x2="21" y2="18" />
+                <line x1="3" y1="6" x2="3.01" y2="6" />
+                <line x1="3" y1="12" x2="3.01" y2="12" />
+                <line x1="3" y1="18" x2="3.01" y2="18" />
+              </svg>
+              <span>Indkøbsliste</span>
+              {shoppingList.summary.uncheckedEntries > 0 ? (
+                <span className="app-tab-badge">
+                  {shoppingList.summary.uncheckedEntries}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "trip-plan"}
+              className={`app-tab ${activeTab === "trip-plan" ? "is-active" : ""}`}
+              onClick={() => setActiveTab("trip-plan")}
+            >
+              <svg
+                className="app-tab-icon"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+                <line x1="9" y1="3" x2="9" y2="18" />
+                <line x1="15" y1="6" x2="15" y2="21" />
+              </svg>
+              <span>Indkøbsplan</span>
+            </button>
+          </nav>
+
           <button
             type="button"
-            className="refresh-button"
-            onClick={() => void handleManualRefresh()}
-            disabled={isSyncing}
+            className="header-settings-button"
+            aria-label="Indstillinger"
+            onClick={() => {
+              if (isSettingsOpen) {
+                setIsSettingsOpen(false);
+              } else {
+                setSettingsTab("defaults");
+                setIsSettingsOpen(true);
+              }
+            }}
           >
-            {isSyncing ? "Opdaterer..." : "Opdater tilbud"}
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+            {hasAnyChainSyncError ? (
+              <span className="settings-error-dot" aria-hidden="true" />
+            ) : null}
           </button>
         </div>
       </header>
 
-      {displayedError ? (
-        <div role="alert" className="alert-banner">
-          {displayedError}
+      {bannerMessage ? (
+        <div role="alert" className="alert-banner alert-banner--compact">
+          <span className="alert-banner-message">{bannerMessage}</span>
+          <div className="alert-banner-actions">
+            {syncStatus ? (
+              <button
+                type="button"
+                className="alert-banner-action"
+                onClick={() => {
+                  setSettingsTab("sync-status");
+                  setIsSettingsOpen(true);
+                }}
+              >
+                Se status
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="alert-banner-action alert-banner-action--primary"
+              onClick={() => void handleManualRefresh()}
+              disabled={isSyncing}
+            >
+              {isSyncing ? "Opdaterer..." : "Prøv igen"}
+            </button>
+          </div>
         </div>
       ) : null}
 
-      {isSettingsOpen && chains.length > 0 ? (
+      {isSettingsOpen ? (
         <SettingsModal
+          activeTab={settingsTab}
+          onTabChange={setSettingsTab}
           chains={chains}
           defaultChainIds={defaultChainIds}
           defaultIncludeNonFood={defaultIncludeNonFood}
           defaultTripPlanPriorityMode={defaultTripPlanPriorityMode}
           defaultTripPlanMaxChains={defaultTripPlanMaxChains}
           isSaving={isSavingSettings}
+          syncStatus={syncStatus}
+          isSyncing={isSyncing}
+          onManualRefresh={handleManualRefresh}
+          aliasRules={aliasRules}
+          isLoadingAliasRules={isLoadingAliasRules}
+          deletingRuleId={deletingRuleId}
+          onDeleteAliasRule={handleDeleteAliasRule}
           onSave={handleSaveSettings}
           onClose={() => setIsSettingsOpen(false)}
         />
       ) : null}
-
-      {isAliasRulesOpen ? (
-        <AliasRulesModal
-          rules={aliasRules}
-          isLoading={isLoadingAliasRules}
-          deletingRuleId={deletingRuleId}
-          onDeleteRule={handleDeleteAliasRule}
-          onClose={() => setIsAliasRulesOpen(false)}
-        />
-      ) : null}
-
-      {syncStatus ? <SyncStatusPanel syncStatus={syncStatus} /> : null}
-
-      <nav className="app-tabs" role="tablist" aria-label="Hovednavigation">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "offers"}
-          className={`app-tab ${activeTab === "offers" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("offers")}
-        >
-          Tilbud
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "watch-matches"}
-          className={`app-tab ${
-            activeTab === "watch-matches" ? "is-active" : ""
-          }`}
-          onClick={() => setActiveTab("watch-matches")}
-        >
-          <span>Nye fund</span>
-          {watchMatches.unreadCount > 0 ? (
-            <span className="app-tab-badge app-tab-badge--unread">
-              {watchMatches.unreadCount}
-            </span>
-          ) : null}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "shopping-list"}
-          className={`app-tab ${
-            activeTab === "shopping-list" ? "is-active" : ""
-          }`}
-          onClick={() => setActiveTab("shopping-list")}
-        >
-          <span>Indkøbsliste</span>
-          {shoppingList.summary.uncheckedEntries > 0 ? (
-            <span className="app-tab-badge">
-              {shoppingList.summary.uncheckedEntries}
-            </span>
-          ) : null}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "trip-plan"}
-          className={`app-tab ${activeTab === "trip-plan" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("trip-plan")}
-        >
-          Indkøbsplan
-        </button>
-      </nav>
 
       <main>
         {activeTab === "watch-matches" ? (
@@ -866,18 +952,18 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
             categories={categories}
             defaultChainIds={defaultChainIds}
             activeChainIds={activeChainIds}
+            defaultIncludeNonFood={defaultIncludeNonFood}
             includeNonFood={includeNonFood}
             allProducts={allProducts}
             shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
             addingOfferId={addingOfferId}
             isCorrectionSubmitting={isCorrectionSubmitting}
-            hasGlobalError={Boolean(displayedError)}
+            hasGlobalError={Boolean(bannerMessage)}
             persistedStateRef={offersFilterStateRef}
             onToggleChain={handleToggleChain}
             onResetChains={handleResetChains}
             onIncludeNonFoodChange={setIncludeNonFood}
             onAddOfferToShoppingList={handleAddOfferToShoppingList}
-            onOpenHistory={handleOpenHistory}
             onConfirmMerge={handleConfirmMerge}
             onReassignCategory={handleReassignCategory}
             onReassignOfferCategory={handleReassignOfferCategory}
@@ -886,15 +972,6 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           />
         )}
       </main>
-
-      {historyTarget ? (
-        <ProductHistoryModal
-          productId={historyTarget.productId}
-          productName={historyTarget.productName}
-          fetcher={fetcher}
-          onClose={() => setHistoryTarget(null)}
-        />
-      ) : null}
     </div>
   );
 }

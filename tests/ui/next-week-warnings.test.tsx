@@ -329,42 +329,59 @@ describe("NemTilbud Ticket #5 Next-Week Warnings UI", () => {
     const oatsCard = oatsHeading.closest("article");
     expect(oatsCard).not.toBeNull();
 
-    // 1. Exact-Product warning badge is strong and distinct
-    const productWarningBtn = within(lurpakCard!).getByRole("button", {
+    // 1. Exact-Product warning signal appears on default card; full details open in ProductDetailSheet
+    expect(
+      within(lurpakCard!).getByText("Vent · billigere snart"),
+    ).toBeInTheDocument();
+    await user.click(lurpakCard!);
+    const lurpakDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    const productWarningBtn = within(lurpakDialog).getByRole("button", {
       name: /vent.*billigere/i,
     });
     expect(productWarningBtn).toHaveAttribute("data-warning-kind", "product");
-    expect(productWarningBtn).toHaveAttribute("aria-expanded", "false");
-
-    // Inspecting reveals upcoming Chain, start date, and Unit Price
-    await user.click(productWarningBtn);
     expect(productWarningBtn).toHaveAttribute("aria-expanded", "true");
-    expect(within(lurpakCard!).getByText("Netto")).toBeInTheDocument();
-    expect(within(lurpakCard!).getByText(/fra 6\. dec\./i)).toBeInTheDocument();
-    expect(within(lurpakCard!).getByText(/44,00 kr\/kg/i)).toBeInTheDocument();
+    expect(within(lurpakDialog).getByText("Netto")).toBeInTheDocument();
+    expect(
+      within(lurpakDialog).getByText(/fra 6\. dec\./i),
+    ).toBeInTheDocument();
+    expect(
+      within(lurpakDialog).getByText(/44,00 kr\/kg/i),
+    ).toBeInTheDocument();
+    await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
 
-    // 2. Category hint badge is softer and visually distinct from exact-Product warning
-    const categoryWarningBtn = within(merrildCard!).getByRole("button", {
+    // 2. Category hint is hidden from default card and expanded inside ProductDetailSheet
+    expect(within(merrildCard!).queryByText(/billigere/i)).toBeNull();
+    await user.click(merrildCard!);
+    const merrildDialog = await screen.findByRole("dialog", {
+      name: /Merrild Mellemristet Kaffe/i,
+    });
+    const categoryWarningBtn = within(merrildDialog).getByRole("button", {
       name: /billigere i kategorien/i,
     });
     expect(categoryWarningBtn).toHaveAttribute("data-warning-kind", "category");
-    expect(categoryWarningBtn).toHaveAttribute("aria-expanded", "false");
-
-    // Inspecting reveals substitute product, upcoming Chain, start date, and Unit Price
-    await user.click(categoryWarningBtn);
     expect(categoryWarningBtn).toHaveAttribute("aria-expanded", "true");
     expect(
-      within(merrildCard!).getByText(/Gevalia Mellemristet Kaffe/i),
+      within(merrildDialog).getByText(/Gevalia Mellemristet Kaffe/i),
     ).toBeInTheDocument();
-    expect(within(merrildCard!).getByText("Lidl")).toBeInTheDocument();
+    expect(within(merrildDialog).getByText("Lidl")).toBeInTheDocument();
     expect(
-      within(merrildCard!).getByText(/fra 3\. dec\./i),
+      within(merrildDialog).getByText(/fra 3\. dec\./i),
     ).toBeInTheDocument();
-    expect(within(merrildCard!).getByText(/75,00 kr\/kg/i)).toBeInTheDocument();
+    expect(
+      within(merrildDialog).getByText(/75,00 kr\/kg/i),
+    ).toBeInTheDocument();
+    await user.click(within(merrildDialog).getByRole("button", { name: "Luk" }));
 
-    // 3. Offer without Next-Week Warning renders no warning trigger
+    // 3. Offer without Next-Week Warning renders no warning on card or in detail sheet
+    expect(within(oatsCard!).queryByText(/billigere/i)).toBeNull();
+    await user.click(oatsCard!);
+    const oatsDialog = await screen.findByRole("dialog", {
+      name: /OTA Solgryn Havregryn/i,
+    });
     expect(
-      within(oatsCard!).queryByRole("button", {
+      within(oatsDialog).queryByRole("button", {
         name: /billigere/i,
       }),
     ).toBeNull();

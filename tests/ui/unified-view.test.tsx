@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -15,9 +15,33 @@ import type {
   SyncStatusResponse,
 } from "../../src/shared/types.js";
 
+const originalMatchMedia = window.matchMedia;
+
+function setDesktopMatchMedia(isDesktop: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("min-width: 1024px") ? isDesktop : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: originalMatchMedia,
+  });
 });
 
 const chainsFixture: ChainDto[] = [
@@ -347,25 +371,25 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     expect(screen.getByText("Diverse julepynt")).toBeInTheDocument();
     expect(screen.getByText("25 kr.")).toBeInTheDocument();
 
-    // Alternative REMA 1000 offer is hidden until expanded
+    // Alternative REMA 1000 offer is hidden behind +1 kæde until tapping card to open ProductDetailSheet
+    expect(screen.getByText(/\+1 kæde/i)).toBeInTheDocument();
     expect(screen.queryByText("60,00 kr/kg")).not.toBeInTheDocument();
 
-    // Expand competing Chains section
-    const expandBtn = screen.getByRole("button", { name: /1 andet tilbud/i });
-    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
-    await user.click(expandBtn);
+    await user.click(screen.getByText("Lurpak Smør").closest("article")!);
+    const detailDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    expect(within(detailDialog).getByText("60,00 kr/kg")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("200 g")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("12 kr.")).toBeInTheDocument();
 
-    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("60,00 kr/kg")).toBeInTheDocument();
-    expect(screen.getByText("200 g")).toBeInTheDocument();
-    expect(screen.getByText("12 kr.")).toBeInTheDocument();
-
-    // Collapse back
-    await user.click(expandBtn);
+    // Close detail sheet
+    await user.click(within(detailDialog).getByRole("button", { name: "Luk" }));
     expect(screen.queryByText("60,00 kr/kg")).not.toBeInTheDocument();
   });
 
   it("toggles Chains temporarily via quick chips without overwriting saved defaults, and persists defaults via Settings", async () => {
+    setDesktopMatchMedia(true);
     const user = userEvent.setup();
     let settings: AppSettingsDto = {
       defaultChainIds: ["rema-1000", "netto", "lidl"],
@@ -449,6 +473,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
   });
 
   it("fetches initial Offers and Shopping List once, caches window switches, and applies category, search, and sort controls client-side without extra requests", async () => {
+    setDesktopMatchMedia(true);
     const user = userEvent.setup();
     const settings: AppSettingsDto = {
       defaultChainIds: ["rema-1000", "netto", "lidl"],
@@ -550,7 +575,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
       expect(screen.getByText("60,00 kr/kg")).toBeInTheDocument();
     });
     expect(screen.getByText("Avocado")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /andet tilbud/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\+1 kæde/i)).not.toBeInTheDocument();
     expect(offerRequests).toHaveLength(countAfterInit);
     expect(shoppingListRequests).toHaveLength(1);
 
@@ -586,6 +611,7 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
   });
 
   it("recalculates narrowed group Price Verdict and Next-Week Warning, refetches on includeNonFood change, and isolates cache per App mount", async () => {
+    setDesktopMatchMedia(true);
     const user = userEvent.setup();
     const settings: AppSettingsDto = {
       defaultChainIds: ["rema-1000", "netto", "lidl"],
@@ -694,21 +720,33 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
 
     const { unmount } = render(<App fetchImpl={stubFetchA} />);
 
-    // Initially Netto is bestOffer: shows -22,9% verdict and no Next-Week Warning
-    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
-    expect(screen.getByText(/-22,9%.*median/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Vent – billigere snart/i)).not.toBeInTheDocument();
+    // Initially Netto is bestOffer: card shows Skarpt tilbud (-22,9%) and no Next-Week Warning
+    const lurpakCard = (await screen.findByText("Lurpak Smør")).closest("article")!;
+    expect(within(lurpakCard).getByText("Skarpt tilbud")).toBeInTheDocument();
+    expect(within(lurpakCard).getByText(/-22,9%/)).toBeInTheDocument();
+    expect(screen.queryByText(/Vent · billigere snart/i)).not.toBeInTheDocument();
 
     // Searching "rema" narrows to REMA 1000 offer -> group verdict & Next-Week Warning recalculate with zero requests
     const searchInput = screen.getByLabelText("Søg i tilbud");
     await user.type(searchInput, "rema");
     await waitFor(() => {
-      expect(screen.getByText(/\+11,1%.*median/i)).toBeInTheDocument();
-      expect(screen.getByText(/Vent – billigere snart/i)).toBeInTheDocument();
+      expect(within(lurpakCard).queryByText("Skarpt tilbud")).not.toBeInTheDocument();
+      expect(within(lurpakCard).getByText(/Vent · billigere snart/i)).toBeInTheDocument();
     });
-    await user.click(screen.getByRole("button", { name: /Vent – billigere snart/i }));
-    expect(screen.getByText(/Samme vare kommer billigere:/i)).toBeInTheDocument();
-    expect(screen.getByText("48,00 kr/kg")).toBeInTheDocument();
+    // High verdict (+11,1% vs. median) is deferred to detail sheet; expanded warning details also live there
+    expect(screen.queryByText(/\+11,1%/)).not.toBeInTheDocument();
+    await user.click(screen.getByText("Lurpak Smør").closest("article")!);
+    const lurpakDialog = await screen.findByRole("dialog", {
+      name: /Lurpak Smør/i,
+    });
+    expect(
+      within(lurpakDialog).getByText(/\+11,1%.*median/i),
+    ).toBeInTheDocument();
+    expect(
+      within(lurpakDialog).getByText(/Samme vare kommer billigere:/i),
+    ).toBeInTheDocument();
+    expect(within(lurpakDialog).getByText("48,00 kr/kg")).toBeInTheDocument();
+    await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
     expect(offerRequestsA).toHaveLength(1);
 
     // Toggling includeNonFood triggers a fresh GET /api/offers with includeNonFood=true
@@ -895,13 +933,17 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     expect(screen.getAllByRole("article")).toHaveLength(24);
     expect(screen.queryByLabelText("Ny kategori")).not.toBeInTheDocument();
 
-    // Expand an alternative offer, open & close Settings modal -> expanded card state stays intact
-    await user.click(screen.getByRole("button", { name: /Vis 1 andet tilbud/i }));
-    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+    // Open ProductDetailSheet for Bulk Vare 01 to inspect alternative offer, close, then open & close Settings modal
+    await user.click(screen.getByText("Bulk Vare 01").closest("article")!);
+    const bulkDialog = await screen.findByRole("dialog", {
+      name: /Bulk Vare 01/i,
+    });
+    expect(within(bulkDialog).getByText("99,00 kr/kg")).toBeInTheDocument();
+    await user.click(within(bulkDialog).getByRole("button", { name: "Luk" }));
     await user.click(screen.getByRole("button", { name: "Indstillinger" }));
     expect(screen.getByRole("dialog", { name: "Indstillinger" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Luk" }));
-    expect(screen.getByText("99,00 kr/kg")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(24);
 
     // Filter with search -> narrows cards immediately, switch tabs & return -> search preserved with zero extra requests
     const searchInput = screen.getByLabelText("Søg i tilbud");
@@ -928,5 +970,245 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
       expect(screen.getAllByRole("article")).toHaveLength(24);
     });
     expect(offerRequests).toHaveLength(1);
+  });
+
+  it("renders compact search, Filtre trigger, and week toggle below 1024px with live-updating Filtre SheetModal, and inline filters at >= 1024px", async () => {
+    const user = userEvent.setup();
+    const settings: AppSettingsDto = {
+      defaultChainIds: ["rema-1000", "netto", "lidl"],
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups: currentGroups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: currentGroups.length,
+            totalOffers: 4,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    // 1. Mobile/tablet (< 1024px): missing matchMedia defaults to mobile-first
+    const { unmount } = render(<App fetchImpl={stubFetch} />);
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+
+    expect(screen.getByLabelText("Søg i tilbud")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Filtre$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Denne uge" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Næste uge" })).toBeInTheDocument();
+
+    // Secondary filters and Chain chips are hidden from default above-the-fold view
+    expect(screen.queryByLabelText("Kategori")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Sortér efter")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Kun gode tilbud")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Vis nonfood-tilbud")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Netto" })).not.toBeInTheDocument();
+
+    // Open Filtre sheet -> live count "Vis 4 tilbud"
+    await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Filtre" });
+    expect(within(dialog).getByRole("button", { name: "Netto" })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Kategori")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Sortér efter")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Kun gode tilbud")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Vis nonfood-tilbud")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Vis 4 tilbud" }),
+    ).toBeInTheDocument();
+
+    // Filter inside sheet -> live button count updates to "Vis 1 tilbud"
+    await user.selectOptions(
+      within(dialog).getByLabelText("Kategori"),
+      "smoer-og-blandingsprodukter",
+    );
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole("button", { name: "Vis 1 tilbud" }),
+      ).toBeInTheDocument();
+    });
+
+    // Click "Vis 1 tilbud" -> closes sheet and shows filtered offer
+    await user.click(within(dialog).getByRole("button", { name: "Vis 1 tilbud" }));
+    expect(screen.queryByRole("dialog", { name: "Filtre" })).not.toBeInTheDocument();
+    expect(screen.getByText("Lurpak Smør")).toBeInTheDocument();
+    expect(screen.queryByText("Avocado")).not.toBeInTheDocument();
+
+    unmount();
+
+    // 2. Desktop (>= 1024px): primary filters and Chain strip render inline without Filtre drawer
+    setDesktopMatchMedia(true);
+    render(<App fetchImpl={stubFetch} />);
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Filtre/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Netto" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Kategori")).toBeInTheDocument();
+    expect(screen.getByLabelText("Sortér efter")).toBeInTheDocument();
+    expect(screen.getByLabelText("Kun gode tilbud")).toBeInTheDocument();
+    expect(screen.getByLabelText("Vis nonfood-tilbud")).toBeInTheDocument();
+  });
+
+  it("shows active filter count badge, removable filter chips (excluding window and q), and Nulstil reset action below 1024px", async () => {
+    const user = userEvent.setup();
+    let settings: AppSettingsDto = {
+      defaultChainIds: ["rema-1000", "netto", "lidl"],
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/offers")) {
+        const parsed = new URL(url, "http://localhost");
+        const win = parsed.searchParams.get("window") ?? "current";
+        const groups = win === "upcoming" ? upcomingGroups : currentGroups;
+        return jsonResponse({
+          groups,
+          meta: {
+            window: win === "upcoming" ? "upcoming" : "current",
+            sort: "category",
+            totalGroups: groups.length,
+            totalOffers: groups.length,
+          },
+        } satisfies OffersResponse);
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { unmount } = render(<App fetchImpl={stubFetch} />);
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+
+    // Changing window and search query must NOT add badge, chips, or Nulstil
+    await user.click(screen.getByRole("button", { name: "Næste uge" }));
+    expect(await screen.findByText("Kærgården")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Søg i tilbud"), "kær");
+    expect(screen.getByRole("button", { name: "Filtre" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Aktive filtre" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Filtre" }));
+    let dialog = await screen.findByRole("dialog", { name: "Filtre" });
+    expect(within(dialog).queryByRole("button", { name: "Nulstil" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /Vis \d+ tilbud/i }));
+
+    await user.clear(screen.getByLabelText("Søg i tilbud"));
+    await user.click(screen.getByRole("button", { name: "Denne uge" }));
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+
+    // Open Filtre and change all 5 non-default filter dimensions
+    await user.click(screen.getByRole("button", { name: "Filtre" }));
+    dialog = await screen.findByRole("dialog", { name: "Filtre" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Netto" }));
+    await user.selectOptions(
+      within(dialog).getByLabelText("Kategori"),
+      "smoer-og-blandingsprodukter",
+    );
+    await user.selectOptions(within(dialog).getByLabelText("Sortér efter"), "unit_price");
+    await user.click(within(dialog).getByLabelText("Kun gode tilbud"));
+    await user.click(within(dialog).getByLabelText("Vis nonfood-tilbud"));
+
+    expect(within(dialog).getByRole("button", { name: "Nulstil" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /Vis \d+ tilbud/i }));
+
+    // Badge shows 5 active filters and removable chip strip renders beneath week toggle
+    expect(screen.getByRole("button", { name: /Filtre.*5/i })).toBeInTheDocument();
+    const chipStrip = screen.getByRole("list", { name: "Aktive filtre" });
+    expect(
+      within(chipStrip).getByRole("button", { name: /Kategori: Smør & blandingsprodukter/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(chipStrip).getByRole("button", { name: /Kun gode tilbud/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(chipStrip).getByRole("button", { name: /Sortér: Laveste enhedspris/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(chipStrip).getByRole("button", { name: /Kæder \(2\/3\)/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(chipStrip).getByRole("button", { name: /Vis nonfood-tilbud/i }),
+    ).toBeInTheDocument();
+
+    // Remove chips one by one -> resets each filter and updates count
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Kæder \(2\/3\)/i }),
+    );
+    expect(screen.getByRole("button", { name: /Filtre.*4/i })).toBeInTheDocument();
+    expect(
+      within(chipStrip).queryByRole("button", { name: /Kæder/i }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Vis nonfood-tilbud/i }),
+    );
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Sortér: Laveste enhedspris/i }),
+    );
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Kun gode tilbud/i }),
+    );
+    await user.click(
+      within(chipStrip).getByRole("button", { name: /Kategori: Smør & blandingsprodukter/i }),
+    );
+
+    expect(screen.queryByRole("list", { name: "Aktive filtre" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filtre" })).toBeInTheDocument();
+
+    unmount();
+
+    // When defaultIncludeNonFood is true, turning nonfood off counts as non-default and Nulstil restores defaults without clearing q/window
+    settings = { ...settings, includeNonFood: true };
+    render(<App fetchImpl={stubFetch} />);
+    expect(await screen.findByText("Lurpak Smør")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Næste uge" }));
+    await user.type(screen.getByLabelText("Søg i tilbud"), "kær");
+    await user.click(screen.getByRole("button", { name: "Filtre" }));
+    dialog = await screen.findByRole("dialog", { name: "Filtre" });
+
+    await user.click(within(dialog).getByLabelText("Vis nonfood-tilbud"));
+    expect(within(dialog).getByLabelText("Vis nonfood-tilbud")).not.toBeChecked();
+    await user.selectOptions(within(dialog).getByLabelText("Sortér efter"), "total_price");
+    await user.click(within(dialog).getByRole("button", { name: /Vis \d+ tilbud/i }));
+
+    expect(screen.getByRole("button", { name: /Filtre.*2/i })).toBeInTheDocument();
+    const chipStrip2 = screen.getByRole("list", { name: "Aktive filtre" });
+    expect(within(chipStrip2).getByRole("button", { name: /nonfood/i })).toBeInTheDocument();
+
+    // Open Filtre and click Nulstil -> restores includeNonFood=true and sort=category, while keeping window=upcoming & q="kær"
+    await user.click(screen.getByRole("button", { name: /Filtre.*2/i }));
+    dialog = await screen.findByRole("dialog", { name: "Filtre" });
+    await user.click(within(dialog).getByRole("button", { name: "Nulstil" }));
+
+    expect(within(dialog).getByLabelText("Vis nonfood-tilbud")).toBeChecked();
+    expect(within(dialog).getByLabelText("Sortér efter")).toHaveValue("category");
+    expect(within(dialog).queryByRole("button", { name: "Nulstil" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /Vis \d+ tilbud/i }));
+
+    expect(screen.queryByRole("list", { name: "Aktive filtre" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Næste uge" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByLabelText("Søg i tilbud")).toHaveValue("kær");
   });
 });
