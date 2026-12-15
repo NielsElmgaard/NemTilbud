@@ -1,3 +1,19 @@
+/** Typed error thrown for non-OK HTTP responses from the NemTilbud API. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/** Return true when `error` is an `ApiError` with HTTP 401 Unauthorized. */
+export function isUnauthorizedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 async function readApiErrorMessage(
   res: Response,
   fallbackErrorMessage: string,
@@ -17,7 +33,10 @@ export async function fetchJson<T>(
 ): Promise<T> {
   const res = await fetcher(url, init);
   if (!res.ok) {
-    throw new Error(await readApiErrorMessage(res, fallbackErrorMessage));
+    throw new ApiError(
+      await readApiErrorMessage(res, fallbackErrorMessage),
+      res.status,
+    );
   }
   return (await res.json()) as T;
 }
@@ -35,7 +54,10 @@ export async function fetchJsonOrNotFound<T>(
     return fallbackValue;
   }
   if (!res.ok) {
-    throw new Error(await readApiErrorMessage(res, fallbackErrorMessage));
+    throw new ApiError(
+      await readApiErrorMessage(res, fallbackErrorMessage),
+      res.status,
+    );
   }
   return (await res.json()) as T;
 }

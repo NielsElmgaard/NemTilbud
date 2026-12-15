@@ -1,6 +1,7 @@
 import {
   type QueryClient,
   QueryClientProvider,
+  useQueryClient,
 } from "@tanstack/react-query";
 import {
   useCallback,
@@ -20,6 +21,7 @@ import type {
   UpdateWatchRequest,
   WatchDto,
 } from "../shared/types.js";
+import { LoginView } from "./components/LoginView.js";
 import {
   OffersView,
   type OffersViewFilterState,
@@ -33,7 +35,16 @@ import {
 } from "./components/WatchesPanel.js";
 import { WatchMatchesView } from "./components/WatchMatchesView.js";
 import { buildMergedProductOptions } from "./product-options.js";
-import { createAppQueryClient } from "./query-client.js";
+import {
+  authSessionQueryKey,
+  createAppQueryClient,
+} from "./query-client.js";
+import { isUnauthorizedError } from "./queries/api-client.js";
+import {
+  useAuthSessionQuery,
+  useLoginMutation,
+  useLogoutMutation,
+} from "./queries/use-auth-queries.js";
 import {
   useAliasRulesQuery,
   useDeleteAliasRuleMutation,
@@ -109,6 +120,7 @@ export function App({ fetchImpl, queryClient }: AppProps) {
 
 function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const fetcher = fetchImpl ?? defaultFetch;
+  const queryClient = useQueryClient();
 
   const [initialUrlState] = useState(readOfferUrlState);
   const [activeChainIds, setActiveChainIds] = useState<string[] | null>(null);
@@ -125,6 +137,11 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   const [tripPlanPriorityMode, setTripPlanPriorityMode] =
     useState<TripPlanPriorityMode>("max_coverage_then_lowest_total");
 
+  const [forcedUnauthenticated, setForcedUnauthenticated] =
+    useState<boolean>(false);
+  const [loginErrorMessage, setLoginErrorMessage] = useState<string | null>(
+    null,
+  );
   const [isBootstrapped, setIsBootstrapped] = useState<boolean>(false);
   const [hasOpenedCorrectionControls, setHasOpenedCorrectionControls] =
     useState<boolean>(false);
@@ -153,11 +170,47 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     });
   }, [activeTab]);
 
-  // Reference & sync status queries (run immediately on mount)
-  const syncStatusQuery = useSyncStatusQuery(fetcher);
-  const chainsQuery = useChainsQuery(fetcher);
-  const categoriesQuery = useCategoriesQuery(fetcher);
-  const settingsQuery = useSettingsQuery(fetcher);
+  useEffect(() => {
+    const unsubQuery = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.action.type === "error" &&
+        isUnauthorizedError(event.action.error)
+      ) {
+        setForcedUnauthenticated(true);
+      }
+    });
+    const unsubMutation = queryClient.getMutationCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.action.type === "error" &&
+        isUnauthorizedError(event.action.error)
+      ) {
+        setForcedUnauthenticated(true);
+      }
+    });
+    return () => {
+      unsubQuery();
+      unsubMutation();
+    };
+  }, [queryClient]);
+
+  const authSessionQuery = useAuthSessionQuery(fetcher);
+  const loginMutation = useLoginMutation(fetcher);
+  const logoutMutation = useLogoutMutation(fetcher);
+
+  const isAuthSessionChecking = authSessionQuery.isPending;
+  const authEnabled = authSessionQuery.data?.authEnabled ?? false;
+  const isAuthenticated =
+    !isAuthSessionChecking &&
+    !forcedUnauthenticated &&
+    (authSessionQuery.data?.authenticated ?? true);
+
+  // Reference & sync status queries (run once authenticated)
+  const syncStatusQuery = useSyncStatusQuery(fetcher, isAuthenticated);
+  const chainsQuery = useChainsQuery(fetcher, isAuthenticated);
+  const categoriesQuery = useCategoriesQuery(fetcher, isAuthenticated);
+  const settingsQuery = useSettingsQuery(fetcher, isAuthenticated);
 
   const syncMutation = useSyncMutation(fetcher);
   const saveSettingsMutation = useUpdateSettingsMutation(fetcher);
@@ -185,7 +238,12 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
   // Bootstrap initial filter state from settings/chains and run auto-sync if stale
   useEffect(() => {
-    if (isBootstrapped || !isReferenceReady || syncStatusQuery.isError) {
+    if (
+      !isAuthenticated ||
+      isBootstrapped ||
+      !isReferenceReady ||
+      syncStatusQuery.isError
+    ) {
       return;
     }
 
@@ -681,7 +739,57 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         ? `Kunne ikke hente tilbud fra ${failingActiveChains[0]!.chainName}.`
         : `Kunne ikke hente tilbud fra ${failingActiveChains.length} kæder.`;
 
+  const resetClientSessionState = useCallback(
+    (session: { authenticated: boolean; authEnabled: boolean }) => {
+      setIsSettingsOpen(false);
+      setForcedUnauthenticated(false);
+      setErrorMessage(null);
+      setIsBootstrapped(false);
+      hasInitializedSettingsRef.current = false;
+      hasAutoCheckedRef.current = false;
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "auth-session",
+      });
+      queryClient.setQueryData(authSessionQueryKey(), session);
+    },
+    [queryClient],
+  );
+
+  const handleLogin = useCallback(
+    async (password: string) => {
+      setLoginErrorMessage(null);
+      try {
+        const session = await loginMutation.mutateAsync(password);
+        resetClientSessionState(session);
+      } catch (err) {
+        setLoginErrorMessage(extractErrorMessage(err, "Forkert adgangskode"));
+      }
+    },
+    [loginMutation, resetClientSessionState],
+  );
+
+  const handleLogout = useCallback(async () => {
+    await runWithErrorBanner(async () => {
+      const session = await logoutMutation.mutateAsync();
+      setLoginErrorMessage(null);
+      resetClientSessionState(session);
+    }, "Kunne ikke logge ud.");
+  }, [logoutMutation, resetClientSessionState, runWithErrorBanner]);
+
   const bannerMessage = displayedError ?? syncBannerMessage;
+
+  const showLoginView =
+    forcedUnauthenticated || (!isAuthSessionChecking && !isAuthenticated);
+
+  if (showLoginView) {
+    return (
+      <LoginView
+        isSubmitting={loginMutation.isPending}
+        errorMessage={loginErrorMessage}
+        onLogin={handleLogin}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -887,6 +995,9 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
           deletingRuleId={deletingRuleId}
           onDeleteAliasRule={handleDeleteAliasRule}
           onSave={handleSaveSettings}
+          authEnabled={authEnabled}
+          isLoggingOut={logoutMutation.isPending}
+          onLogout={handleLogout}
           onClose={() => setIsSettingsOpen(false)}
         />
       ) : null}

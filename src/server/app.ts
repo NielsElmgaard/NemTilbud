@@ -22,6 +22,7 @@ import {
   AliasRulesService,
   AliasRuleValidationError,
 } from "./alias-rules/alias-rules-service.js";
+import { registerPasswordAuth } from "./auth/password-auth.js";
 import type { AppDatabase } from "./db/client.js";
 import { categories, chains, offers, products } from "./db/schema.js";
 import type {
@@ -138,6 +139,8 @@ export interface CreateAppOptions {
   watchEventBus?: WatchEventBus;
   onWatchMatched?: WatchMatchedListener;
   staticDir?: string;
+  appPassword?: string;
+  sessionSecret?: string;
 }
 
 export function createApp(options: CreateAppOptions): Hono {
@@ -179,6 +182,12 @@ export function createApp(options: CreateAppOptions): Hono {
   const app = new Hono();
 
   app.get("/api/health", (c) => c.json({ ok: true }));
+
+  registerPasswordAuth(app, {
+    appPassword: options.appPassword,
+    sessionSecret: options.sessionSecret,
+    clock,
+  });
 
   app.get("/api/settings", async (c) => {
     return c.json(await settingsService.getSettings());
