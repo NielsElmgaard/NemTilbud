@@ -1,0 +1,87 @@
+name: Sync Circulars
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      sync_run_id:
+        description: "Queued sync_runs ID from Worker"
+        required: false
+        type: string
+      trigger:
+        description: "Sync trigger (manual, auto, cli, scheduled)"
+        required: false
+        type: string
+      backup:
+        description: "Export and upload encrypted D1 SQL backup"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-d1
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Circulars to D1
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run D1 sync
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          SYNC_RUN_ID: ${{ github.event.inputs.sync_run_id }}
+          SYNC_TRIGGER: ${{ github.event.inputs.trigger || (github.event_name == 'schedule' && 'scheduled' || 'cli') }}
+        run: npm run sync:d1
+
+      - name: Configure D1 database ID from secret
+        if: github.event_name == 'schedule' || inputs.backup == true
+        env:
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: node scripts/configure-d1-id.mjs
+
+      - name: Export and encrypt D1 SQL backup
+        if: github.event_name == 'schedule' || inputs.backup == true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BACKUP_PASSPHRASE:-}" ]; then
+            echo "::error::BACKUP_PASSPHRASE secret mangler eller er tom. Afbryder backup for at undgå ukrypterede data." >&2
+            exit 1
+          fi
+          mkdir -p backups
+          trap 'rm -f backups/nemtilbud-backup.sql' EXIT
+          npx --yes wrangler@4 d1 export nemtilbud --remote --output=backups/nemtilbud-backup.sql
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+            -in backups/nemtilbud-backup.sql \
+            -out backups/nemtilbud-backup.sql.enc \
+            -pass env:BACKUP_PASSPHRASE
+          rm -f backups/nemtilbud-backup.sql
+
+      - name: Upload encrypted D1 backup artifact
+        if: github.event_name == 'schedule' || inputs.backup == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemtilbud-d1-backup-${{ github.run_id }}
+          path: backups/nemtilbud-backup.sql.enc
+          retention-days: 60
+          if-no-files-found: error

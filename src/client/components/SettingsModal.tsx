@@ -34,6 +34,9 @@ export interface SettingsModalProps {
     tripPlanPriorityMode: TripPlanPriorityMode;
     tripPlanMaxChains: number;
   }) => Promise<void>;
+  authEnabled?: boolean;
+  isLoggingOut?: boolean;
+  onLogout?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -260,6 +263,20 @@ function SettingsSyncStatusTab({
         </button>
       </div>
 
+      {isSyncing ? (
+        <div className="settings-sync-running">
+          <span className="sync-spinner" aria-hidden="true" />
+          <span>Opdaterer tilbud i baggrunden...</span>
+        </div>
+      ) : syncStatus?.latestRun?.status === "failed" ? (
+        <div className="settings-sync-error">
+          Seneste opdatering fejlede
+          {syncStatus.latestRun.errorMessage
+            ? `: ${syncStatus.latestRun.errorMessage}`
+            : "."}
+        </div>
+      ) : null}
+
       {syncChains.length === 0 ? (
         <div className="alias-rules-empty">
           Ingen kædestatus tilgængelig endnu.
@@ -403,6 +420,9 @@ export function SettingsModal({
   deletingRuleId,
   onDeleteAliasRule,
   onSave,
+  authEnabled = false,
+  isLoggingOut = false,
+  onLogout,
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<SettingsDraft>(() => ({
@@ -416,8 +436,25 @@ export function SettingsModal({
     (c) => c.lastStatus === "error",
   ).length;
 
+  const logoutFooter =
+    authEnabled && onLogout ? (
+      <button
+        type="button"
+        className="settings-logout-button"
+        disabled={isLoggingOut}
+        onClick={() => void onLogout()}
+      >
+        {isLoggingOut ? "Logger ud..." : "Log ud"}
+      </button>
+    ) : undefined;
+
   return (
-    <SheetModal title="Indstillinger" className="settings-sheet" onClose={onClose}>
+    <SheetModal
+      title="Indstillinger"
+      className="settings-sheet"
+      footer={logoutFooter}
+      onClose={onClose}
+    >
       <div className="sheet-tabs" role="tablist" aria-label="Indstillingsfaner">
         <button
           type="button"

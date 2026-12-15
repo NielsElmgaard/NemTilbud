@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lte, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import type {
   OptimizeTripPlanRequest,
   OptimizeTripPlanResponse,
@@ -6,7 +6,7 @@ import type {
   TripPlanFreeTextEntryDto,
   TripPlanPriorityMode,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import { type AppDatabase, queryInChunks } from "../db/database.js";
 import { chains, offers } from "../db/schema.js";
 import {
   VALID_TRIP_PLAN_PRIORITY_MODES,
@@ -47,7 +47,9 @@ export class TripPlanService {
     this.shoppingListService = options.shoppingListService;
   }
 
-  optimize(request: OptimizeTripPlanRequest = {}): OptimizeTripPlanResponse {
+  async optimize(
+    request: OptimizeTripPlanRequest = {},
+  ): Promise<OptimizeTripPlanResponse> {
     if (
       request !== undefined &&
       (typeof request !== "object" || request === null || Array.isArray(request))
@@ -55,8 +57,8 @@ export class TripPlanService {
       throw new TripPlanValidationError("Ugyldig forespørgsel");
     }
 
-    const settings = this.settingsService.getSettings();
-    const allChainRows = this.db.db
+    const settings = await this.settingsService.getSettings();
+    const allChainRows = await this.db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
@@ -137,10 +139,11 @@ export class TripPlanService {
       includeNonFood = request.includeNonFood;
     }
 
-    const uncheckedEntries = this.shoppingListService.listUncheckedEntries({
-      activeChainIds: eligibleChains.map((c) => c.id),
-      includeNonFood,
-    });
+    const uncheckedEntries =
+      await this.shoppingListService.listUncheckedEntries({
+        activeChainIds: eligibleChains.map((c) => c.id),
+        includeNonFood,
+      });
 
     const freeTextEntries: TripPlanFreeTextEntryDto[] = [];
     const rawOfferEntries = [];
@@ -182,15 +185,7 @@ export class TripPlanService {
       }
     }
 
-    const matchPredicates = [];
-    if (productIds.size > 0) {
-      matchPredicates.push(inArray(offers.productId, [...productIds]));
-    }
-    if (selectedOfferIds.size > 0) {
-      matchPredicates.push(inArray(offers.id, [...selectedOfferIds]));
-    }
-
-    const conditions = [
+    const baseConditions = [
       inArray(
         offers.chainId,
         eligibleChains.map((c) => c.id),
@@ -200,26 +195,41 @@ export class TripPlanService {
     ];
 
     if (!includeNonFood) {
-      conditions.push(eq(offers.isNonFood, false));
+      baseConditions.push(eq(offers.isNonFood, false));
     }
 
-    if (matchPredicates.length === 1 && matchPredicates[0]) {
-      conditions.push(matchPredicates[0]);
-    } else if (matchPredicates.length > 1) {
-      const combined = or(...matchPredicates);
-      if (combined) {
-        conditions.push(combined);
+    const matchingOffersById = new Map<string, typeof offers.$inferSelect>();
+
+    if (productIds.size > 0) {
+      const byProduct = await queryInChunks([...productIds], (chunk) =>
+        this.db.db
+          .select()
+          .from(offers)
+          .where(and(...baseConditions, inArray(offers.productId, chunk)))
+          .all(),
+      );
+      for (const row of byProduct) {
+        matchingOffersById.set(row.id, row);
       }
     }
 
-    const matchingOfferRows =
-      matchPredicates.length > 0
-        ? this.db.db
-            .select()
-            .from(offers)
-            .where(and(...conditions))
-            .all()
-        : [];
+    if (selectedOfferIds.size > 0) {
+      const uncollectedOfferIds = [...selectedOfferIds].filter(
+        (id) => !matchingOffersById.has(id),
+      );
+      const byOfferId = await queryInChunks(uncollectedOfferIds, (chunk) =>
+        this.db.db
+          .select()
+          .from(offers)
+          .where(and(...baseConditions, inArray(offers.id, chunk)))
+          .all(),
+      );
+      for (const row of byOfferId) {
+        matchingOffersById.set(row.id, row);
+      }
+    }
+
+    const matchingOfferRows = [...matchingOffersById.values()];
 
     const offersByProductId = new Map<string, OptimizerCandidateOffer[]>();
     const offerById = new Map<string, OptimizerCandidateOffer>();

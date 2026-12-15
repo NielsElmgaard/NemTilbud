@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type {
   AppSettingsDto,
   CategoryDto,
@@ -23,9 +28,30 @@ import { fetchJson, fetchJsonOrNotFound } from "./api-client.js";
 
 const EMPTY_CHAINS: ChainDto[] = [];
 const EMPTY_CATEGORIES: CategoryDto[] = [];
+export const DEFAULT_SYNC_POLL_INTERVAL_MS = 2000;
 
-/** Query sync status across all configured Chains. */
-export function useSyncStatusQuery(fetcher: typeof fetch) {
+/** Invalidate all domain caches affected by a completed Circular sync. */
+export async function invalidateSyncDependentQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: offersQueryPrefix() }),
+    queryClient.invalidateQueries({ queryKey: productsQueryKey() }),
+    queryClient.invalidateQueries({
+      queryKey: productHistoryQueryPrefix(),
+    }),
+    queryClient.invalidateQueries({ queryKey: shoppingListQueryPrefix() }),
+    queryClient.invalidateQueries({ queryKey: watchMatchesQueryKey() }),
+    queryClient.invalidateQueries({ queryKey: tripPlanQueryPrefix() }),
+  ]);
+}
+
+/** Query sync status across all configured Chains, polling while a cloud sync is running. */
+export function useSyncStatusQuery(
+  fetcher: typeof fetch,
+  enabled = true,
+  pollIntervalMs = DEFAULT_SYNC_POLL_INTERVAL_MS,
+) {
   return useQuery({
     queryKey: syncStatusQueryKey(),
     queryFn: ({ signal }) =>
@@ -35,11 +61,14 @@ export function useSyncStatusQuery(fetcher: typeof fetch) {
         { signal },
         "Kunne ikke hente synkroniseringsstatus",
       ),
+    enabled,
+    refetchInterval: (query) =>
+      query.state.data?.isRunning ? pollIntervalMs : false,
   });
 }
 
 /** Query all available grocery Chains. */
-export function useChainsQuery(fetcher: typeof fetch) {
+export function useChainsQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: chainsQueryKey(),
     queryFn: async ({ signal }) => {
@@ -52,11 +81,12 @@ export function useChainsQuery(fetcher: typeof fetch) {
       );
       return body.chains ?? EMPTY_CHAINS;
     },
+    enabled,
   });
 }
 
 /** Query all normalized grocery Categories. */
-export function useCategoriesQuery(fetcher: typeof fetch) {
+export function useCategoriesQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: categoriesQueryKey(),
     queryFn: async ({ signal }) => {
@@ -69,11 +99,12 @@ export function useCategoriesQuery(fetcher: typeof fetch) {
       );
       return body.categories ?? EMPTY_CATEGORIES;
     },
+    enabled,
   });
 }
 
 /** Query persisted user settings. */
-export function useSettingsQuery(fetcher: typeof fetch) {
+export function useSettingsQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: settingsQueryKey(),
     queryFn: ({ signal }) =>
@@ -84,10 +115,11 @@ export function useSettingsQuery(fetcher: typeof fetch) {
         null,
         "Kunne ikke hente indstillinger",
       ),
+    enabled,
   });
 }
 
-/** Run manual or automatic Circular sync and invalidate all dependent caches. */
+/** Run manual or automatic Circular sync and invalidate dependent caches on completion. */
 export function useSyncMutation(fetcher: typeof fetch) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -102,18 +134,37 @@ export function useSyncMutation(fetcher: typeof fetch) {
         },
         "Opdatering af tilbud fejlede",
       ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
+      if (data?.status === "running") {
+        queryClient.setQueryData<SyncStatusResponse>(
+          syncStatusQueryKey(),
+          (prev) => ({
+            lastSuccessfulSyncAt: prev?.lastSuccessfulSyncAt ?? null,
+            isStale: prev?.isStale ?? false,
+            staleThresholdHours: prev?.staleThresholdHours ?? 12,
+            chains: prev?.chains ?? [],
+            isRunning: true,
+            autoSyncOnStale: prev?.autoSyncOnStale,
+            latestRun: {
+              id: data.syncRunId,
+              status: "running",
+              trigger: data.trigger,
+              startedAt: data.startedAt,
+              finishedAt: null,
+              errorMessage: null,
+            },
+          }),
+        );
+        return;
+      }
+
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: syncStatusQueryKey() }),
-        queryClient.invalidateQueries({ queryKey: offersQueryPrefix() }),
-        queryClient.invalidateQueries({ queryKey: productsQueryKey() }),
-        queryClient.invalidateQueries({
-          queryKey: productHistoryQueryPrefix(),
-        }),
-        queryClient.invalidateQueries({ queryKey: shoppingListQueryPrefix() }),
-        queryClient.invalidateQueries({ queryKey: watchMatchesQueryKey() }),
-        queryClient.invalidateQueries({ queryKey: tripPlanQueryPrefix() }),
+        invalidateSyncDependentQueries(queryClient),
       ]);
+    },
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: syncStatusQueryKey() });
     },
   });
 }

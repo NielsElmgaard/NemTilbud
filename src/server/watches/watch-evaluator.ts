@@ -4,7 +4,7 @@ import type {
   WatchConditionType,
   WatchTargetType,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import { type AppDatabase, queryInChunks } from "../db/database.js";
 import {
   categories,
   offers,
@@ -120,10 +120,12 @@ export class WatchEvaluator {
     this.eventBus = options.eventBus ?? new WatchEventBus();
   }
 
-  evaluateOffers(offerIds?: readonly string[]): WatchEvaluationSummary {
+  async evaluateOffers(
+    offerIds?: readonly string[],
+  ): Promise<WatchEvaluationSummary> {
     const nowIso = this.clock().toISOString();
 
-    const activeWatches = this.db.db
+    const activeWatches = await this.db.db
       .select()
       .from(watches)
       .where(eq(watches.isActive, true))
@@ -148,24 +150,38 @@ export class WatchEvaluator {
     }
 
     // Active and upcoming offers only (validTo >= nowIso). Expired offers are excluded.
-    const whereClause =
-      offerIds !== undefined
-        ? and(inArray(offers.id, [...offerIds]), gte(offers.validTo, nowIso))
-        : gte(offers.validTo, nowIso);
+    // Chunk IN(...) lists so D1's 100-parameter limit is never exceeded on large syncs.
+    type CandidateRow = {
+      offer: typeof offers.$inferSelect;
+      productName: string | null;
+      productBrand: string | null;
+      productCategoryId: string | null;
+      categoryName: string | null;
+    };
 
-    const candidateRows = this.db.db
-      .select({
-        offer: offers,
-        productName: products.name,
-        productBrand: products.brand,
-        productCategoryId: products.categoryId,
-        categoryName: categories.name,
-      })
-      .from(offers)
-      .leftJoin(products, eq(offers.productId, products.id))
-      .leftJoin(categories, eq(offers.categoryId, categories.id))
-      .where(whereClause)
-      .all();
+    const queryCandidates = async (chunk?: readonly string[]) =>
+      this.db.db
+        .select({
+          offer: offers,
+          productName: products.name,
+          productBrand: products.brand,
+          productCategoryId: products.categoryId,
+          categoryName: categories.name,
+        })
+        .from(offers)
+        .leftJoin(products, eq(offers.productId, products.id))
+        .leftJoin(categories, eq(offers.categoryId, categories.id))
+        .where(
+          chunk !== undefined
+            ? and(inArray(offers.id, [...chunk]), gte(offers.validTo, nowIso))
+            : gte(offers.validTo, nowIso),
+        )
+        .all();
+
+    const candidateRows: CandidateRow[] =
+      offerIds === undefined
+        ? await queryCandidates()
+        : await queryInChunks(offerIds, (chunk) => queryCandidates(chunk));
 
     if (candidateRows.length === 0) {
       return {
@@ -176,9 +192,8 @@ export class WatchEvaluator {
       };
     }
 
-    const defaultActiveChainIds = new Set(
-      this.settingsService.getSettings().defaultChainIds,
-    );
+    const settings = await this.settingsService.getSettings();
+    const defaultActiveChainIds = new Set(settings.defaultChainIds);
 
     const emittedEvents: WatchMatchedEvent[] = [];
 
@@ -232,7 +247,7 @@ export class WatchEvaluator {
           continue;
         }
 
-        const inserted = this.db.db
+        const inserted = await this.db.db
           .insert(watchMatches)
           .values({
             watchId: watch.id,

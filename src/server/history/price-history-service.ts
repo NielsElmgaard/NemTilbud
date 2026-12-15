@@ -6,7 +6,7 @@ import type {
   ProductPriceHistoryResponse,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import { type AppDatabase, queryInChunks } from "../db/database.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
@@ -169,9 +169,9 @@ export class PriceHistoryService {
     this.clock = options.clock;
   }
 
-  computeVerdictsForOffers(
+  async computeVerdictsForOffers(
     targetOffers: readonly OfferVerdictInput[],
-  ): Map<string, PriceVerdictDto> {
+  ): Promise<Map<string, PriceVerdictDto>> {
     const result = new Map<string, PriceVerdictDto>();
     if (targetOffers.length === 0) {
       return result;
@@ -192,27 +192,29 @@ export class PriceHistoryService {
     const historyByProductAndUnit = new Map<string, number[]>();
 
     if (productIds.length > 0) {
-      const historicalRows = this.db.db
-        .select({
-          chainId: offers.chainId,
-          circularId: offers.circularId,
-          externalId: offers.externalId,
-          productId: offers.productId,
-          unitPriceMin: offers.unitPriceMin,
-          unitPriceMax: offers.unitPriceMax,
-          standardUnit: offers.standardUnit,
-        })
-        .from(offers)
-        .where(
-          and(
-            inArray(offers.productId, productIds),
-            isNotNull(offers.unitPriceMin),
-            isNotNull(offers.standardUnit),
-            lte(offers.validFrom, windowEndIso),
-            gte(offers.validTo, windowStartIso),
-          ),
-        )
-        .all();
+      const historicalRows = await queryInChunks(productIds, (chunk) =>
+        this.db.db
+          .select({
+            chainId: offers.chainId,
+            circularId: offers.circularId,
+            externalId: offers.externalId,
+            productId: offers.productId,
+            unitPriceMin: offers.unitPriceMin,
+            unitPriceMax: offers.unitPriceMax,
+            standardUnit: offers.standardUnit,
+          })
+          .from(offers)
+          .where(
+            and(
+              inArray(offers.productId, chunk),
+              isNotNull(offers.unitPriceMin),
+              isNotNull(offers.standardUnit),
+              lte(offers.validFrom, windowEndIso),
+              gte(offers.validTo, windowStartIso),
+            ),
+          )
+          .all(),
+      );
 
       const seenOfferKeys = new Set<string>();
       for (const row of historicalRows) {
@@ -268,8 +270,10 @@ export class PriceHistoryService {
     return result;
   }
 
-  getProductHistory(productId: string): ProductPriceHistoryResponse | null {
-    const productRow = this.db.db
+  async getProductHistory(
+    productId: string,
+  ): Promise<ProductPriceHistoryResponse | null> {
+    const productRow = await this.db.db
       .select({
         product: products,
         category: categories,
@@ -286,7 +290,7 @@ export class PriceHistoryService {
     const now = this.clock();
     const { windowStartIso, windowEndIso } = getRolling12MonthWindow(now);
 
-    const rows = this.db.db
+    const rows = await this.db.db
       .select({
         offer: offers,
         chain: chains,

@@ -215,11 +215,31 @@ export interface ChainSyncStatusDto {
   offersCount: number;
 }
 
+export type SyncTrigger = "manual" | "auto" | "cli" | "scheduled";
+
+export type SyncRunStatus =
+  | "running"
+  | "completed"
+  | "partial_failure"
+  | "failed";
+
+export interface SyncRunSummaryDto {
+  id: number;
+  status: SyncRunStatus;
+  trigger: SyncTrigger;
+  startedAt: string;
+  finishedAt: string | null;
+  errorMessage: string | null;
+}
+
 export interface SyncStatusResponse {
   lastSuccessfulSyncAt: string | null;
   isStale: boolean;
   staleThresholdHours: number;
   chains: ChainSyncStatusDto[];
+  isRunning?: boolean;
+  latestRun?: SyncRunSummaryDto | null;
+  autoSyncOnStale?: boolean;
 }
 
 export interface SyncChainResultDto {
@@ -234,10 +254,10 @@ export interface SyncChainResultDto {
 
 export interface SyncRunResponse {
   syncRunId: number;
-  status: "completed" | "partial_failure" | "failed";
-  trigger: "manual" | "auto" | "cli";
+  status: SyncRunStatus;
+  trigger: SyncTrigger;
   startedAt: string;
-  finishedAt: string;
+  finishedAt: string | null;
   totalCircularsIngested: number;
   totalOffersIngested: number;
   chains: SyncChainResultDto[];
@@ -596,6 +616,11 @@ export interface TripPlanOptionDto {
   selectedBaselineTotal: number;
   savingsVsSelected: number;
   uncoveredEntries: TripPlanUncoveredEntryDto[];
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  authEnabled: boolean;
 }
 
 export interface OptimizeTripPlanResponse {

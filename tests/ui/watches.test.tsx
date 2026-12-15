@@ -597,7 +597,9 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     render(<App fetchImpl={fetchImpl} />);
 
     // 1. Navigation bar shows 'Nye fund' tab with unread badge "2"
-    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    const mainNav = await screen.findByRole("tablist", {
+      name: /hovednavigation/i,
+    });
     const watchMatchesTab = await within(mainNav).findByRole("tab", {
       name: /nye fund/i,
     });
@@ -899,7 +901,9 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     ).toBeInTheDocument();
     expect(productRequests).toHaveLength(0);
 
-    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    const mainNav = await screen.findByRole("tablist", {
+      name: /hovednavigation/i,
+    });
     const watchMatchesTab = within(mainNav).getByRole("tab", {
       name: /nye fund/i,
     });
@@ -967,7 +971,9 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
 
     render(<App fetchImpl={fetchImpl} />);
 
-    const mainNav = screen.getByRole("tablist", { name: /hovednavigation/i });
+    const mainNav = await screen.findByRole("tablist", {
+      name: /hovednavigation/i,
+    });
     await user.click(await within(mainNav).findByRole("tab", { name: /nye fund/i }));
 
     // Add match to shopping list and verify button updates to 'På indkøbslisten (1)'

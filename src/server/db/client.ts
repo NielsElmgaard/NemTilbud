@@ -1,16 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { drizzle as drizzleSync } from "drizzle-orm/better-sqlite3";
+import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
+import {
+  type AppDatabase,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+  type D1ResultLike,
+  type DrizzleDb,
+  createD1Database,
+  getAffectedRows,
+} from "./database.js";
 import * as schema from "./schema.js";
 import { INITIAL_CATEGORIES, INITIAL_CHAINS } from "./seed.js";
 
-export type DrizzleDb = BetterSQLite3Database<typeof schema>;
+export {
+  type AppDatabase,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+  type D1ResultLike,
+  type DrizzleDb,
+  createD1Database,
+  getAffectedRows,
+};
 
-export interface AppDatabase {
-  db: DrizzleDb;
+export interface LocalAppDatabase extends AppDatabase {
   sqlite: Database.Database;
-  close(): void;
 }
 
 const INIT_SQL = `
@@ -114,7 +130,8 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   status TEXT NOT NULL,
   trigger TEXT NOT NULL,
   total_circulars_ingested INTEGER NOT NULL DEFAULT 0,
-  total_offers_ingested INTEGER NOT NULL DEFAULT 0
+  total_offers_ingested INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sync_chain_results (
@@ -232,6 +249,13 @@ const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   },
 ];
 
+const SYNC_RUNS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "error_message",
+    definition: "TEXT",
+  },
+];
+
 function ensureColumns(
   sqlite: Database.Database,
   tableName: string,
@@ -251,7 +275,30 @@ function ensureColumns(
   }
 }
 
-export function createDatabase(dbPath: string): AppDatabase {
+function executeSqliteProxy(
+  sqlite: Database.Database,
+  sqlText: string,
+  params: unknown[],
+  method: "run" | "all" | "values" | "get",
+): { rows: unknown[]; changes?: number; meta?: { changes: number } } {
+  const stmt = sqlite.prepare(sqlText);
+  if (method === "run") {
+    const info = stmt.run(...params);
+    return {
+      rows: [],
+      changes: info.changes,
+      meta: { changes: info.changes },
+    };
+  }
+  if (method === "get") {
+    const row = stmt.raw(true).get(...params);
+    return { rows: row as unknown[] };
+  }
+  const rows = stmt.raw(true).all(...params);
+  return { rows };
+}
+
+export function createDatabase(dbPath: string): LocalAppDatabase {
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
@@ -265,17 +312,19 @@ export function createDatabase(dbPath: string): AppDatabase {
   sqlite.exec(INIT_SQL);
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
     CREATE INDEX IF NOT EXISTS offers_product_valid_to_idx ON offers(product_id, valid_to);
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
   `);
 
-  const db = drizzle(sqlite, { schema });
+  const syncDb = drizzleSync(sqlite, { schema });
   const nowIso = new Date().toISOString();
 
   for (const chain of INITIAL_CHAINS) {
-    db.insert(schema.chains)
+    syncDb
+      .insert(schema.chains)
       .values({
         id: chain.id,
         name: chain.name,
@@ -291,7 +340,8 @@ export function createDatabase(dbPath: string): AppDatabase {
   }
 
   for (const category of INITIAL_CATEGORIES) {
-    db.insert(schema.categories)
+    syncDb
+      .insert(schema.categories)
       .values({
         id: category.id,
         name: category.name,
@@ -302,7 +352,8 @@ export function createDatabase(dbPath: string): AppDatabase {
       .run();
   }
 
-  db.insert(schema.appSettings)
+  syncDb
+    .insert(schema.appSettings)
     .values({
       id: 1,
       defaultChainIdsJson: JSON.stringify(INITIAL_CHAINS.map((c) => c.id)),
@@ -313,6 +364,20 @@ export function createDatabase(dbPath: string): AppDatabase {
     })
     .onConflictDoNothing()
     .run();
+
+  const db: DrizzleDb = drizzleProxy(
+    async (sqlText, params, method) =>
+      executeSqliteProxy(sqlite, sqlText, params, method),
+    async (queries) => {
+      const runBatch = sqlite.transaction(() =>
+        queries.map((q) =>
+          executeSqliteProxy(sqlite, q.sql, q.params, q.method),
+        ),
+      );
+      return runBatch();
+    },
+    { schema },
+  );
 
   return {
     db,

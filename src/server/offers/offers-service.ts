@@ -10,7 +10,7 @@ import type {
   OfferWindow,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import { PriceHistoryService } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
@@ -49,7 +49,7 @@ export class OffersService {
       new NextWeekWarningService({ db: options.db, clock: options.clock });
   }
 
-  queryOffers(params: QueryOffersParams): OffersResponse {
+  async queryOffers(params: QueryOffersParams): Promise<OffersResponse> {
     const now = this.clock();
     const nowIso = now.toISOString();
     const offerWindow: OfferWindow = params.window ?? "current";
@@ -89,17 +89,15 @@ export class OffersService {
       conditions.push(inArray(offers.chainId, [...activeChainIds]));
     }
 
-    const categoriesById = new Map(
-      this.db.db
-        .select({
-          id: categories.id,
-          name: categories.name,
-          sortOrder: categories.sortOrder,
-        })
-        .from(categories)
-        .all()
-        .map((c) => [c.id, c]),
-    );
+    const categoryRows = await this.db.db
+      .select({
+        id: categories.id,
+        name: categories.name,
+        sortOrder: categories.sortOrder,
+      })
+      .from(categories)
+      .all();
+    const categoriesById = new Map(categoryRows.map((c) => [c.id, c]));
 
     const baseQuery = this.db.db
       .select({
@@ -144,7 +142,7 @@ export class OffersService {
       .innerJoin(circulars, eq(offers.circularId, circulars.id))
       .leftJoin(products, eq(offers.productId, products.id));
 
-    const rows = (
+    const rows = await (
       conditions.length > 0 ? baseQuery.where(and(...conditions)) : baseQuery
     )
       .orderBy(asc(offers.title), asc(offers.totalPrice))
@@ -199,24 +197,26 @@ export class OffersService {
       });
     }
 
-    const verdictsByOfferId = this.priceHistoryService.computeVerdictsForOffers(
-      mappedRows.map((row) => ({
-        id: row.offer.id,
-        productId: row.offer.productId,
-        unitPriceMin: row.offer.unitPriceMin,
-        unitPriceMax: row.offer.unitPriceMax,
-        standardUnit: row.offer.standardUnit,
-      })),
-    );
+    const verdictsByOfferId =
+      await this.priceHistoryService.computeVerdictsForOffers(
+        mappedRows.map((row) => ({
+          id: row.offer.id,
+          productId: row.offer.productId,
+          unitPriceMin: row.offer.unitPriceMin,
+          unitPriceMax: row.offer.unitPriceMax,
+          standardUnit: row.offer.standardUnit,
+        })),
+      );
 
-    const warningsByOfferId = this.nextWeekWarningService.computeWarningsForOffers(
-      mappedRows.map((r) => r.offer),
-      {
-        activeChainIds,
-        includeNonFood,
-        now,
-      },
-    );
+    const warningsByOfferId =
+      await this.nextWeekWarningService.computeWarningsForOffers(
+        mappedRows.map((r) => r.offer),
+        {
+          activeChainIds,
+          includeNonFood,
+          now,
+        },
+      );
 
     for (const row of mappedRows) {
       row.offer.priceVerdict = verdictsByOfferId.get(row.offer.id) ?? null;

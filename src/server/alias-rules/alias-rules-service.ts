@@ -1,4 +1,5 @@
-import { desc, eq, inArray, or } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import type {
   AliasRuleDto,
   AliasRuleMatchScope,
@@ -8,7 +9,12 @@ import type {
   MergeProductsRequest,
   ReassignAliasRuleRequest,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import {
+  type AppDatabase,
+  batchInChunks,
+  chunkArray,
+  getAffectedRows,
+} from "../db/database.js";
 import {
   aliasRules,
   categories,
@@ -75,8 +81,8 @@ export class AliasRulesService {
     this.clock = options.clock;
   }
 
-  listRules(): AliasRuleDto[] {
-    const rows = this.db.db
+  async listRules(): Promise<AliasRuleDto[]> {
+    const rows = await this.db.db
       .select({
         rule: aliasRules,
         targetProduct: products,
@@ -104,8 +110,8 @@ export class AliasRulesService {
     }));
   }
 
-  getRuleById(id: number): AliasRuleDto | null {
-    const row = this.db.db
+  async getRuleById(id: number): Promise<AliasRuleDto | null> {
+    const row = await this.db.db
       .select({
         rule: aliasRules,
         targetProduct: products,
@@ -137,8 +143,8 @@ export class AliasRulesService {
     };
   }
 
-  getPersistedRules(): PersistedAliasRuleRecord[] {
-    const rows = this.db.db
+  async getPersistedRules(): Promise<PersistedAliasRuleRecord[]> {
+    const rows = await this.db.db
       .select()
       .from(aliasRules)
       .orderBy(desc(aliasRules.updatedAt), desc(aliasRules.id))
@@ -159,7 +165,9 @@ export class AliasRulesService {
     }));
   }
 
-  mergeProducts(req: MergeProductsRequest): AliasRuleMutationResponse {
+  async mergeProducts(
+    req: MergeProductsRequest,
+  ): Promise<AliasRuleMutationResponse> {
     if (!req || typeof req !== "object" || Array.isArray(req)) {
       throw new AliasRuleValidationError("Ugyldig forespørgsel.");
     }
@@ -182,90 +190,52 @@ export class AliasRulesService {
 
     const nowIso = this.clock().toISOString();
 
-    const txResult = this.db.sqlite.transaction(() => {
-      const sourceProduct = this.db.db
-        .select()
-        .from(products)
-        .where(eq(products.id, sourceProductId))
-        .get();
+    const sourceProduct = await this.db.db
+      .select()
+      .from(products)
+      .where(eq(products.id, sourceProductId))
+      .get();
 
-      if (!sourceProduct) {
-        throw new AliasRuleNotFoundError(
-          `Produktet '${sourceProductId}' blev ikke fundet.`,
-        );
+    if (!sourceProduct) {
+      throw new AliasRuleNotFoundError(
+        `Produktet '${sourceProductId}' blev ikke fundet.`,
+      );
+    }
+
+    const targetProduct = await this.db.db
+      .select()
+      .from(products)
+      .where(eq(products.id, targetProductId))
+      .get();
+
+    if (!targetProduct) {
+      throw new AliasRuleNotFoundError(
+        `Målproduktet '${targetProductId}' blev ikke fundet.`,
+      );
+    }
+
+    const sourceOffers = await this.db.db
+      .select({ id: offers.id, title: offers.title })
+      .from(offers)
+      .where(eq(offers.productId, sourceProduct.id))
+      .all();
+
+    const extraKeysSet = new Set<string>();
+    for (const offer of sourceOffers) {
+      const normalizedTitle = normalizeAliasTitle(offer.title);
+      if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
+        extraKeysSet.add(normalizedTitle);
       }
-
-      const targetProduct = this.db.db
-        .select()
-        .from(products)
-        .where(eq(products.id, targetProductId))
-        .get();
-
-      if (!targetProduct) {
-        throw new AliasRuleNotFoundError(
-          `Målproduktet '${targetProductId}' blev ikke fundet.`,
-        );
+      const computedKey = computeOfferNormalizedKey(offer.title).normalizedKey;
+      if (computedKey && computedKey !== sourceProduct.normalizedKey) {
+        extraKeysSet.add(computedKey);
       }
+    }
 
-      const sourceOffers = this.db.db
-        .select({ id: offers.id, title: offers.title })
-        .from(offers)
-        .where(eq(offers.productId, sourceProduct.id))
-        .all();
+    const sourceOfferIds = sourceOffers.map((o) => o.id);
+    const extraMatchKeysJson = JSON.stringify([...extraKeysSet]);
 
-      const extraKeysSet = new Set<string>();
-      for (const offer of sourceOffers) {
-        const normalizedTitle = normalizeAliasTitle(offer.title);
-        if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
-          extraKeysSet.add(normalizedTitle);
-        }
-        const computedKey = computeOfferNormalizedKey(offer.title).normalizedKey;
-        if (computedKey && computedKey !== sourceProduct.normalizedKey) {
-          extraKeysSet.add(computedKey);
-        }
-      }
-
-      // Re-link all existing Offers (active, upcoming, and expired historical) to target Product
-      const updateResult = this.db.db
-        .update(offers)
-        .set({
-          productId: targetProduct.id,
-          categoryId: targetProduct.categoryId,
-          isNonFood: isNonFoodCategory(targetProduct.categoryId),
-          brand: targetProduct.brand,
-        })
-        .where(eq(offers.productId, sourceProduct.id))
-        .run();
-
-      // Re-point any existing Alias Rules that targeted sourceProduct so transitive merges stay valid
-      this.db.db
-        .update(aliasRules)
-        .set({
-          targetProductId: targetProduct.id,
-          updatedAt: nowIso,
-        })
-        .where(eq(aliasRules.targetProductId, sourceProduct.id))
-        .run();
-
-      // Re-point Product Watches targeting sourceProduct before deleting sourceProduct
-      this.db.db
-        .update(watches)
-        .set({
-          targetProductId: targetProduct.id,
-          updatedAt: nowIso,
-        })
-        .where(eq(watches.targetProductId, sourceProduct.id))
-        .run();
-
-      // Re-point Shopping List entries linked to sourceProduct or any of its Offers
-      const sourceOfferIds = sourceOffers.map((o) => o.id);
-      const listWhere =
-        sourceOfferIds.length > 0
-          ? or(
-              eq(shoppingListEntries.productId, sourceProduct.id),
-              inArray(shoppingListEntries.selectedOfferId, sourceOfferIds),
-            )
-          : eq(shoppingListEntries.productId, sourceProduct.id);
+    const selectedOfferUpdates = chunkArray(sourceOfferIds).map((chunk) =>
       this.db.db
         .update(shoppingListEntries)
         .set({
@@ -273,75 +243,82 @@ export class AliasRulesService {
           categoryId: targetProduct.categoryId,
           updatedAt: nowIso,
         })
-        .where(listWhere)
-        .run();
+        .where(inArray(shoppingListEntries.selectedOfferId, chunk)),
+    );
 
-      // Upsert permanent Alias Rule for sourceProduct.normalizedKey -> targetProduct.id
-      const extraMatchKeysJson = JSON.stringify([...extraKeysSet]);
-      const inserted = this.db.db
-        .insert(aliasRules)
-        .values({
-          ruleType: "product_merge",
-          matchScope: "product_key",
-          matchKey: sourceProduct.normalizedKey,
-          extraMatchKeysJson,
-          sourceLabel: sourceProduct.name,
-          sourceProductId: sourceProduct.id,
+    const upsertRuleStatement = this.buildUpsertRuleStatement({
+      ruleType: "product_merge",
+      matchScope: "product_key",
+      matchKey: sourceProduct.normalizedKey,
+      extraMatchKeysJson,
+      sourceLabel: sourceProduct.name,
+      sourceProductId: sourceProduct.id,
+      targetProductId: targetProduct.id,
+      targetCategoryId: null,
+      nowIso,
+    });
+
+    const statements: BatchItem<"sqlite">[] = [
+      // Re-link all existing Offers (active, upcoming, and expired historical) to target Product
+      this.db.db
+        .update(offers)
+        .set({
+          productId: targetProduct.id,
+          categoryId: targetProduct.categoryId,
+          isNonFood: isNonFoodCategory(targetProduct.categoryId),
+          brand: targetProduct.brand,
+        })
+        .where(eq(offers.productId, sourceProduct.id)),
+      // Re-point any existing Alias Rules that targeted sourceProduct so transitive merges stay valid
+      this.db.db
+        .update(aliasRules)
+        .set({
           targetProductId: targetProduct.id,
-          targetCategoryId: null,
-          createdAt: nowIso,
           updatedAt: nowIso,
         })
-        .onConflictDoUpdate({
-          target: [aliasRules.matchScope, aliasRules.matchKey],
-          set: {
-            ruleType: "product_merge",
-            extraMatchKeysJson,
-            sourceLabel: sourceProduct.name,
-            sourceProductId: sourceProduct.id,
-            targetProductId: targetProduct.id,
-            targetCategoryId: null,
-            updatedAt: nowIso,
-          },
+        .where(eq(aliasRules.targetProductId, sourceProduct.id)),
+      // Re-point Product Watches targeting sourceProduct before deleting sourceProduct
+      this.db.db
+        .update(watches)
+        .set({
+          targetProductId: targetProduct.id,
+          updatedAt: nowIso,
         })
-        .returning({ id: aliasRules.id })
-        .get();
-
+        .where(eq(watches.targetProductId, sourceProduct.id)),
+      // Re-point Shopping List entries linked to sourceProduct or any of its Offers
+      this.db.db
+        .update(shoppingListEntries)
+        .set({
+          productId: targetProduct.id,
+          categoryId: targetProduct.categoryId,
+          updatedAt: nowIso,
+        })
+        .where(eq(shoppingListEntries.productId, sourceProduct.id)),
+      ...selectedOfferUpdates,
+      upsertRuleStatement,
       // Remove merged source Product row now that all Offers & rules have been moved
       this.db.db
         .delete(products)
-        .where(eq(products.id, sourceProduct.id))
-        .run();
-
+        .where(eq(products.id, sourceProduct.id)),
       // Bump target Product updatedAt
       this.db.db
         .update(products)
         .set({ updatedAt: nowIso })
-        .where(eq(products.id, targetProduct.id))
-        .run();
+        .where(eq(products.id, targetProduct.id)),
+    ];
 
-      return {
-        ruleId: inserted.id,
-        affectedOfferCount: updateResult.changes,
-        targetProductId: targetProduct.id,
-        targetCategoryId: targetProduct.categoryId,
-      };
-    })();
-
-    const rule = this.getRuleById(txResult.ruleId);
-    if (!rule) {
-      throw new Error("Kunne ikke indlæse den gemte aliasregel.");
-    }
-
-    return {
-      rule,
-      affectedOfferCount: txResult.affectedOfferCount,
-      targetProductId: txResult.targetProductId,
-      targetCategoryId: txResult.targetCategoryId,
-    };
+    return this.executeRuleMutationBatch({
+      statements,
+      offerUpdateIndices: [0],
+      upsertRuleIndex: 4 + selectedOfferUpdates.length,
+      targetProductId: targetProduct.id,
+      targetCategoryId: targetProduct.categoryId,
+    });
   }
 
-  reassign(req: ReassignAliasRuleRequest): AliasRuleMutationResponse {
+  async reassign(
+    req: ReassignAliasRuleRequest,
+  ): Promise<AliasRuleMutationResponse> {
     if (!req || typeof req !== "object" || Array.isArray(req)) {
       throw new AliasRuleValidationError("Ugyldig forespørgsel.");
     }
@@ -376,7 +353,7 @@ export class AliasRulesService {
         );
       }
       if (productId !== targetProductId) {
-        const merged = this.mergeProducts({
+        const merged = await this.mergeProducts({
           sourceProductId: productId,
           targetProductId,
         });
@@ -392,224 +369,162 @@ export class AliasRulesService {
 
     const nowIso = this.clock().toISOString();
 
-    const txResult = this.db.sqlite.transaction(() => {
-      if (targetCategoryId) {
-        const categoryRow = this.db.db
-          .select({ id: categories.id })
-          .from(categories)
-          .where(eq(categories.id, targetCategoryId))
-          .get();
-        if (!categoryRow) {
-          throw new AliasRuleNotFoundError(
-            `Kategorien '${targetCategoryId}' blev ikke fundet.`,
-          );
-        }
-      }
-
-      const targetProduct = targetProductId
-        ? this.db.db
-            .select()
-            .from(products)
-            .where(eq(products.id, targetProductId))
-            .get()
-        : undefined;
-
-      if (targetProductId && !targetProduct) {
+    if (targetCategoryId) {
+      const categoryRow = await this.db.db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(eq(categories.id, targetCategoryId))
+        .get();
+      if (!categoryRow) {
         throw new AliasRuleNotFoundError(
-          `Målproduktet '${targetProductId}' blev ikke fundet.`,
+          `Kategorien '${targetCategoryId}' blev ikke fundet.`,
+        );
+      }
+    }
+
+    const targetProduct = targetProductId
+      ? await this.db.db
+          .select()
+          .from(products)
+          .where(eq(products.id, targetProductId))
+          .get()
+      : undefined;
+
+    if (targetProductId && !targetProduct) {
+      throw new AliasRuleNotFoundError(
+        `Målproduktet '${targetProductId}' blev ikke fundet.`,
+      );
+    }
+
+    // Branch A: Product-level Category reassignment
+    if (!offerId && productId) {
+      const sourceProduct = await this.db.db
+        .select()
+        .from(products)
+        .where(eq(products.id, productId))
+        .get();
+
+      if (!sourceProduct) {
+        throw new AliasRuleNotFoundError(
+          `Produktet '${productId}' blev ikke fundet.`,
         );
       }
 
-      // Branch A: Product-level Category reassignment
-      if (!offerId && productId) {
-        const sourceProduct = this.db.db
-          .select()
-          .from(products)
-          .where(eq(products.id, productId))
-          .get();
-
-        if (!sourceProduct) {
-          throw new AliasRuleNotFoundError(
-            `Produktet '${productId}' blev ikke fundet.`,
-          );
-        }
-
+      const statements: BatchItem<"sqlite">[] = [
         this.db.db
           .update(products)
           .set({
             categoryId: targetCategoryId,
             updatedAt: nowIso,
           })
-          .where(eq(products.id, sourceProduct.id))
-          .run();
-
-        const updatedOffers = this.db.db
+          .where(eq(products.id, sourceProduct.id)),
+        this.db.db
           .update(offers)
           .set({
             categoryId: targetCategoryId,
             isNonFood: isNonFoodCategory(targetCategoryId),
           })
-          .where(eq(offers.productId, sourceProduct.id))
-          .run();
-
+          .where(eq(offers.productId, sourceProduct.id)),
         this.db.db
           .update(shoppingListEntries)
           .set({
             categoryId: targetCategoryId,
             updatedAt: nowIso,
           })
-          .where(eq(shoppingListEntries.productId, sourceProduct.id))
-          .run();
-
-        const inserted = this.db.db
-          .insert(aliasRules)
-          .values({
-            ruleType: "category_reassignment",
-            matchScope: "product_key",
-            matchKey: sourceProduct.normalizedKey,
-            extraMatchKeysJson: "[]",
-            sourceLabel: sourceProduct.name,
-            sourceProductId: sourceProduct.id,
-            targetProductId: sourceProduct.id,
-            targetCategoryId,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          })
-          .onConflictDoUpdate({
-            target: [aliasRules.matchScope, aliasRules.matchKey],
-            set: {
-              ruleType: "category_reassignment",
-              extraMatchKeysJson: "[]",
-              sourceLabel: sourceProduct.name,
-              sourceProductId: sourceProduct.id,
-              targetProductId: sourceProduct.id,
-              targetCategoryId,
-              updatedAt: nowIso,
-            },
-          })
-          .returning({ id: aliasRules.id })
-          .get();
-
-        return {
-          ruleId: inserted.id,
-          affectedOfferCount: updatedOffers.changes,
+          .where(eq(shoppingListEntries.productId, sourceProduct.id)),
+        this.buildUpsertRuleStatement({
+          ruleType: "category_reassignment",
+          matchScope: "product_key",
+          matchKey: sourceProduct.normalizedKey,
+          sourceLabel: sourceProduct.name,
+          sourceProductId: sourceProduct.id,
           targetProductId: sourceProduct.id,
           targetCategoryId,
-        };
-      }
+          nowIso,
+        }),
+      ];
 
-      // Branch B: Offer-level reassignment (to canonical Product and/or Category)
-      const sourceOffer = this.db.db
-        .select()
-        .from(offers)
-        .where(eq(offers.id, offerId))
-        .get();
+      return this.executeRuleMutationBatch({
+        statements,
+        offerUpdateIndices: [1],
+        upsertRuleIndex: 3,
+        targetProductId: sourceProduct.id,
+        targetCategoryId,
+      });
+    }
 
-      if (!sourceOffer) {
-        throw new AliasRuleNotFoundError(
-          `Tilbuddet '${offerId}' blev ikke fundet.`,
+    // Branch B: Offer-level reassignment (to canonical Product and/or Category)
+    const sourceOffer = await this.db.db
+      .select()
+      .from(offers)
+      .where(eq(offers.id, offerId))
+      .get();
+
+    if (!sourceOffer) {
+      throw new AliasRuleNotFoundError(
+        `Tilbuddet '${offerId}' blev ikke fundet.`,
+      );
+    }
+
+    const normalizedTitle = normalizeAliasTitle(sourceOffer.title);
+    const allOffers = await this.db.db
+      .select({
+        id: offers.id,
+        title: offers.title,
+        productId: offers.productId,
+        categoryId: offers.categoryId,
+      })
+      .from(offers)
+      .all();
+
+    const matchingOffers = allOffers.filter(
+      (row) =>
+        row.id === sourceOffer.id ||
+        normalizeAliasTitle(row.title) === normalizedTitle,
+    );
+    const matchingOfferIds = matchingOffers.map((row) => row.id);
+    const matchingOfferIdSet = new Set(matchingOfferIds);
+    const previousProductIds = new Set(
+      matchingOffers
+        .map((row) => row.productId)
+        .filter((id): id is string => id !== null),
+    );
+
+    if (targetProduct) {
+      const resolvedCategoryId = targetCategoryId || targetProduct.categoryId;
+      const orphanCleanupStatements: BatchItem<"sqlite">[] = [];
+
+      for (const oldProductId of previousProductIds) {
+        if (oldProductId === targetProduct.id) {
+          continue;
+        }
+        const hasRemainingOffer = allOffers.some(
+          (o) => o.productId === oldProductId && !matchingOfferIdSet.has(o.id),
         );
-      }
-
-      const normalizedTitle = normalizeAliasTitle(sourceOffer.title);
-      const allOffers = this.db.db
-        .select({
-          id: offers.id,
-          title: offers.title,
-          productId: offers.productId,
-        })
-        .from(offers)
-        .all();
-
-      const matchingOffers = allOffers.filter(
-        (row) =>
-          row.id === sourceOffer.id ||
-          normalizeAliasTitle(row.title) === normalizedTitle,
-      );
-      const matchingOfferIds = matchingOffers.map((row) => row.id);
-      const previousProductIds = new Set(
-        matchingOffers
-          .map((row) => row.productId)
-          .filter((id): id is string => id !== null),
-      );
-
-      if (targetProduct) {
-        const resolvedCategoryId = targetCategoryId || targetProduct.categoryId;
-        const updateResult = this.db.db
-          .update(offers)
-          .set({
-            productId: targetProduct.id,
-            categoryId: resolvedCategoryId,
-            isNonFood: isNonFoodCategory(resolvedCategoryId),
-            brand: targetProduct.brand,
+        if (hasRemainingOffer) {
+          continue;
+        }
+        const targetingRules = await this.db.db
+          .select({
+            id: aliasRules.id,
+            matchScope: aliasRules.matchScope,
+            matchKey: aliasRules.matchKey,
           })
-          .where(inArray(offers.id, matchingOfferIds))
-          .run();
-
-        this.db.db
-          .update(shoppingListEntries)
-          .set({
-            productId: targetProduct.id,
-            categoryId: resolvedCategoryId,
-            updatedAt: nowIso,
-          })
-          .where(inArray(shoppingListEntries.selectedOfferId, matchingOfferIds))
-          .run();
-
-        const inserted = this.db.db
-          .insert(aliasRules)
-          .values({
-            ruleType: "offer_product_reassignment",
-            matchScope: "title",
-            matchKey: normalizedTitle,
-            extraMatchKeysJson: "[]",
-            sourceLabel: sourceOffer.title,
-            sourceProductId: sourceOffer.productId,
-            targetProductId: targetProduct.id,
-            targetCategoryId: targetCategoryId || null,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          })
-          .onConflictDoUpdate({
-            target: [aliasRules.matchScope, aliasRules.matchKey],
-            set: {
-              ruleType: "offer_product_reassignment",
-              extraMatchKeysJson: "[]",
-              sourceLabel: sourceOffer.title,
-              sourceProductId: sourceOffer.productId,
-              targetProductId: targetProduct.id,
-              targetCategoryId: targetCategoryId || null,
-              updatedAt: nowIso,
-            },
-          })
-          .returning({ id: aliasRules.id })
-          .get();
-
-        // Remove orphaned Products that no longer have any Offers or targeting Alias Rules
-        for (const oldProductId of previousProductIds) {
-          if (oldProductId === targetProduct.id) {
-            continue;
-          }
-          const remainingOffer = this.db.db
-            .select({ id: offers.id })
-            .from(offers)
-            .where(eq(offers.productId, oldProductId))
-            .get();
-          const targetingRule = this.db.db
-            .select({ id: aliasRules.id })
-            .from(aliasRules)
-            .where(eq(aliasRules.targetProductId, oldProductId))
-            .get();
-          if (!remainingOffer && !targetingRule) {
+          .from(aliasRules)
+          .where(eq(aliasRules.targetProductId, oldProductId))
+          .all();
+        const hasOtherTargetingRule = targetingRules.some(
+          (r) => !(r.matchScope === "title" && r.matchKey === normalizedTitle),
+        );
+        if (!hasOtherTargetingRule) {
+          orphanCleanupStatements.push(
             this.db.db
               .update(watches)
               .set({
                 targetProductId: targetProduct.id,
                 updatedAt: nowIso,
               })
-              .where(eq(watches.targetProductId, oldProductId))
-              .run();
-
+              .where(eq(watches.targetProductId, oldProductId)),
             this.db.db
               .update(shoppingListEntries)
               .set({
@@ -617,123 +532,227 @@ export class AliasRulesService {
                 categoryId: resolvedCategoryId,
                 updatedAt: nowIso,
               })
-              .where(eq(shoppingListEntries.productId, oldProductId))
-              .run();
-
+              .where(eq(shoppingListEntries.productId, oldProductId)),
             this.db.db
               .delete(products)
-              .where(eq(products.id, oldProductId))
-              .run();
-          }
+              .where(eq(products.id, oldProductId)),
+          );
         }
-
-        return {
-          ruleId: inserted.id,
-          affectedOfferCount: updateResult.changes,
-          targetProductId: targetProduct.id,
-          targetCategoryId: resolvedCategoryId,
-        };
       }
 
-      // Offer-level Category reassignment only
-      const updateResult = this.db.db
-        .update(offers)
-        .set({
-          categoryId: targetCategoryId,
-          isNonFood: isNonFoodCategory(targetCategoryId),
-        })
-        .where(inArray(offers.id, matchingOfferIds))
-        .run();
+      const { offerUpdateStatements, shoppingListUpdateStatements } =
+        this.buildChunkedOfferAndShoppingListUpdates({
+          offerIds: matchingOfferIds,
+          offerSet: {
+            productId: targetProduct.id,
+            categoryId: resolvedCategoryId,
+            isNonFood: isNonFoodCategory(resolvedCategoryId),
+            brand: targetProduct.brand,
+          },
+          shoppingListSet: {
+            productId: targetProduct.id,
+            categoryId: resolvedCategoryId,
+            updatedAt: nowIso,
+          },
+        });
 
-      this.db.db
-        .update(shoppingListEntries)
-        .set({
-          categoryId: targetCategoryId,
-          updatedAt: nowIso,
-        })
-        .where(inArray(shoppingListEntries.selectedOfferId, matchingOfferIds))
-        .run();
+      const statements: BatchItem<"sqlite">[] = [
+        ...offerUpdateStatements,
+        ...shoppingListUpdateStatements,
+        this.buildUpsertRuleStatement({
+          ruleType: "offer_product_reassignment",
+          matchScope: "title",
+          matchKey: normalizedTitle,
+          sourceLabel: sourceOffer.title,
+          sourceProductId: sourceOffer.productId,
+          targetProductId: targetProduct.id,
+          targetCategoryId: targetCategoryId || null,
+          nowIso,
+        }),
+        ...orphanCleanupStatements,
+      ];
 
-      // Keep Product.categoryId aligned if all Offers on that Product now belong to targetCategoryId
-      for (const prevProductId of previousProductIds) {
-        const productOffers = this.db.db
-          .select({ categoryId: offers.categoryId })
-          .from(offers)
-          .where(eq(offers.productId, prevProductId))
-          .all();
-        if (
-          productOffers.length > 0 &&
-          productOffers.every((o) => o.categoryId === targetCategoryId)
-        ) {
+      return this.executeRuleMutationBatch({
+        statements,
+        offerUpdateIndices: offerUpdateStatements.map((_, idx) => idx),
+        upsertRuleIndex:
+          offerUpdateStatements.length + shoppingListUpdateStatements.length,
+        targetProductId: targetProduct.id,
+        targetCategoryId: resolvedCategoryId,
+      });
+    }
+
+    // Offer-level Category reassignment only
+    const productCategoryUpdates: BatchItem<"sqlite">[] = [];
+    for (const prevProductId of previousProductIds) {
+      const productOffers = allOffers.filter(
+        (o) => o.productId === prevProductId,
+      );
+      if (
+        productOffers.length > 0 &&
+        productOffers.every(
+          (o) =>
+            matchingOfferIdSet.has(o.id) || o.categoryId === targetCategoryId,
+        )
+      ) {
+        productCategoryUpdates.push(
           this.db.db
             .update(products)
             .set({ categoryId: targetCategoryId, updatedAt: nowIso })
-            .where(eq(products.id, prevProductId))
-            .run();
-        }
+            .where(eq(products.id, prevProductId)),
+        );
       }
+    }
 
-      const inserted = this.db.db
-        .insert(aliasRules)
-        .values({
-          ruleType: "category_reassignment",
-          matchScope: "title",
-          matchKey: normalizedTitle,
-          extraMatchKeysJson: "[]",
-          sourceLabel: sourceOffer.title,
-          sourceProductId: sourceOffer.productId,
-          targetProductId: null,
-          targetCategoryId,
-          createdAt: nowIso,
+    const { offerUpdateStatements, shoppingListUpdateStatements } =
+      this.buildChunkedOfferAndShoppingListUpdates({
+        offerIds: matchingOfferIds,
+        offerSet: {
+          categoryId: targetCategoryId,
+          isNonFood: isNonFoodCategory(targetCategoryId),
+        },
+        shoppingListSet: {
+          categoryId: targetCategoryId,
           updatedAt: nowIso,
-        })
-        .onConflictDoUpdate({
-          target: [aliasRules.matchScope, aliasRules.matchKey],
-          set: {
-            ruleType: "category_reassignment",
-            extraMatchKeysJson: "[]",
-            sourceLabel: sourceOffer.title,
-            sourceProductId: sourceOffer.productId,
-            targetProductId: null,
-            targetCategoryId,
-            updatedAt: nowIso,
-          },
-        })
-        .returning({ id: aliasRules.id })
-        .get();
+        },
+      });
 
-      return {
-        ruleId: inserted.id,
-        affectedOfferCount: updateResult.changes,
-        targetProductId: sourceOffer.productId,
+    const statements: BatchItem<"sqlite">[] = [
+      ...offerUpdateStatements,
+      ...shoppingListUpdateStatements,
+      this.buildUpsertRuleStatement({
+        ruleType: "category_reassignment",
+        matchScope: "title",
+        matchKey: normalizedTitle,
+        sourceLabel: sourceOffer.title,
+        sourceProductId: sourceOffer.productId,
+        targetProductId: null,
         targetCategoryId,
-      };
-    })();
+        nowIso,
+      }),
+      ...productCategoryUpdates,
+    ];
 
-    const rule = this.getRuleById(txResult.ruleId);
+    return this.executeRuleMutationBatch({
+      statements,
+      offerUpdateIndices: offerUpdateStatements.map((_, idx) => idx),
+      upsertRuleIndex:
+        offerUpdateStatements.length + shoppingListUpdateStatements.length,
+      targetProductId: sourceOffer.productId,
+      targetCategoryId,
+    });
+  }
+
+  private buildUpsertRuleStatement(params: {
+    ruleType: AliasRuleType;
+    matchScope: AliasRuleMatchScope;
+    matchKey: string;
+    extraMatchKeysJson?: string;
+    sourceLabel: string;
+    sourceProductId: string | null;
+    targetProductId: string | null;
+    targetCategoryId: string | null;
+    nowIso: string;
+  }): BatchItem<"sqlite"> {
+    const extraMatchKeysJson = params.extraMatchKeysJson ?? "[]";
+    return this.db.db
+      .insert(aliasRules)
+      .values({
+        ruleType: params.ruleType,
+        matchScope: params.matchScope,
+        matchKey: params.matchKey,
+        extraMatchKeysJson,
+        sourceLabel: params.sourceLabel,
+        sourceProductId: params.sourceProductId,
+        targetProductId: params.targetProductId,
+        targetCategoryId: params.targetCategoryId,
+        createdAt: params.nowIso,
+        updatedAt: params.nowIso,
+      })
+      .onConflictDoUpdate({
+        target: [aliasRules.matchScope, aliasRules.matchKey],
+        set: {
+          ruleType: params.ruleType,
+          extraMatchKeysJson,
+          sourceLabel: params.sourceLabel,
+          sourceProductId: params.sourceProductId,
+          targetProductId: params.targetProductId,
+          targetCategoryId: params.targetCategoryId,
+          updatedAt: params.nowIso,
+        },
+      })
+      .returning({ id: aliasRules.id });
+  }
+
+  private buildChunkedOfferAndShoppingListUpdates(params: {
+    offerIds: readonly string[];
+    offerSet: Partial<typeof offers.$inferInsert>;
+    shoppingListSet: Partial<typeof shoppingListEntries.$inferInsert>;
+  }): {
+    offerUpdateStatements: BatchItem<"sqlite">[];
+    shoppingListUpdateStatements: BatchItem<"sqlite">[];
+  } {
+    const idChunks = chunkArray(params.offerIds);
+    const offerUpdateStatements = idChunks.map((chunk) =>
+      this.db.db
+        .update(offers)
+        .set(params.offerSet)
+        .where(inArray(offers.id, chunk)),
+    );
+    const shoppingListUpdateStatements = idChunks.map((chunk) =>
+      this.db.db
+        .update(shoppingListEntries)
+        .set(params.shoppingListSet)
+        .where(inArray(shoppingListEntries.selectedOfferId, chunk)),
+    );
+    return { offerUpdateStatements, shoppingListUpdateStatements };
+  }
+
+  private async executeRuleMutationBatch(params: {
+    statements: readonly BatchItem<"sqlite">[];
+    offerUpdateIndices: readonly number[];
+    upsertRuleIndex: number;
+    targetProductId: string | null;
+    targetCategoryId: string | null;
+  }): Promise<AliasRuleMutationResponse> {
+    const results = await batchInChunks(this.db.db, params.statements);
+    const insertedRows = results[params.upsertRuleIndex] as
+      | Array<{ id: number }>
+      | undefined;
+    const insertedId = insertedRows?.[0]?.id;
+    if (insertedId === undefined) {
+      throw new Error("Kunne ikke indlæse den gemte aliasregel.");
+    }
+
+    const rule = await this.getRuleById(insertedId);
     if (!rule) {
       throw new Error("Kunne ikke indlæse den gemte aliasregel.");
     }
 
+    const affectedOfferCount = params.offerUpdateIndices.reduce(
+      (sum, idx) => sum + getAffectedRows(results[idx]),
+      0,
+    );
+
     return {
       rule,
-      affectedOfferCount: txResult.affectedOfferCount,
-      targetProductId: txResult.targetProductId,
-      targetCategoryId: txResult.targetCategoryId,
+      affectedOfferCount,
+      targetProductId: params.targetProductId,
+      targetCategoryId: params.targetCategoryId,
     };
   }
 
-  deleteRule(id: number): DeleteAliasRuleResponse {
+  async deleteRule(id: number): Promise<DeleteAliasRuleResponse> {
     if (!Number.isInteger(id) || id <= 0) {
       throw new AliasRuleValidationError("Ugyldigt regel-id.");
     }
 
-    const result = this.db.db
+    const result = await this.db.db
       .delete(aliasRules)
       .where(eq(aliasRules.id, id))
       .run();
 
-    if (result.changes === 0) {
+    if (getAffectedRows(result) === 0) {
       throw new AliasRuleNotFoundError(
         `Aliasreglen #${id} blev ikke fundet.`,
       );

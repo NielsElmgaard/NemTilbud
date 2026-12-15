@@ -1,7 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { serveStatic } from "@hono/node-server/serve-static";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type {
   CreateShoppingListEntryRequest,
@@ -22,8 +19,9 @@ import {
   AliasRulesService,
   AliasRuleValidationError,
 } from "./alias-rules/alias-rules-service.js";
-import type { AppDatabase } from "./db/client.js";
-import { categories, chains } from "./db/schema.js";
+import { registerPasswordAuth } from "./auth/password-auth.js";
+import type { AppDatabase } from "./db/database.js";
+import { categories, chains, offers, products } from "./db/schema.js";
 import type {
   CircularDataSource,
   Clock,
@@ -32,6 +30,7 @@ import {
   createConfiguredSyncService,
   type SyncTrigger,
 } from "./ingestion/sync-service.js";
+import type { SyncDispatcher } from "./ingestion/sync-dispatcher.js";
 import { PriceHistoryService } from "./history/price-history-service.js";
 import type { OfferClassifier } from "./matching/offer-classifier.js";
 import { OffersService, type QueryOffersParams } from "./offers/offers-service.js";
@@ -137,7 +136,9 @@ export interface CreateAppOptions {
   classifier?: OfferClassifier;
   watchEventBus?: WatchEventBus;
   onWatchMatched?: WatchMatchedListener;
-  staticDir?: string;
+  appPassword?: string;
+  sessionSecret?: string;
+  syncDispatcher?: SyncDispatcher;
 }
 
 export function createApp(options: CreateAppOptions): Hono {
@@ -152,6 +153,7 @@ export function createApp(options: CreateAppOptions): Hono {
     settingsService,
     watchEventBus: options.watchEventBus,
     onWatchMatched: options.onWatchMatched,
+    syncDispatcher: options.syncDispatcher,
   });
   const nextWeekWarningService = new NextWeekWarningService({ db, clock });
   const priceHistoryService = new PriceHistoryService({ db, clock });
@@ -180,8 +182,14 @@ export function createApp(options: CreateAppOptions): Hono {
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
-  app.get("/api/settings", (c) => {
-    return c.json(settingsService.getSettings());
+  registerPasswordAuth(app, {
+    appPassword: options.appPassword,
+    sessionSecret: options.sessionSecret,
+    clock,
+  });
+
+  app.get("/api/settings", async (c) => {
+    return c.json(await settingsService.getSettings());
   });
 
   app.patch("/api/settings", async (c) => {
@@ -193,7 +201,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const updated = settingsService.updateSettings(body);
+      const updated = await settingsService.updateSettings(body);
       return c.json(updated);
     } catch (error) {
       if (error instanceof SettingsValidationError) {
@@ -203,8 +211,8 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.get("/api/chains", (c) => {
-    const rows = db.db
+  app.get("/api/chains", async (c) => {
+    const rows = await db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
@@ -222,8 +230,8 @@ export function createApp(options: CreateAppOptions): Hono {
     });
   });
 
-  app.get("/api/categories", (c) => {
-    const rows = db.db
+  app.get("/api/categories", async (c) => {
+    const rows = await db.db
       .select()
       .from(categories)
       .orderBy(asc(categories.sortOrder))
@@ -245,7 +253,8 @@ export function createApp(options: CreateAppOptions): Hono {
       if (
         body?.trigger === "manual" ||
         body?.trigger === "auto" ||
-        body?.trigger === "cli"
+        body?.trigger === "cli" ||
+        body?.trigger === "scheduled"
       ) {
         trigger = body.trigger;
       }
@@ -253,81 +262,102 @@ export function createApp(options: CreateAppOptions): Hono {
       // Optional JSON body
     }
 
+    if (options.syncDispatcher) {
+      const dispatched = await syncService.dispatchCloudSync(
+        trigger,
+        options.syncDispatcher,
+      );
+      if (dispatched.httpStatus === 502) {
+        return c.json(
+          { error: dispatched.error, syncRunId: dispatched.syncRunId },
+          502,
+        );
+      }
+      return c.json(dispatched.body, 202);
+    }
+
     const result = await syncService.runSync(trigger);
     return c.json(result);
   });
 
-  app.get("/api/sync/status", (c) => {
-    return c.json(syncService.getSyncStatus());
+  app.get("/api/sync/status", async (c) => {
+    return c.json(await syncService.getSyncStatus());
   });
 
-  app.get("/api/offers", (c) => {
-    const result = offersService.queryOffers(
+  app.get("/api/offers", async (c) => {
+    const result = await offersService.queryOffers(
       parseOffersQuery((name) => c.req.query(name)),
     );
 
     return c.json(result);
   });
 
-  app.get("/api/products", (c) => {
-    const productRows = db.sqlite
-      .prepare<
-        [],
-        {
-          id: string;
-          name: string;
-          brand: string | null;
-          categoryId: string;
-          categoryName: string;
-          standardUnit: string | null;
-        }
-      >(
-        `SELECT
-          p.id AS id,
-          p.name AS name,
-          p.brand AS brand,
-          p.category_id AS categoryId,
-          COALESCE(c.name, p.category_id) AS categoryName,
-          latest_units.standard_unit AS standardUnit
-        FROM products p
-        LEFT JOIN categories c ON p.category_id = c.id
-        LEFT JOIN (
-          SELECT
-            product_id,
-            standard_unit,
-            MAX(valid_to)
-          FROM offers
-          WHERE product_id IS NOT NULL
-            AND standard_unit IS NOT NULL
-          GROUP BY product_id
-        ) latest_units ON latest_units.product_id = p.id
-        ORDER BY p.name ASC`,
-      )
+  app.get("/api/products", async (c) => {
+    const productRows = await db.db
+      .select({
+        id: products.id,
+        name: products.name,
+        brand: products.brand,
+        categoryId: products.categoryId,
+        categoryName: categories.name,
+      })
+      .from(products)
+      .leftJoin(categories, eq(products.categoryId, categories.id))
+      .orderBy(asc(products.name))
       .all();
+
+    const offerUnitRows =
+      productRows.length > 0
+        ? await db.db
+            .select({
+              productId: offers.productId,
+              standardUnit: offers.standardUnit,
+            })
+            .from(offers)
+            .where(
+              and(isNotNull(offers.productId), isNotNull(offers.standardUnit)),
+            )
+            .orderBy(desc(offers.validTo), desc(offers.id))
+            .all()
+        : [];
+
+    const latestUnitByProductId = new Map<string, StandardUnit>();
+    for (const row of offerUnitRows) {
+      if (
+        row.productId &&
+        row.standardUnit &&
+        !latestUnitByProductId.has(row.productId)
+      ) {
+        latestUnitByProductId.set(
+          row.productId,
+          row.standardUnit as StandardUnit,
+        );
+      }
+    }
 
     const result: ProductSummaryDto[] = productRows.map((row) => ({
       id: row.id,
       name: row.name,
       brand: row.brand,
       categoryId: row.categoryId,
-      categoryName: row.categoryName,
-      standardUnit: (row.standardUnit as StandardUnit | null) ?? null,
+      categoryName: row.categoryName ?? row.categoryId,
+      standardUnit: latestUnitByProductId.get(row.id) ?? null,
     }));
 
     return c.json({ products: result });
   });
 
-  app.get("/api/products/:id/history", (c) => {
+  app.get("/api/products/:id/history", async (c) => {
     const productId = c.req.param("id");
-    const history = priceHistoryService.getProductHistory(productId);
+    const history = await priceHistoryService.getProductHistory(productId);
     if (!history) {
       return c.json({ error: "Produkt ikke fundet" }, 404);
     }
     return c.json(history);
   });
 
-  app.get("/api/alias-rules", (c) => {
-    return c.json({ rules: aliasRulesService.listRules() });
+  app.get("/api/alias-rules", async (c) => {
+    return c.json({ rules: await aliasRulesService.listRules() });
   });
 
   app.post("/api/alias-rules/merge-products", async (c) => {
@@ -339,7 +369,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const result = aliasRulesService.mergeProducts(body);
+      const result = await aliasRulesService.mergeProducts(body);
       return c.json(result, 201);
     } catch (error) {
       if (error instanceof AliasRuleValidationError) {
@@ -361,7 +391,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const result = aliasRulesService.reassign(body);
+      const result = await aliasRulesService.reassign(body);
       return c.json(result, 201);
     } catch (error) {
       if (error instanceof AliasRuleValidationError) {
@@ -374,14 +404,14 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.delete("/api/alias-rules/:id", (c) => {
+  app.delete("/api/alias-rules/:id", async (c) => {
     const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt regel-id." }, 400);
     }
 
     try {
-      const result = aliasRulesService.deleteRule(id);
+      const result = await aliasRulesService.deleteRule(id);
       return c.json(result);
     } catch (error) {
       if (error instanceof AliasRuleValidationError) {
@@ -394,12 +424,12 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.get("/api/shopping-list", (c) => {
+  app.get("/api/shopping-list", async (c) => {
     const context = parseWarningContextQuery(
       c.req.query("chainIds"),
       c.req.query("includeNonFood"),
     );
-    return c.json(shoppingListService.listEntries(context));
+    return c.json(await shoppingListService.listEntries(context));
   });
 
   app.post("/api/shopping-list", async (c) => {
@@ -416,7 +446,10 @@ export function createApp(options: CreateAppOptions): Hono {
     );
 
     try {
-      const { entry, created } = shoppingListService.createEntry(body, context);
+      const { entry, created } = await shoppingListService.createEntry(
+        body,
+        context,
+      );
       return c.json(entry, created ? 201 : 200);
     } catch (error) {
       if (error instanceof ShoppingListValidationError) {
@@ -448,7 +481,7 @@ export function createApp(options: CreateAppOptions): Hono {
     );
 
     try {
-      const updated = shoppingListService.updateEntry(id, body, context);
+      const updated = await shoppingListService.updateEntry(id, body, context);
       return c.json(updated);
     } catch (error) {
       if (error instanceof ShoppingListValidationError) {
@@ -461,14 +494,14 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.delete("/api/shopping-list/:id", (c) => {
+  app.delete("/api/shopping-list/:id", async (c) => {
     const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
 
     try {
-      shoppingListService.deleteEntry(id);
+      await shoppingListService.deleteEntry(id);
       return c.json({ deleted: true, id });
     } catch (error) {
       if (error instanceof ShoppingListNotFoundError) {
@@ -478,7 +511,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.delete("/api/shopping-list", (c) => {
+  app.delete("/api/shopping-list", async (c) => {
     const scope = c.req.query("scope");
     if (scope !== "checked" && scope !== "all") {
       return c.json(
@@ -487,12 +520,12 @@ export function createApp(options: CreateAppOptions): Hono {
       );
     }
 
-    const result = shoppingListService.clearEntries(scope);
+    const result = await shoppingListService.clearEntries(scope);
     return c.json(result);
   });
 
-  app.get("/api/watches", (c) => {
-    return c.json(watchService.listWatches());
+  app.get("/api/watches", async (c) => {
+    return c.json(await watchService.listWatches());
   });
 
   app.post("/api/watches", async (c) => {
@@ -504,7 +537,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const created = watchService.createWatch(body);
+      const created = await watchService.createWatch(body);
       return c.json(created, 201);
     } catch (error) {
       if (error instanceof WatchValidationError) {
@@ -531,7 +564,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const updated = watchService.updateWatch(id, body);
+      const updated = await watchService.updateWatch(id, body);
       return c.json(updated);
     } catch (error) {
       if (error instanceof WatchValidationError) {
@@ -544,14 +577,14 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.delete("/api/watches/:id", (c) => {
+  app.delete("/api/watches/:id", async (c) => {
     const id = parsePositiveIntId(c.req.param("id"));
     if (id === null) {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
 
     try {
-      return c.json(watchService.deleteWatch(id));
+      return c.json(await watchService.deleteWatch(id));
     } catch (error) {
       if (error instanceof WatchNotFoundError) {
         return c.json({ error: error.message }, 404);
@@ -560,7 +593,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
-  app.get("/api/watch-matches", (c) => {
+  app.get("/api/watch-matches", async (c) => {
     const unreadOnlyParam = c.req.query("unreadOnly");
     const watchIdParam = c.req.query("watchId");
     let watchId: number | undefined;
@@ -573,15 +606,15 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     return c.json(
-      watchService.listWatchMatches({
+      await watchService.listWatchMatches({
         unreadOnly: unreadOnlyParam === "true",
         watchId,
       }),
     );
   });
 
-  app.post("/api/watch-matches/mark-all-seen", (c) => {
-    return c.json(watchService.markAllWatchMatchesSeen());
+  app.post("/api/watch-matches/mark-all-seen", async (c) => {
+    return c.json(await watchService.markAllWatchMatchesSeen());
   });
 
   app.patch("/api/watch-matches/:id/seen", async (c) => {
@@ -610,7 +643,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const updated = watchService.markWatchMatchSeen(id, seen);
+      const updated = await watchService.markWatchMatchSeen(id, seen);
       return c.json(updated);
     } catch (error) {
       if (error instanceof WatchValidationError) {
@@ -629,7 +662,7 @@ export function createApp(options: CreateAppOptions): Hono {
       return c.json({ error: "Ugyldigt id" }, 400);
     }
 
-    const match = watchService.getWatchMatchById(id);
+    const match = await watchService.getWatchMatchById(id);
     if (!match) {
       return c.json({ error: `Fund ikke fundet: ${id}` }, 404);
     }
@@ -654,7 +687,7 @@ export function createApp(options: CreateAppOptions): Hono {
     );
 
     try {
-      const { entry, created } = shoppingListService.addOfferEntry(
+      const { entry, created } = await shoppingListService.addOfferEntry(
         {
           selectedOfferId: match.offerId,
           quantity,
@@ -685,7 +718,7 @@ export function createApp(options: CreateAppOptions): Hono {
     }
 
     try {
-      const result = tripPlanService.optimize(body);
+      const result = await tripPlanService.optimize(body);
       return c.json(result);
     } catch (error) {
       if (error instanceof TripPlanValidationError) {
@@ -694,22 +727,8 @@ export function createApp(options: CreateAppOptions): Hono {
       throw error;
     }
   });
-  if (options.staticDir && fs.existsSync(options.staticDir)) {
-    const resolvedStaticDir = path.resolve(options.staticDir);
-    const relativeRoot = path.relative(process.cwd(), resolvedStaticDir) || ".";
-    const indexHtmlPath = path.join(resolvedStaticDir, "index.html");
-
-    app.use("/*", serveStatic({ root: relativeRoot }));
-
-    if (fs.existsSync(indexHtmlPath)) {
-      app.get("*", (c) => {
-        if (c.req.path.startsWith("/api/")) {
-          return c.json({ error: "Not found" }, 404);
-        }
-        return c.html(fs.readFileSync(indexHtmlPath, "utf8"));
-      });
-    }
-  }
+  app.all("/api", (c) => c.json({ error: "Not found" }, 404));
+  app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
   return app;
 }

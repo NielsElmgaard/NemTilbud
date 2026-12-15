@@ -1,5 +1,5 @@
 import { inArray } from "drizzle-orm";
-import type { AppDatabase } from "./client.js";
+import { type AppDatabase, queryInChunks } from "./database.js";
 import { categories, products } from "./schema.js";
 
 export interface HydratedProductRecord {
@@ -21,27 +21,29 @@ export interface HydratedProductsAndCategories {
 
 /**
  * Batch-hydrates canonical Products and Categories (including each Product's
- * fallback categoryId) in at most two SQLite queries.
+ * fallback categoryId) using D1-safe chunked `IN (...)` queries.
  */
-export function hydrateProductsAndCategories(
+export async function hydrateProductsAndCategories(
   db: AppDatabase,
   productIds: ReadonlySet<string>,
   initialCategoryIds: ReadonlySet<string>,
-): HydratedProductsAndCategories {
+): Promise<HydratedProductsAndCategories> {
   const categoryIds = new Set<string>(initialCategoryIds);
   const productsById = new Map<string, HydratedProductRecord>();
 
   if (productIds.size > 0) {
-    const productRows = db.db
-      .select({
-        id: products.id,
-        name: products.name,
-        brand: products.brand,
-        categoryId: products.categoryId,
-      })
-      .from(products)
-      .where(inArray(products.id, [...productIds]))
-      .all();
+    const productRows = await queryInChunks([...productIds], (chunk) =>
+      db.db
+        .select({
+          id: products.id,
+          name: products.name,
+          brand: products.brand,
+          categoryId: products.categoryId,
+        })
+        .from(products)
+        .where(inArray(products.id, chunk))
+        .all(),
+    );
 
     for (const product of productRows) {
       productsById.set(product.id, product);
@@ -51,11 +53,13 @@ export function hydrateProductsAndCategories(
 
   const categoriesById = new Map<string, HydratedCategoryRecord>();
   if (categoryIds.size > 0) {
-    const categoryRows = db.db
-      .select({ id: categories.id, name: categories.name })
-      .from(categories)
-      .where(inArray(categories.id, [...categoryIds]))
-      .all();
+    const categoryRows = await queryInChunks([...categoryIds], (chunk) =>
+      db.db
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .where(inArray(categories.id, chunk))
+        .all(),
+    );
 
     for (const category of categoryRows) {
       categoriesById.set(category.id, category);

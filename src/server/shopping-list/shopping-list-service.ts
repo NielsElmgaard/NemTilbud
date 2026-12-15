@@ -10,7 +10,7 @@ import type {
   StandardUnit,
   UpdateShoppingListEntryRequest,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import { type AppDatabase, getAffectedRows } from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
   chains,
@@ -104,8 +104,10 @@ export class ShoppingListService {
       new NextWeekWarningService({ db: options.db, clock: options.clock });
   }
 
-  listEntries(context?: ShoppingListWarningContext): ShoppingListResponse {
-    const entries = this.hydrateEntries(undefined, context);
+  async listEntries(
+    context?: ShoppingListWarningContext,
+  ): Promise<ShoppingListResponse> {
+    const entries = await this.hydrateEntries(undefined, context);
 
     let uncheckedEntries = 0;
     let checkedEntries = 0;
@@ -142,16 +144,17 @@ export class ShoppingListService {
     };
   }
 
-  listUncheckedEntries(
+  async listUncheckedEntries(
     context?: ShoppingListWarningContext,
-  ): ShoppingListEntryDto[] {
-    return this.listEntries(context).entries.filter((entry) => !entry.checked);
+  ): Promise<ShoppingListEntryDto[]> {
+    const { entries } = await this.listEntries(context);
+    return entries.filter((entry) => !entry.checked);
   }
 
-  addOfferEntry(
+  async addOfferEntry(
     input: AddOfferEntryInput,
     context?: ShoppingListWarningContext,
-  ): { entry: ShoppingListEntryDto; created: boolean } {
+  ): Promise<{ entry: ShoppingListEntryDto; created: boolean }> {
     if (
       typeof input.selectedOfferId !== "string" ||
       input.selectedOfferId.trim().length === 0
@@ -163,7 +166,7 @@ export class ShoppingListService {
     const selectedOfferId = input.selectedOfferId.trim();
     const quantity = parseQuantity(input.quantity, 1);
 
-    const offerRow = this.db.db
+    const offerRow = await this.db.db
       .select({
         id: offers.id,
         title: offers.title,
@@ -182,7 +185,7 @@ export class ShoppingListService {
 
     const nowIso = this.clock().toISOString();
 
-    const existing = this.db.db
+    const existing = await this.db.db
       .select()
       .from(shoppingListEntries)
       .where(
@@ -195,7 +198,7 @@ export class ShoppingListService {
       .get();
 
     if (existing) {
-      this.db.db
+      await this.db.db
         .update(shoppingListEntries)
         .set({
           quantity: existing.quantity + quantity,
@@ -206,11 +209,11 @@ export class ShoppingListService {
         .where(eq(shoppingListEntries.id, existing.id))
         .run();
 
-      const updated = this.hydrateSingleEntry(existing.id, context);
+      const updated = await this.hydrateSingleEntry(existing.id, context);
       return { entry: updated, created: false };
     }
 
-    const inserted = this.db.db
+    const inserted = await this.db.db
       .insert(shoppingListEntries)
       .values({
         kind: "offer",
@@ -226,19 +229,23 @@ export class ShoppingListService {
       .returning({ id: shoppingListEntries.id })
       .get();
 
-    const entry = this.hydrateSingleEntry(inserted.id, context);
+    if (!inserted) {
+      throw new Error("Kunne ikke oprette indkøbsliste-post.");
+    }
+
+    const entry = await this.hydrateSingleEntry(inserted.id, context);
     return { entry, created: true };
   }
 
-  addFreeTextEntry(
+  async addFreeTextEntry(
     input: AddFreeTextEntryInput,
     context?: ShoppingListWarningContext,
-  ): ShoppingListEntryDto {
+  ): Promise<ShoppingListEntryDto> {
     const label = parseLabel(input.label);
     const quantity = parseQuantity(input.quantity, 1);
     const nowIso = this.clock().toISOString();
 
-    const inserted = this.db.db
+    const inserted = await this.db.db
       .insert(shoppingListEntries)
       .values({
         kind: "free_text",
@@ -254,13 +261,17 @@ export class ShoppingListService {
       .returning({ id: shoppingListEntries.id })
       .get();
 
+    if (!inserted) {
+      throw new Error("Kunne ikke oprette indkøbsliste-post.");
+    }
+
     return this.hydrateSingleEntry(inserted.id, context);
   }
 
-  createEntry(
+  async createEntry(
     body: CreateShoppingListEntryRequest,
     context?: ShoppingListWarningContext,
-  ): { entry: ShoppingListEntryDto; created: boolean } {
+  ): Promise<{ entry: ShoppingListEntryDto; created: boolean }> {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new ShoppingListValidationError("Ugyldig forespørgsel");
     }
@@ -276,7 +287,7 @@ export class ShoppingListService {
     }
 
     if (body.kind === "free_text") {
-      const entry = this.addFreeTextEntry(
+      const entry = await this.addFreeTextEntry(
         {
           label: body.label,
           quantity: body.quantity,
@@ -291,12 +302,12 @@ export class ShoppingListService {
     );
   }
 
-  updateEntry(
+  async updateEntry(
     id: number,
     patch: UpdateShoppingListEntryRequest,
     context?: ShoppingListWarningContext,
-  ): ShoppingListEntryDto {
-    const existing = this.db.db
+  ): Promise<ShoppingListEntryDto> {
+    const existing = await this.db.db
       .select()
       .from(shoppingListEntries)
       .where(eq(shoppingListEntries.id, id))
@@ -330,7 +341,7 @@ export class ShoppingListService {
 
     const nowIso = this.clock().toISOString();
 
-    this.db.db
+    await this.db.db
       .update(shoppingListEntries)
       .set({
         quantity: nextQuantity,
@@ -344,20 +355,22 @@ export class ShoppingListService {
     return this.hydrateSingleEntry(id, context);
   }
 
-  deleteEntry(id: number): void {
-    const result = this.db.db
+  async deleteEntry(id: number): Promise<void> {
+    const result = await this.db.db
       .delete(shoppingListEntries)
       .where(eq(shoppingListEntries.id, id))
       .run();
 
-    if (result.changes === 0) {
+    if (getAffectedRows(result) === 0) {
       throw new ShoppingListNotFoundError(
         `Indkøbsliste-post ikke fundet: ${id}`,
       );
     }
   }
 
-  clearEntries(scope: ClearShoppingListScope): ClearShoppingListResponse {
+  async clearEntries(
+    scope: ClearShoppingListScope,
+  ): Promise<ClearShoppingListResponse> {
     if (scope !== "checked" && scope !== "all") {
       throw new ShoppingListValidationError(
         "scope skal være 'checked' eller 'all'",
@@ -366,25 +379,27 @@ export class ShoppingListService {
 
     const result =
       scope === "checked"
-        ? this.db.db
+        ? await this.db.db
             .delete(shoppingListEntries)
             .where(eq(shoppingListEntries.checked, true))
             .run()
-        : this.db.db.delete(shoppingListEntries).run();
+        : await this.db.db.delete(shoppingListEntries).run();
 
     return {
-      deletedCount: result.changes,
+      deletedCount: getAffectedRows(result),
       scope,
     };
   }
 
-  private resolveWarningContext(
+  private async resolveWarningContext(
     context?: ShoppingListWarningContext,
-  ): { activeChainIds: readonly string[]; includeNonFood: boolean } {
+  ): Promise<{ activeChainIds: readonly string[]; includeNonFood: boolean }> {
     const needsSettings =
       context?.activeChainIds === undefined ||
       context?.includeNonFood === undefined;
-    const settings = needsSettings ? this.settingsService.getSettings() : null;
+    const settings = needsSettings
+      ? await this.settingsService.getSettings()
+      : null;
 
     return {
       activeChainIds:
@@ -394,11 +409,11 @@ export class ShoppingListService {
     };
   }
 
-  private hydrateSingleEntry(
+  private async hydrateSingleEntry(
     id: number,
     context?: ShoppingListWarningContext,
-  ): ShoppingListEntryDto {
-    const hydrated = this.hydrateEntries(id, context);
+  ): Promise<ShoppingListEntryDto> {
+    const hydrated = await this.hydrateEntries(id, context);
     const entry = hydrated[0];
     if (!entry) {
       throw new ShoppingListNotFoundError(
@@ -408,10 +423,10 @@ export class ShoppingListService {
     return entry;
   }
 
-  private hydrateEntries(
+  private async hydrateEntries(
     onlyEntryId?: number,
     context?: ShoppingListWarningContext,
-  ): ShoppingListEntryDto[] {
+  ): Promise<ShoppingListEntryDto[]> {
     const now = this.clock();
     const nowIso = now.toISOString();
 
@@ -448,8 +463,8 @@ export class ShoppingListService {
 
     const rows =
       onlyEntryId !== undefined
-        ? baseQuery.where(eq(shoppingListEntries.id, onlyEntryId)).all()
-        : baseQuery
+        ? await baseQuery.where(eq(shoppingListEntries.id, onlyEntryId)).all()
+        : await baseQuery
             .orderBy(
               asc(shoppingListEntries.checked),
               asc(shoppingListEntries.id),
@@ -473,7 +488,7 @@ export class ShoppingListService {
       }
     }
 
-    const { productsById, categoriesById } = hydrateProductsAndCategories(
+    const { productsById, categoriesById } = await hydrateProductsAndCategories(
       this.db,
       productIds,
       rawCategoryIds,
@@ -506,20 +521,21 @@ export class ShoppingListService {
       }
     }
 
-    const warningsByOfferId =
-      warningTargetsByOfferId.size > 0
-        ? (() => {
-            const resolved = this.resolveWarningContext(context);
-            return this.nextWeekWarningService.computeWarningsForOffers(
-              [...warningTargetsByOfferId.values()],
-              {
-                activeChainIds: resolved.activeChainIds,
-                includeNonFood: resolved.includeNonFood,
-                now,
-              },
-            );
-          })()
-        : new Map();
+    let warningsByOfferId: Map<string, Awaited<ReturnType<NextWeekWarningService["computeWarningForOffer"]>>>;
+    if (warningTargetsByOfferId.size > 0) {
+      const resolved = await this.resolveWarningContext(context);
+      warningsByOfferId =
+        await this.nextWeekWarningService.computeWarningsForOffers(
+          [...warningTargetsByOfferId.values()],
+          {
+            activeChainIds: resolved.activeChainIds,
+            includeNonFood: resolved.includeNonFood,
+            now,
+          },
+        );
+    } else {
+      warningsByOfferId = new Map();
+    }
 
     return rows.map((row) => {
       const { entry, offer, chain } = row;

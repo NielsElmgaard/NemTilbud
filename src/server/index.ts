@@ -3,16 +3,25 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createDatabase } from "./db/client.js";
 import { TjekDataSource } from "./ingestion/tjek-data-source.js";
+import { registerNodeStaticAssets } from "./node-static.js";
 
 const port = Number(process.env.PORT ?? "3001");
 const databasePath =
   process.env.DATABASE_PATH ?? path.resolve(process.cwd(), "data/nemtilbud.db");
 const staticDir =
   process.env.STATIC_DIR ?? path.resolve(process.cwd(), "dist/client");
+const appPassword = process.env.APP_PASSWORD;
+const sessionSecret = process.env.SESSION_SECRET;
 
 const db = createDatabase(databasePath);
 const dataSource = new TjekDataSource();
-const app = createApp({ db, dataSource, staticDir });
+const app = createApp({
+  db,
+  dataSource,
+  appPassword,
+  sessionSecret,
+});
+registerNodeStaticAssets(app, staticDir);
 
 const server = serve(
   {

@@ -4,7 +4,7 @@ import type {
   NextWeekWarningKind,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { chains, offers, products } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
@@ -122,10 +122,10 @@ export class NextWeekWarningService {
     this.clock = options.clock;
   }
 
-  computeWarningsForOffers(
+  async computeWarningsForOffers(
     targets: readonly WarningTargetOffer[],
     options: ComputeNextWeekWarningsOptions = {},
-  ): Map<string, NextWeekWarningDto | null> {
+  ): Promise<Map<string, NextWeekWarningDto | null>> {
     const result = new Map<string, NextWeekWarningDto | null>();
     if (targets.length === 0) {
       return result;
@@ -174,7 +174,7 @@ export class NextWeekWarningService {
       conditions.push(eq(offers.isNonFood, false));
     }
 
-    const rows = this.db.db
+    const rows = await this.db.db
       .select({
         offer: {
           id: offers.id,
@@ -314,10 +314,11 @@ export class NextWeekWarningService {
     return result;
   }
 
-  computeWarningForOffer(
+  async computeWarningForOffer(
     target: WarningTargetOffer,
     options: ComputeNextWeekWarningsOptions = {},
-  ): NextWeekWarningDto | null {
-    return this.computeWarningsForOffers([target], options).get(target.id) ?? null;
+  ): Promise<NextWeekWarningDto | null> {
+    const warnings = await this.computeWarningsForOffers([target], options);
+    return warnings.get(target.id) ?? null;
   }
 }

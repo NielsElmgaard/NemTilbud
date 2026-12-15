@@ -137,6 +137,7 @@ export const syncRuns = sqliteTable("sync_runs", {
     .notNull()
     .default(0),
   totalOffersIngested: integer("total_offers_ingested").notNull().default(0),
+  errorMessage: text("error_message"),
 });
 
 export const syncChainResults = sqliteTable("sync_chain_results", {

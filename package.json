@@ -13,6 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "sync": "tsx src/server/cli/sync.ts",
+    "db:export-d1": "tsx src/server/cli/export-d1.ts",
+    "sync:d1": "tsx src/server/cli/sync-d1.ts",
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
