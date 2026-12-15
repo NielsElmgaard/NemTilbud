@@ -48,6 +48,7 @@ export function isNonFoodCategory(categoryId: string): boolean {
 interface BrandEntry {
   canonical: string;
   aliases: readonly string[];
+  excludePatterns?: readonly RegExp[];
 }
 
 const KNOWN_BRANDS: readonly BrandEntry[] = [
@@ -77,7 +78,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Tulip", aliases: ["tulip"] },
   { canonical: "Gøl", aliases: ["gøl"] },
   { canonical: "Steff Houlberg", aliases: ["steff houlberg"] },
-  { canonical: "Stryhns", aliases: ["stryhns"] },
+  { canonical: "Stryhns", aliases: ["stryhn's", "stryhns"] },
   { canonical: "K-Salat", aliases: ["k-salat"] },
   { canonical: "Graasten", aliases: ["graasten"] },
   { canonical: "Den Grønne Slagter", aliases: ["den grønne slagter"] },
@@ -114,7 +115,11 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Sprite", aliases: ["sprite"] },
   { canonical: "Tuborg", aliases: ["tuborg"] },
   { canonical: "Carlsberg", aliases: ["carlsberg"] },
-  { canonical: "Royal", aliases: ["royal export", "royal classic", "royal pilsner", "royal"] },
+  {
+    canonical: "Royal",
+    aliases: ["royal export", "royal classic", "royal pilsner", "royal"],
+    excludePatterns: [/\broyal\s+(?:greenland|canin|copenhagen|dansk|oak)\b/i],
+  },
   { canonical: "Heineken", aliases: ["heineken"] },
   { canonical: "Harboe", aliases: ["harboe"] },
   { canonical: "Rynkeby", aliases: ["rynkeby"] },
@@ -127,7 +132,14 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Aqua d'Or", aliases: ["aqua d'or", "aqua dor"] },
   { canonical: "Somersby", aliases: ["somersby"] },
   { canonical: "KiMs", aliases: ["kims"] },
-  { canonical: "Taffel", aliases: ["taffel"] },
+  {
+    canonical: "Taffel",
+    aliases: ["taffel"],
+    excludePatterns: [
+      /\baalborg\s+taffel\b/i,
+      /\btaffel\s+(?:akvavit|aquavit|vand|vin|salt)\b/i,
+    ],
+  },
   { canonical: "Lay's", aliases: ["lay's", "lays"] },
   { canonical: "Pringles", aliases: ["pringles"] },
   { canonical: "Haribo", aliases: ["haribo"] },
@@ -144,6 +156,10 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Barilla", aliases: ["barilla"] },
   { canonical: "De Cecco", aliases: ["de cecco"] },
   { canonical: "Knorr", aliases: ["knorr"] },
+  {
+    canonical: "Jensens Køkken",
+    aliases: ["jensens køkken", "jensen's køkken", "jensens", "jensen's"],
+  },
   { canonical: "Heinz", aliases: ["heinz"] },
   { canonical: "Beauvais", aliases: ["beauvais"] },
   { canonical: "Bähncke", aliases: ["bähncke", "bahncke"] },
@@ -486,6 +502,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "makrel",
       "tun",
       "rejer",
+      "royal greenland",
       "krebsehaler",
       "muslinger",
       "fiskefilet",
@@ -501,6 +518,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
     keywords: [
       "leverpostej",
       "postej",
+      "stryhn's",
       "stryhns",
       "spegepølse",
       "3-stjernet",
@@ -674,6 +692,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "snaps",
       "akvavit",
       "aquavit",
+      "aalborg taffel",
       "gin",
       "vodka",
       "rom",
@@ -939,6 +958,8 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "ærter",
       "oliven",
       "rødbeder",
+      "herregårdsrødkål",
+      "herregårds rødkål",
       "asier",
       "agurkesalat",
       "krydderi",
@@ -1179,6 +1200,12 @@ const PROMO_NOISE_WORDS = new Set([
   "af",
   "og",
   "original",
+  "dansk",
+  "danske",
+  "frisk",
+  "friske",
+  "ovnklar",
+  "ovnklare",
 ]);
 
 function escapeRegExp(value: string): string {
@@ -1198,8 +1225,12 @@ export function slugifyDanish(value: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+function normalizeApostrophes(value: string): string {
+  return value.replace(/[’‘ʼ´`]/g, "'");
+}
+
 function cleanTitleText(rawTitle: string): string {
-  let text = rawTitle.trim();
+  let text = normalizeApostrophes(rawTitle).trim();
   // Remove multipacks and pack sizes ("24 x 33 cl", "380-600 g", "250 g", "1,5 l", "10 stk.", "6-pak", "½ kg")
   text = text.replace(
     /\b\d{1,3}\s*[x×]\s*\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/gi,
@@ -1222,6 +1253,9 @@ function cleanTitleText(rawTitle: string): string {
 function extractBrand(title: string): { brand: string | null; remainder: string } {
   const lowerTitle = title.toLowerCase();
   for (const entry of KNOWN_BRANDS) {
+    if (entry.excludePatterns?.some((pattern) => pattern.test(lowerTitle))) {
+      continue;
+    }
     for (const alias of entry.aliases) {
       const re = new RegExp(`(^|[\\s-])${escapeRegExp(alias)}(?=$|[\\s.,;:-])`, "i");
       const match = re.exec(lowerTitle);
@@ -1239,12 +1273,22 @@ function extractBrand(title: string): { brand: string | null; remainder: string 
 }
 
 function tokenizeNormalized(text: string): string[] {
-  return text
+  const preserveFreshForPasta = /\bfrisk\s+pasta\b/i.test(text);
+  return normalizeApostrophes(text)
     .toLowerCase()
+    .replace(/'/g, "")
     .replace(/[^a-z0-9æøåéöäß\s-]+/g, " ")
     .split(/[\s-]+/)
     .map((tok) => tok.trim())
-    .filter((tok) => tok.length >= 2 && !PROMO_NOISE_WORDS.has(tok));
+    .filter((tok) => {
+      if (tok.length < 2) {
+        return false;
+      }
+      if (preserveFreshForPasta && tok === "frisk") {
+        return true;
+      }
+      return !PROMO_NOISE_WORDS.has(tok);
+    });
 }
 
 function toDisplayCase(text: string): string {
@@ -1612,7 +1656,7 @@ function classifyCategory(
   }
 
   const fromTitle = classifyCategoryFromText(
-    title.toLowerCase().trim(),
+    normalizeApostrophes(title).toLowerCase().trim(),
     validCategoryIds,
     nonFoodCategory,
   );
@@ -1622,7 +1666,7 @@ function classifyCategory(
 
   if (description) {
     const fromDescription = classifyCategoryFromText(
-      description.toLowerCase().trim(),
+      normalizeApostrophes(description).toLowerCase().trim(),
       validCategoryIds,
       nonFoodCategory,
     );
@@ -1657,14 +1701,119 @@ export interface ComputedOfferKey {
   normalizedKey: string;
 }
 
+const ELLIPTICAL_COMPOUND_HEADS: readonly string[] = Array.from(
+  new Set([
+    ...CATEGORY_RULES.flatMap((rule) => rule.compoundHeads ?? []),
+    "marmelade",
+    "syltetøj",
+    "juice",
+    "most",
+    "saft",
+    "sodavand",
+    "vand",
+    "vin",
+    "øl",
+    "kaffe",
+    "te",
+    "kakao",
+    "chokolade",
+    "smør",
+    "grød",
+    "gryn",
+    "mel",
+    "kål",
+    "salat",
+    "chips",
+    "nødder",
+    "kiks",
+    "skinke",
+    "filet",
+    "bryst",
+    "lår",
+    "frikadeller",
+    "deller",
+    "bær",
+    "sæbe",
+    "creme",
+    "shampoo",
+    "papir",
+    "poser",
+    "ruller",
+    "lys",
+    "suger",
+    "krydderi",
+    "peber",
+    "salt",
+    "sukker",
+    "sennep",
+    "ketchup",
+    "mayonnaise",
+    "remoulade",
+    "pesto",
+  ]),
+).sort((a, b) => b.length - a.length);
+
+function expandEllipticalCompounds(text: string): string {
+  const pattern =
+    /([a-zæøåéöäß0-9]+)-\s+(eller|og)\s+([a-zæøåéöäß0-9]+)/gi;
+  let result = text;
+  // Repeat so multi-part phrases like "A- eller B- eller C-sauce" resolve cleanly
+  for (let pass = 0; pass < 3; pass += 1) {
+    let changed = false;
+    result = result.replace(
+      pattern,
+      (fullMatch, left: string, conj: string, right: string) => {
+        const lowerLeft = left.toLowerCase();
+        const lowerRight = right.toLowerCase();
+        const matchedHead = ELLIPTICAL_COMPOUND_HEADS.find(
+          (head) =>
+            lowerRight.length >= head.length + 2 &&
+            lowerRight.endsWith(head) &&
+            !lowerLeft.endsWith(head),
+        );
+        if (!matchedHead) {
+          return fullMatch;
+        }
+        changed = true;
+        return `${left}${matchedHead} ${conj} ${right}`;
+      },
+    );
+    if (!changed) {
+      break;
+    }
+  }
+  return result;
+}
+
+function hasAlternativeConjunction(remainder: string, rawTitle: string): boolean {
+  return (
+    /\beller\b/i.test(remainder) ||
+    /[a-zæøåéöäß]\s*\/\s*[a-zæøåéöäß]/i.test(rawTitle)
+  );
+}
+
+function stripRedundantOriginClauses(text: string): string {
+  return text.replace(
+    /\b(flæskesteg|kamsteg|ribbensteg|nakkefilet)\s+af\s+(?:dansk\s+)?(?:gris|svin)\b/gi,
+    "$1",
+  );
+}
+
 export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
   const cleanedTitle = cleanTitleText(rawTitle);
   const { brand, remainder } = extractBrand(cleanedTitle);
-  const itemTokens = tokenizeNormalized(remainder);
+  const expandedRemainder = stripRedundantOriginClauses(
+    expandEllipticalCompounds(remainder),
+  );
+  const itemTokens = tokenizeNormalized(expandedRemainder);
+  const sluggedItemTokens = itemTokens.map(slugifyDanish).filter(Boolean);
+  if (hasAlternativeConjunction(remainder, rawTitle)) {
+    sluggedItemTokens.sort();
+  }
 
   const keyTokens = brand
-    ? [slugifyDanish(brand), ...itemTokens.map(slugifyDanish)].filter(Boolean)
-    : itemTokens.map(slugifyDanish).filter(Boolean);
+    ? [slugifyDanish(brand), ...sluggedItemTokens].filter(Boolean)
+    : sluggedItemTokens;
 
   const normalizedKey =
     keyTokens.length > 0
@@ -1674,17 +1823,23 @@ export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
   return { cleanedTitle, brand, remainder, normalizedKey };
 }
 
-const PRODUCT_TYPE_DISCRIMINATOR_TOKENS = new Set([
-  "postej",
-  "leverpostej",
-  "instant",
-  "frysetoerret",
-  "boenner",
-  "kaffeboenner",
-  "kapsler",
-  "kaffekapsler",
-  "koffeinfri",
-]);
+const PRODUCT_TYPE_DISCRIMINATOR_GROUPS: readonly (readonly string[])[] = [
+  ["postej"],
+  ["leverpostej"],
+  ["instant"],
+  ["frysetoerret"],
+  ["boenner"],
+  ["kaffeboenner"],
+  ["kapsler"],
+  ["kaffekapsler"],
+  ["koffeinfri", "decaf"],
+  ["alkoholfri", "alkoholfrie"],
+  ["laktosefri", "laktosefrie"],
+  ["glutenfri", "glutenfrie"],
+  ["sukkerfri", "sukkerfrie"],
+  ["vegansk", "veganske", "vegan"],
+  ["oekologisk", "oekologiske", "oeko"],
+];
 
 function hasDiscriminatorMismatch(
   tokensA: readonly string[],
@@ -1692,8 +1847,10 @@ function hasDiscriminatorMismatch(
 ): boolean {
   const setA = new Set(tokensA);
   const setB = new Set(tokensB);
-  for (const token of PRODUCT_TYPE_DISCRIMINATOR_TOKENS) {
-    if (setA.has(token) !== setB.has(token)) {
+  for (const group of PRODUCT_TYPE_DISCRIMINATOR_GROUPS) {
+    const hasA = group.some((token) => setA.has(token));
+    const hasB = group.some((token) => setB.has(token));
+    if (hasA !== hasB) {
       return true;
     }
   }
@@ -1770,6 +1927,15 @@ export class DeterministicOfferClassifier implements OfferClassifier {
 
       if (hasDiscriminatorMismatch(inputTokens, candidateTokens)) {
         continue;
+      }
+
+      if (
+        inputTokens.length > 0 &&
+        candidateTokens.length > 0 &&
+        inputTokens.join("") === candidateTokens.join("")
+      ) {
+        bestFuzzy = { product: candidate, score: 1 };
+        break;
       }
 
       const score = jaccardSimilarity(inputTokens, candidateTokens);
