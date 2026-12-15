@@ -75,6 +75,7 @@ Gå til **GitHub Repository -> Settings -> Secrets and variables -> Actions -> N
 | `CLOUDFLARE_API_TOKEN` | Ja | API-token fra trin 3 |
 | `CLOUDFLARE_ACCOUNT_ID` | Ja | Account ID fra trin 3 |
 | `CLOUDFLARE_D1_DATABASE_ID` | Ja (til `sync:d1`) | D1 `database_id` fra trin 1 (bruges både af `sync.yml` og som fallback i `deploy.yml` hvis ikke indsat i `wrangler.jsonc`) |
+| `BACKUP_PASSPHRASE` | Ja (til natlig backup) | Stærk adgangskode til OpenSSL AES-256-kryptering af natlige D1-SQL-backups i `sync.yml` (generér fx med `openssl rand -base64 32`) |
 
 ## 5. Deploy og verificér
 
@@ -109,3 +110,31 @@ rm nemtilbud-d1-export.sql
 ```
 
 > Eksporten rydder eksisterende rækker i korrekt foreign-key-rækkefølge og genindsætter alle data uden `PRAGMA`, transaktions-wrappers eller `sqlite_sequence`-ændringer, så kommandoen kan køres sikkert mod en allerede initialiseret D1-database.
+
+## 7. Natlig krypteret D1-backup og gendannelse
+
+Ud over Cloudflare D1's indbyggede 7-dages Time Travel eksporterer [`.github/workflows/sync.yml`](../.github/workflows/sync.yml) automatisk en fuld krypteret SQL-backup af D1 efter hver natlig **Circular**-synkronisering (kl. 03:00 UTC) — eller ved manuelt workflow-kørsel med `backup: true` valgt under **Actions -> Sync Circulars -> Run workflow**.
+
+Workflowet fejler straks, hvis `BACKUP_PASSPHRASE` mangler, sletter den ukrypterede SQL-fil før upload og gemmer kun den krypterede fil `nemtilbud-backup.sql.enc` som GitHub Actions-artifact (`nemtilbud-d1-backup-<run_id>`) med 60 dages opbevaring.
+
+Hvis du får brug for at gendanne prishistorik (**Circulars** og **Offers**), **Products**, **Shopping List**, **Watches**, **Watch Matches** og **Alias Rules** fra en backup:
+
+1. Download artifactet `nemtilbud-d1-backup-<run_id>` fra GitHub **Actions -> Sync Circulars** og pak `nemtilbud-backup.sql.enc` ud i en arbejdsmappe.
+2. Indlæs `BACKUP_PASSPHRASE` i miljøet (uden at gemme den i shell-historikken) og dekryptér med én kommando:
+
+```bash
+read -rs BACKUP_PASSPHRASE && export BACKUP_PASSPHRASE
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in nemtilbud-backup.sql.enc -out nemtilbud-backup.sql -pass env:BACKUP_PASSPHRASE
+```
+
+3. Gendan det dekrypterede SQL-dump til remote D1 via Wrangler:
+
+```bash
+npx wrangler@4 d1 execute nemtilbud --remote --file=nemtilbud-backup.sql
+```
+
+4. Slet de lokale backup-filer bagefter:
+
+```bash
+rm -f nemtilbud-backup.sql nemtilbud-backup.sql.enc
+```
