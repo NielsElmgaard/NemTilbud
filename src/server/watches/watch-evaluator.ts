@@ -150,24 +150,45 @@ export class WatchEvaluator {
     }
 
     // Active and upcoming offers only (validTo >= nowIso). Expired offers are excluded.
-    const whereClause =
-      offerIds !== undefined
-        ? and(inArray(offers.id, [...offerIds]), gte(offers.validTo, nowIso))
-        : gte(offers.validTo, nowIso);
+    // Chunk IN(...) lists so D1's 100-parameter limit is never exceeded on large syncs.
+    type CandidateRow = {
+      offer: typeof offers.$inferSelect;
+      productName: string | null;
+      productBrand: string | null;
+      productCategoryId: string | null;
+      categoryName: string | null;
+    };
 
-    const candidateRows = await this.db.db
-      .select({
-        offer: offers,
-        productName: products.name,
-        productBrand: products.brand,
-        productCategoryId: products.categoryId,
-        categoryName: categories.name,
-      })
-      .from(offers)
-      .leftJoin(products, eq(offers.productId, products.id))
-      .leftJoin(categories, eq(offers.categoryId, categories.id))
-      .where(whereClause)
-      .all();
+    const queryCandidates = async (chunk?: readonly string[]) =>
+      this.db.db
+        .select({
+          offer: offers,
+          productName: products.name,
+          productBrand: products.brand,
+          productCategoryId: products.categoryId,
+          categoryName: categories.name,
+        })
+        .from(offers)
+        .leftJoin(products, eq(offers.productId, products.id))
+        .leftJoin(categories, eq(offers.categoryId, categories.id))
+        .where(
+          chunk !== undefined
+            ? and(inArray(offers.id, [...chunk]), gte(offers.validTo, nowIso))
+            : gte(offers.validTo, nowIso),
+        )
+        .all();
+
+    let candidateRows: CandidateRow[];
+    if (offerIds === undefined) {
+      candidateRows = await queryCandidates();
+    } else {
+      candidateRows = [];
+      const CHUNK_SIZE = 80;
+      for (let i = 0; i < offerIds.length; i += CHUNK_SIZE) {
+        const chunk = offerIds.slice(i, i + CHUNK_SIZE);
+        candidateRows.push(...(await queryCandidates(chunk)));
+      }
+    }
 
     if (candidateRows.length === 0) {
       return {

@@ -65,6 +65,7 @@ import {
   useUpdateShoppingListEntryMutation,
 } from "./queries/use-shopping-list-queries.js";
 import {
+  invalidateSyncDependentQueries,
   useCategoriesQuery,
   useChainsQuery,
   useSettingsQuery,
@@ -93,6 +94,7 @@ import {
 export interface AppProps {
   fetchImpl?: typeof fetch;
   queryClient?: QueryClient;
+  syncPollIntervalMs?: number;
 }
 
 const EMPTY_CHAINS: ChainDto[] = [];
@@ -106,19 +108,32 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-export function App({ fetchImpl, queryClient }: AppProps) {
+export function App({
+  fetchImpl,
+  queryClient,
+  syncPollIntervalMs,
+}: AppProps) {
   const [internalQueryClient] = useState(
     () => queryClient ?? createAppQueryClient(),
   );
 
   return (
     <QueryClientProvider client={internalQueryClient}>
-      <AppContent fetchImpl={fetchImpl} />
+      <AppContent
+        fetchImpl={fetchImpl}
+        syncPollIntervalMs={syncPollIntervalMs}
+      />
     </QueryClientProvider>
   );
 }
 
-function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
+function AppContent({
+  fetchImpl,
+  syncPollIntervalMs,
+}: {
+  fetchImpl?: typeof fetch;
+  syncPollIntervalMs?: number;
+}) {
   const fetcher = fetchImpl ?? defaultFetch;
   const queryClient = useQueryClient();
 
@@ -207,7 +222,11 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     (authSessionQuery.data?.authenticated ?? true);
 
   // Reference & sync status queries (run once authenticated)
-  const syncStatusQuery = useSyncStatusQuery(fetcher, isAuthenticated);
+  const syncStatusQuery = useSyncStatusQuery(
+    fetcher,
+    isAuthenticated,
+    syncPollIntervalMs,
+  );
   const chainsQuery = useChainsQuery(fetcher, isAuthenticated);
   const categoriesQuery = useCategoriesQuery(fetcher, isAuthenticated);
   const settingsQuery = useSettingsQuery(fetcher, isAuthenticated);
@@ -271,7 +290,10 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
 
       if (!hasAutoCheckedRef.current) {
         hasAutoCheckedRef.current = true;
-        if (syncStatusQuery.data?.isStale) {
+        if (
+          syncStatusQuery.data?.isStale &&
+          !syncStatusQuery.data?.isRunning
+        ) {
           try {
             await runAutoSync("auto");
           } catch (err) {
@@ -303,6 +325,7 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     isReferenceReady,
     runAutoSync,
     settingsData,
+    syncStatusQuery.data?.isRunning,
     syncStatusQuery.data?.isStale,
     syncStatusQuery.isError,
   ]);
@@ -675,7 +698,21 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
   );
 
   const isBootstrapping = !isBootstrapped && !syncStatusQuery.isError;
-  const isSyncing = syncMutation.isPending;
+  const isCloudSyncRunning = Boolean(syncStatus?.isRunning);
+  const isSyncing = syncMutation.isPending || isCloudSyncRunning;
+  const prevCloudSyncRunningRef = useRef(false);
+
+  useEffect(() => {
+    const wasRunning = prevCloudSyncRunningRef.current;
+    prevCloudSyncRunningRef.current = isCloudSyncRunning;
+    if (
+      wasRunning &&
+      !isCloudSyncRunning &&
+      syncStatus?.latestRun?.status !== "failed"
+    ) {
+      void invalidateSyncDependentQueries(queryClient);
+    }
+  }, [isCloudSyncRunning, queryClient, syncStatus?.latestRun?.status]);
   const isSavingSettings = saveSettingsMutation.isPending;
   const isSavingTripPlanDefaults = saveTripPlanDefaultsMutation.isPending;
   const addingOfferId = addOfferMutation.isPending
@@ -776,7 +813,15 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
     }, "Kunne ikke logge ud.");
   }, [logoutMutation, resetClientSessionState, runWithErrorBanner]);
 
-  const bannerMessage = displayedError ?? syncBannerMessage;
+  const syncRunFailureMessage =
+    !isCloudSyncRunning && syncStatus?.latestRun?.status === "failed"
+      ? syncStatus.latestRun.errorMessage
+        ? `Opdatering af tilbud fejlede: ${syncStatus.latestRun.errorMessage}`
+        : "Opdatering af tilbud fejlede."
+      : null;
+
+  const bannerMessage =
+    displayedError ?? syncRunFailureMessage ?? syncBannerMessage;
 
   const showLoginView =
     forcedUnauthenticated || (!isAuthSessionChecking && !isAuthenticated);
@@ -949,7 +994,14 @@ function AppContent({ fetchImpl }: { fetchImpl?: typeof fetch }) {
         </div>
       </header>
 
-      {bannerMessage ? (
+      {isSyncing ? (
+        <div role="status" aria-live="polite" className="sync-running-banner">
+          <span className="sync-spinner" aria-hidden="true" />
+          <span>Opdaterer tilbud...</span>
+        </div>
+      ) : null}
+
+      {bannerMessage && !isSyncing ? (
         <div role="alert" className="alert-banner alert-banner--compact">
           <span className="alert-banner-message">{bannerMessage}</span>
           <div className="alert-banner-actions">

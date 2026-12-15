@@ -30,7 +30,7 @@ npx wrangler@4 d1 migrations apply nemtilbud --remote
 
 > Samme migration køres automatisk og idempotent ved hvert deploy i GitHub Actions.
 
-## 2. Konfigurér `APP_PASSWORD` på Cloudflare Workeren
+## 2. Konfigurér secrets på Cloudflare Workeren
 
 For at beskytte alle `/api/*`-endpoints (undtagen `/api/health` og `/api/auth/*`) med password-login og 90-dages `HttpOnly`-cookie, sættes `APP_PASSWORD` som Worker-secret i Cloudflare:
 
@@ -44,7 +44,17 @@ Valgfrit kan du også sætte en særskilt HMAC-nøgle til session-cookies:
 npx wrangler@4 secret put SESSION_SECRET
 ```
 
-> Når `APP_PASSWORD` ikke er sat lokalt (`npm run dev`), er login slået fra, så lokal udvikling og tests kører uden adgangskode.
+For at aktivere manuel **Opdater tilbud nu** fra sky-UI'et via GitHub Actions (`workflow_dispatch`), sættes disse Worker-secrets/variabler:
+
+```bash
+npx wrangler@4 secret put GITHUB_SYNC_TOKEN
+npx wrangler@4 secret put GITHUB_REPOSITORY
+```
+
+- `GITHUB_SYNC_TOKEN`: Et GitHub Personal Access Token (fine-grained) med **Actions: Read and write** på dit repository.
+- `GITHUB_REPOSITORY`: Repository i formatet `ejer/repo` (fx `NielsElmgaard/NemTilbud`).
+
+> Når `APP_PASSWORD` ikke er sat lokalt (`npm run dev`), er login slået fra, og uden `GITHUB_SYNC_TOKEN`/`GITHUB_REPOSITORY` kører manuel synkronisering synkront i processen.
 
 ## 3. Opret Cloudflare API Token og find Account ID
 
@@ -64,7 +74,7 @@ Gå til **GitHub Repository -> Settings -> Secrets and variables -> Actions -> N
 | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Ja | API-token fra trin 3 |
 | `CLOUDFLARE_ACCOUNT_ID` | Ja | Account ID fra trin 3 |
-| `CLOUDFLARE_D1_DATABASE_ID` | Valgfri | D1 `database_id` fra trin 1 (kun nødvendig hvis ikke indsat i `wrangler.jsonc`) |
+| `CLOUDFLARE_D1_DATABASE_ID` | Ja (til `sync:d1`) | D1 `database_id` fra trin 1 (bruges både af `sync.yml` og som fallback i `deploy.yml` hvis ikke indsat i `wrangler.jsonc`) |
 
 ## 5. Deploy og verificér
 
@@ -73,3 +83,4 @@ Gå til **GitHub Repository -> Settings -> Secrets and variables -> Actions -> N
 - Når deployet er færdigt, udskrives din `https://nemtilbud.<subdomæne>.workers.dev`-URL i job-loggen:
   - `GET /api/health` skal returnere `{"ok":true}`.
   - Åbn forsiden i browser/mobil og log ind med din `APP_PASSWORD`.
+- Natlig **Circular**-synkronisering kører automatisk kl. 03:00 UTC (04:00 dansk vintertid) via [`.github/workflows/sync.yml`](../.github/workflows/sync.yml) (`npm run sync:d1`), og kan også startes manuelt fra UI'et når `GITHUB_SYNC_TOKEN` og `GITHUB_REPOSITORY` er sat på Workeren.

@@ -130,7 +130,8 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   status TEXT NOT NULL,
   trigger TEXT NOT NULL,
   total_circulars_ingested INTEGER NOT NULL DEFAULT 0,
-  total_offers_ingested INTEGER NOT NULL DEFAULT 0
+  total_offers_ingested INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sync_chain_results (
@@ -248,6 +249,13 @@ const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   },
 ];
 
+const SYNC_RUNS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "error_message",
+    definition: "TEXT",
+  },
+];
+
 function ensureColumns(
   sqlite: Database.Database,
   tableName: string,
@@ -304,6 +312,7 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   sqlite.exec(INIT_SQL);
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
     CREATE INDEX IF NOT EXISTS offers_product_valid_to_idx ON offers(product_id, valid_to);
