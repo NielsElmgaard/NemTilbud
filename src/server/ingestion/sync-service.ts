@@ -23,6 +23,8 @@ import {
 } from "../db/schema.js";
 import {
   DeterministicOfferClassifier,
+  FALLBACK_FOOD_CATEGORY_ID,
+  NONFOOD_CATEGORY_ID,
   isNonFoodCategory,
   type ExistingProductCandidate,
   type OfferClassifier,
@@ -375,6 +377,7 @@ export class SyncService {
 
             const newlyCreatedProducts: ExistingProductCandidate[] = [];
             const circularOfferIds: string[] = [];
+            const nonFoodProductIdsToUpgrade = new Set<string>();
             const txProducts = [...existingProducts];
             const batchStatements: [
               BatchItem<"sqlite">,
@@ -431,6 +434,12 @@ export class SyncService {
               });
 
               let resolvedProductId = classification.productId;
+              const resolvedIsNonFood =
+                circular.isNonFood || isNonFoodCategory(classification.categoryId);
+              const resolvedCategoryId = circular.isNonFood
+                ? NONFOOD_CATEGORY_ID
+                : classification.categoryId;
+
               if (!classification.matchedExistingProduct) {
                 const byKey = productsByNormalizedKey.get(
                   classification.normalizedKey,
@@ -447,7 +456,7 @@ export class SyncService {
                         name: classification.productName,
                         normalizedKey: classification.normalizedKey,
                         brand: classification.brand,
-                        categoryId: classification.categoryId,
+                        categoryId: resolvedCategoryId,
                         createdAt: chainSyncTime,
                         updatedAt: chainSyncTime,
                       })
@@ -459,11 +468,30 @@ export class SyncService {
                     name: classification.productName,
                     normalizedKey: classification.normalizedKey,
                     brand: classification.brand,
-                    categoryId: classification.categoryId,
+                    categoryId: resolvedCategoryId,
                   };
                   productsByNormalizedKey.set(created.normalizedKey, created);
                   txProducts.push(created);
                   newlyCreatedProducts.push(created);
+                }
+              }
+
+              if (circular.isNonFood) {
+                const existingProduct = txProducts.find(
+                  (p) => p.id === resolvedProductId,
+                );
+                if (
+                  existingProduct &&
+                  existingProduct.categoryId === FALLBACK_FOOD_CATEGORY_ID
+                ) {
+                  existingProduct.categoryId = resolvedCategoryId;
+                  const byKey = productsByNormalizedKey.get(
+                    existingProduct.normalizedKey,
+                  );
+                  if (byKey) {
+                    byKey.categoryId = resolvedCategoryId;
+                  }
+                  nonFoodProductIdsToUpgrade.add(resolvedProductId);
                 }
               }
 
@@ -486,11 +514,9 @@ export class SyncService {
                     validTo: offer.validTo,
                     publishedAt: offer.publishedAt,
                     circularPage: offer.circularPage,
-                    isNonFood:
-                      circular.isNonFood ||
-                      isNonFoodCategory(classification.categoryId),
+                    isNonFood: resolvedIsNonFood,
                     productId: resolvedProductId,
-                    categoryId: classification.categoryId,
+                    categoryId: resolvedCategoryId,
                     brand: classification.brand,
                     unitPriceMin: unitPrice.unitPriceMin,
                     unitPriceMax: unitPrice.unitPriceMax,
@@ -521,11 +547,9 @@ export class SyncService {
                       validTo: offer.validTo,
                       publishedAt: offer.publishedAt,
                       circularPage: offer.circularPage,
-                      isNonFood:
-                        circular.isNonFood ||
-                        isNonFoodCategory(classification.categoryId),
+                      isNonFood: resolvedIsNonFood,
                       productId: resolvedProductId,
-                      categoryId: classification.categoryId,
+                      categoryId: resolvedCategoryId,
                       brand: classification.brand,
                       unitPriceMin: unitPrice.unitPriceMin,
                       unitPriceMax: unitPrice.unitPriceMax,
@@ -542,6 +566,25 @@ export class SyncService {
               );
 
               circularOfferIds.push(offerId);
+            }
+
+            for (const productId of nonFoodProductIdsToUpgrade) {
+              batchStatements.push(
+                this.db.db
+                  .update(products)
+                  .set({
+                    categoryId: NONFOOD_CATEGORY_ID,
+                    updatedAt: chainSyncTime,
+                  })
+                  .where(eq(products.id, productId)),
+                this.db.db
+                  .update(offers)
+                  .set({
+                    categoryId: NONFOOD_CATEGORY_ID,
+                    isNonFood: true,
+                  })
+                  .where(eq(offers.productId, productId)),
+              );
             }
 
             await batchInChunks(this.db.db, batchStatements);

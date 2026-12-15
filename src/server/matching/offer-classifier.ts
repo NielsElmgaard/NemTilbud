@@ -39,6 +39,7 @@ export interface OfferClassifier {
 }
 
 export const NONFOOD_CATEGORY_ID = "nonfood-og-diverse";
+export const FALLBACK_FOOD_CATEGORY_ID = "kolonial-og-konserves";
 
 export function isNonFoodCategory(categoryId: string): boolean {
   return categoryId === NONFOOD_CATEGORY_ID;
@@ -197,6 +198,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
 interface CategoryRule {
   categoryId: string;
   keywords: readonly string[];
+  compoundHeads?: readonly string[];
 }
 
 const CATEGORY_RULES: readonly CategoryRule[] = [
@@ -253,8 +255,21 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "smøreost",
       "revet ost",
       "skæreost",
+      "skiveost",
+      "ostehaps",
+      "hytteost",
+      "smelteost",
+      "rygeost",
+      "gedeost",
+      "fåreost",
+      "skimmelost",
+      "blåskimmelost",
+      "burgerost",
+      "grillost",
+      "oste",
       "ost",
     ],
+    compoundHeads: ["ost"],
   },
   {
     categoryId: "maelk-og-mejeri",
@@ -286,8 +301,10 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "cocio",
       "matilde",
       "risalamande",
+      "risengrød",
       "karolines køkken",
     ],
+    compoundHeads: ["mælk", "yoghurt", "fløde", "skyr"],
   },
   {
     categoryId: "broed-og-bagvaerk",
@@ -304,50 +321,92 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "ciabatta",
       "pitabrød",
       "tortilla",
+      "tortillas",
       "knækbrød",
       "wasa",
       "kohberg",
       "schulstad",
       "pågen",
       "croissant",
+      "croissanter",
       "wienerbrød",
       "kage",
+      "kager",
       "æbleskiver",
       "pebernødder",
       "klejner",
       "brød",
+      "grahamsmel",
+      "hvedemel",
+      "rugmel",
+      "speltmel",
+      "durummel",
+      "fuldkornsmel",
+      "sigtemel",
+      "majsmel",
+      "rismel",
+      "mandelmel",
+      "kartoffelmel",
+      "kokosmel",
+      "havremel",
+      "boghvedemel",
+      "ølandshvedemel",
+      "manitobamel",
+      "mel",
     ],
+    compoundHeads: ["brød", "boller", "kage", "kager"],
   },
   {
     categoryId: "frugt-og-groent",
     keywords: [
       "banan",
+      "bananer",
       "æble",
+      "æbler",
       "pære",
+      "pærer",
       "appelsin",
+      "appelsiner",
       "klementin",
+      "klementiner",
       "clementin",
+      "clementiner",
       "mandarin",
+      "mandariner",
       "citron",
+      "citroner",
       "lime",
       "vindruer",
       "jordbær",
       "blåbær",
       "hindbær",
+      "brombær",
+      "solbær",
       "avocado",
+      "avocadoer",
       "mango",
       "ananas",
       "melon",
       "kiwi",
       "tomat",
+      "tomater",
       "agurk",
+      "agurker",
       "peberfrugt",
+      "peberfrugter",
       "gulerod",
       "gulerødder",
-      "kartof",
+      "kartoffel",
+      "kartofler",
       "løg",
+      "rødløg",
+      "forårsløg",
+      "skalotteløg",
+      "salatløg",
+      "perleløg",
       "hvidløg",
       "porre",
+      "porrer",
       "broccoli",
       "blomkål",
       "spidskål",
@@ -357,15 +416,18 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "salat",
       "spinat",
       "champignon",
+      "champignoner",
       "svampe",
       "squash",
       "aubergine",
       "selleri",
       "ingefær",
       "krydderurt",
+      "krydderurter",
       "frugt",
       "grønt",
     ],
+    compoundHeads: ["løg"],
   },
   {
     categoryId: "koed-og-fjerkrae",
@@ -375,6 +437,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "ribbensteg",
       "svinemørbrad",
       "svinekotelet",
+      "svinekoteletter",
       "svinekød",
       "gris",
       "hakket oksekød",
@@ -385,6 +448,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "ribeye",
       "culotte",
       "bøf",
+      "bøffer",
       "kalvekød",
       "lammekød",
       "kyllingebryst",
@@ -396,6 +460,9 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "kalkun",
       "medister",
       "frikadelle",
+      "frikadeller",
+      "kødboller",
+      "kødbolle",
       "bacon",
       "pølser",
       "pølse",
@@ -405,6 +472,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "spaghetti bolognese",
       "kød",
     ],
+    compoundHeads: ["pølse", "pølser", "bøf", "bøffer", "kotelet", "mørbrad", "steg", "kylling", "kød"],
   },
   {
     categoryId: "fisk-og-skaldyr",
@@ -426,6 +494,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "kaviar",
       "fisk",
     ],
+    compoundHeads: ["laks", "sild", "torsk", "rejer", "makrel", "fisk"],
   },
   {
     categoryId: "paalaeg-og-koel",
@@ -455,7 +524,11 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "paté",
       "sylte",
       "den grønne slagter",
+      "smørrebrød",
+      "smørrebrødssandwich",
+      "sandwich",
     ],
+    compoundHeads: ["postej", "sandwich", "smørrebrød", "pålæg"],
   },
   {
     categoryId: "frost",
@@ -543,13 +616,11 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "bulgur",
       "couscous",
       "quinoa",
-      "hvedemel",
-      "rugmel",
-      "mel",
       "gryn",
       "linser",
       "kikærter",
     ],
+    compoundHeads: ["pasta", "nudler", "spaghetti"],
   },
   {
     categoryId: "oel-vin-og-spiritus",
@@ -558,7 +629,22 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "pilsner",
       "classic",
       "ipa",
+      "india pale ale",
+      "stout",
+      "porter",
+      "pale ale",
+      "ale",
+      "lager",
+      "weissbier",
+      "hvedeøl",
+      "bock",
+      "saison",
       "julebryg",
+      "påskebryg",
+      "specialøl",
+      "hvedeøl",
+      "juleøl",
+      "påskeøl",
       "tuborg",
       "carlsberg",
       "heineken",
@@ -570,19 +656,98 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "hvidvin",
       "rosévin",
       "rosevin",
+      "rosé",
       "mousserende",
       "prosecco",
       "champagne",
+      "cava",
+      "crémant",
+      "cremant",
+      "spumante",
+      "asti",
+      "lambrusco",
       "portvin",
+      "sherry",
+      "madeira",
+      "vermouth",
       "gløgg",
       "snaps",
       "akvavit",
+      "aquavit",
       "gin",
       "vodka",
       "rom",
       "whisky",
+      "whiskey",
+      "bourbon",
+      "scotch",
       "likør",
+      "liqueur",
       "vin",
+      "zinfandel",
+      "chardonnay",
+      "primitivo",
+      "ripasso",
+      "barbera",
+      "reserva",
+      "gran reserva",
+      "crianza",
+      "riserva",
+      "appassimento",
+      "shiraz",
+      "syrah",
+      "cabernet",
+      "cabernet sauvignon",
+      "merlot",
+      "pinot noir",
+      "pinot grigio",
+      "pinot gris",
+      "sauvignon blanc",
+      "riesling",
+      "malbec",
+      "tempranillo",
+      "sangiovese",
+      "nebbiolo",
+      "grenache",
+      "garnacha",
+      "gewürztraminer",
+      "gewurztraminer",
+      "viognier",
+      "verdejo",
+      "albariño",
+      "albarino",
+      "moscato",
+      "chenin blanc",
+      "carmenère",
+      "carmenere",
+      "pinotage",
+      "montepulciano",
+      "dolcetto",
+      "nero d'avola",
+      "grüner veltliner",
+      "gruner veltliner",
+      "rioja",
+      "ribera del duero",
+      "chianti",
+      "barolo",
+      "barbaresco",
+      "amarone",
+      "valpolicella",
+      "brunello",
+      "bordeaux",
+      "bourgogne",
+      "chablis",
+      "sancerre",
+      "beaujolais",
+      "côtes du rhône",
+      "cotes du rhone",
+      "châteauneuf-du-pape",
+      "chateauneuf-du-pape",
+      "alsace",
+      "mosel",
+      "brut",
+      "grand cru",
+      "premier cru",
       "fernet",
       "branca",
       "gammel dansk",
@@ -590,7 +755,11 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "jagermeister",
       "baileys",
       "cognac",
+      "armagnac",
+      "calvados",
+      "grappa",
       "tequila",
+      "mezcal",
       "bitter",
       "spiritus",
       "aperol",
@@ -653,7 +822,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "anthon berg",
       "kinder",
       "lindt",
-      "marcipa",
+      "marcipan",
       "nougat",
       "konfekt",
       "kiks",
@@ -703,9 +872,9 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "babymos",
       "børnemad",
       "babygrød",
+      "børnegrød",
       "modermælkserstatning",
       "sutteflaske",
-      "grød",
       "klemmepose",
       "baby",
     ],
@@ -760,6 +929,10 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "madolie",
       "eddike",
       "sojasauce",
+      "sauce",
+      "sovs",
+      "pastasauce",
+      "flæskestegssauce",
       "kokosmælk",
       "bønner",
       "majs",
@@ -769,6 +942,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "asier",
       "agurkesalat",
       "krydderi",
+      "krydderier",
       "santa maria",
       "taco",
       "knorr",
@@ -782,6 +956,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "rosiner",
       "konserves",
     ],
+    compoundHeads: ["sauce", "sovs", "olie", "eddike", "dressing", "suppe", "bouillon"],
   },
   {
     categoryId: "nonfood-og-diverse",
@@ -790,35 +965,106 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "stearinlys",
       "fyrfadslys",
       "bloklys",
+      "duftlys",
       "julepynt",
       "nisser",
       "lyskæde",
       "stegepande",
+      "stegepander",
       "gryde",
+      "gryder",
       "knivsæt",
       "strømper",
+      "sokker",
+      "ankelsokker",
+      "uldstrømper",
       "jakke",
       "trøje",
       "tæppe",
+      "tæpper",
       "pude",
+      "puder",
       "dyne",
+      "dyner",
       "sengetøj",
       "håndklæde",
+      "håndklæder",
+      "badehåndklæde",
+      "viskestykke",
+      "viskestykker",
+      "karklud",
+      "karklude",
+      "grydelap",
+      "grydelapper",
+      "dug",
+      "dækkeserviet",
+      "dækkeservietter",
+      "forklæde",
       "legetøj",
+      "lego",
+      "duplo",
+      "playmobil",
+      "puslespil",
+      "brætspil",
+      "bamse",
+      "dukke",
+      "legetøjsbil",
+      "børnebog",
+      "malebog",
+      "farveblyanter",
+      "tuscher",
+      "spillekort",
       "værktøj",
+      "skruetrækker",
+      "boremaskine",
+      "blomst",
       "blomster",
+      "blomsterløg",
       "buket",
+      "tulipaner",
+      "roser",
+      "orkidé",
+      "orkide",
+      "hyacint",
+      "amaryllis",
+      "krysantemum",
       "potteplante",
+      "stueplante",
+      "urtepotte",
+      "blomsterkrukke",
       "våd- og tørsuger",
       "støvsuger",
       "airfryer",
       "airfyrer",
       "stavblender",
       "riskoger",
+      "brødrister",
+      "kaffemaskine",
+      "elkedel",
+      "vaffeljern",
+      "blender",
+      "foodprocessor",
       "skiundertøj",
+      "undertøj",
+      "nattøj",
+      "regntøj",
+      "flyverdragt",
       "handsker",
+      "vanter",
       "hue",
       "halstørklæde",
+      "hjemmesko",
+      "sutsko",
+      "tøfler",
+      "gummistøvler",
+      "vinterstøvler",
+      "støvler",
+      "sandaler",
+      "bukser",
+      "joggingbukser",
+      "leggings",
+      "sweatshirt",
+      "hoodie",
       "skohylde",
       "saunatæppe",
       "lavalampe",
@@ -826,6 +1072,77 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "lampe",
       "julestjerne",
       "julerose",
+      "isterningeform",
+      "isterningebakke",
+      "kageform",
+      "bageform",
+      "tærteform",
+      "silikoneform",
+      "termokande",
+      "madkasse",
+      "drikkedunk",
+      "skærebræt",
+      "piskeris",
+      "grydeske",
+      "ostehøvl",
+      "pizzaskærer",
+      "vinglas",
+      "ølglas",
+      "drikkeglas",
+      "krus",
+      "tallerken",
+      "tallerkener",
+      "bestik",
+      "stegetermometer",
+      "køkkenvægt",
+      "garn",
+      "strikkegarn",
+      "bomuldsgarn",
+      "uldgarn",
+      "akrylgarn",
+      "strikkepinde",
+      "hæklenål",
+      "forlængerledning",
+      "stikdåse",
+      "lommelygte",
+      "cykellygte",
+      "cykelhjelm",
+      "rygsæk",
+      "kuffert",
+      "paraply",
+      "solbriller",
+    ],
+    compoundHeads: [
+      "lampe",
+      "form",
+      "tæppe",
+      "pude",
+      "dyne",
+      "håndklæde",
+      "håndklæder",
+      "viskestykke",
+      "viskestykker",
+      "karklud",
+      "karklude",
+      "garn",
+      "glas",
+      "støvler",
+      "sko",
+      "tøj",
+      "strømper",
+      "sokker",
+      "handsker",
+      "jakke",
+      "trøje",
+      "bukser",
+      "legetøj",
+      "spil",
+      "pande",
+      "gryde",
+      "kande",
+      "kniv",
+      "krus",
+      "dug",
     ],
   },
 ];
@@ -960,10 +1277,83 @@ function buildCanonicalName(brand: string | null, remainder: string, fallbackTit
 
 function buildWordBoundaryPattern(keyword: string): RegExp {
   return new RegExp(
-    `(^|[^a-zæøå])${escapeRegExp(keyword)}(?=$|[^a-zæøå])`,
+    `(^|[^a-zæøåéöäß0-9])${escapeRegExp(keyword)}(?=$|[^a-zæøåéöäß0-9])`,
     "i",
   );
 }
+
+const CLAUSE_PREPOSITIONS = new Set([
+  "med",
+  "i",
+  "af",
+  "til",
+  "på",
+  "uden",
+  "fra",
+  "over",
+  "under",
+]);
+
+const TRAILING_DESCRIPTOR_WORDS = new Set([
+  "økologisk",
+  "øko",
+  "alkoholfri",
+  "laktosefri",
+  "glutenfri",
+  "sukkerfri",
+  "vegansk",
+  "original",
+  "klassisk",
+  "dansk",
+  "danske",
+  "frisk",
+  "friske",
+  "ekstra",
+  "mild",
+  "stærk",
+  "mørk",
+  "lys",
+  "hel",
+  "hele",
+  "hakket",
+  "skåret",
+  "revet",
+  "assorteret",
+  "assorterede",
+  "ass",
+  "varianter",
+  "flere",
+]);
+
+interface CompiledCategoryRule {
+  categoryId: string;
+  singleWordKeywords: Set<string>;
+  phrasePatterns: Array<{ keyword: string; pattern: RegExp }>;
+  compoundHeads: string[];
+}
+
+const COMPILED_CATEGORY_RULES: readonly CompiledCategoryRule[] = CATEGORY_RULES.map(
+  (rule) => {
+    const singleWordKeywords = new Set<string>();
+    const phrasePatterns: Array<{ keyword: string; pattern: RegExp }> = [];
+    for (const kw of rule.keywords) {
+      if (/[\s-]/.test(kw)) {
+        phrasePatterns.push({ keyword: kw, pattern: buildWordBoundaryPattern(kw) });
+      } else {
+        singleWordKeywords.add(kw);
+      }
+    }
+    const compoundHeads = [...(rule.compoundHeads ?? [])].sort(
+      (a, b) => b.length - a.length,
+    );
+    return {
+      categoryId: rule.categoryId,
+      singleWordKeywords,
+      phrasePatterns,
+      compoundHeads,
+    };
+  },
+);
 
 const STRICT_NONFOOD_BRAND_PATTERNS = [
   "parkside",
@@ -977,34 +1367,231 @@ const LUPILU_BRAND_PATTERN = buildWordBoundaryPattern("lupilu");
 
 function matchesAnyPattern(
   patterns: readonly RegExp[],
-  lowerTitle: string,
-  lowerDesc: string,
+  lowerText: string,
 ): boolean {
-  return patterns.some(
-    (pattern) =>
-      pattern.test(lowerTitle) || (lowerDesc.length > 0 && pattern.test(lowerDesc)),
-  );
+  return patterns.some((pattern) => pattern.test(lowerText));
+}
+
+function stripPackSizesForScoring(lowerText: string): string {
+  return lowerText
+    .replace(
+      /\b\d{1,3}\s*[x×]\s*\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|pak)\b/gi,
+      " ",
+    )
+    .replace(
+      /\b\d+(?:[.,]\d+)?\s*[-–]\s*\d+(?:[.,]\d+)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|pak)\b/gi,
+      " ",
+    )
+    .replace(
+      /\b(?:½|1\/2|\d+(?:[.,]\d+)?)\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|pak)\b/gi,
+      " ",
+    )
+    .replace(/\b\d{1,3}\s*-\s*pak\b/gi, " ");
+}
+
+function extractWordTokens(text: string): string[] {
+  return text.match(/[a-zæøåéöäß0-9]+/g) ?? [];
+}
+
+function extractClauseTokens(text: string): string[] {
+  return text.match(/[a-zæøåéöäß0-9]+(?:-[a-zæøåéöäß0-9]+)*/g) ?? [];
+}
+
+interface AnalyzedScoringText {
+  lowerText: string;
+  mainClauseText: string;
+  mainWords: string[];
+  postWords: string[];
+  headWord: string | null;
+}
+
+function analyzeScoringText(lowerText: string): AnalyzedScoringText {
+  const cleaned = stripPackSizesForScoring(lowerText);
+  const clauseTokens = extractClauseTokens(cleaned);
+  const prepIndex = clauseTokens.findIndex((tok) => CLAUSE_PREPOSITIONS.has(tok));
+  const mainClauseTokens = prepIndex >= 0 ? clauseTokens.slice(0, prepIndex) : clauseTokens;
+  const postClauseTokens = prepIndex >= 0 ? clauseTokens.slice(prepIndex + 1) : [];
+  const mainWords = mainClauseTokens.flatMap(extractWordTokens);
+  const postWords = postClauseTokens.flatMap(extractWordTokens);
+
+  let mainClauseText = lowerText;
+  if (prepIndex >= 0) {
+    const prepWord = clauseTokens[prepIndex]!;
+    const prepMatch = buildWordBoundaryPattern(prepWord).exec(lowerText);
+    if (prepMatch) {
+      mainClauseText = lowerText.slice(0, prepMatch.index + (prepMatch[1]?.length ?? 0)).trim();
+    }
+  }
+
+  let headWord: string | null = null;
+  for (let i = mainWords.length - 1; i >= 0; i -= 1) {
+    const tok = mainWords[i]!;
+    if (!/^\d+$/.test(tok) && !TRAILING_DESCRIPTOR_WORDS.has(tok)) {
+      headWord = tok;
+      break;
+    }
+  }
+  if (headWord === null) {
+    for (let i = mainWords.length - 1; i >= 0; i -= 1) {
+      const tok = mainWords[i]!;
+      if (!/^\d+$/.test(tok)) {
+        headWord = tok;
+        break;
+      }
+    }
+  }
+
+  return {
+    lowerText,
+    mainClauseText,
+    mainWords,
+    postWords,
+    headWord,
+  };
+}
+
+const NON_OST_COMPOUNDS = new Set([
+  "frost",
+  "kompost",
+  "frokost",
+  "kost",
+  "post",
+  "rost",
+  "host",
+  "most",
+]);
+
+function isCompoundHeadMatch(word: string, head: string): boolean {
+  if (word.length < head.length + 2 || !word.endsWith(head)) {
+    return false;
+  }
+  if (head === "ost") {
+    return !word.endsWith("most") && !NON_OST_COMPOUNDS.has(word);
+  }
+  if (head === "løg") {
+    return word !== "blomsterløg";
+  }
+  return true;
+}
+
+function scoreWordAgainstRule(
+  word: string,
+  rule: CompiledCategoryRule,
+  inMainClause: boolean,
+  isHeadWord: boolean,
+): number {
+  if (rule.singleWordKeywords.has(word)) {
+    if (!inMainClause) {
+      return 10 + Math.min(word.length, 10);
+    }
+    return 25 + Math.min(word.length, 15) + (isHeadWord ? 15 : 0);
+  }
+
+  for (const head of rule.compoundHeads) {
+    if (isCompoundHeadMatch(word, head)) {
+      if (!inMainClause) {
+        return 6 + Math.min(head.length, 8);
+      }
+      return 14 + Math.min(head.length, 12) + (isHeadWord ? 15 : 0);
+    }
+  }
+
+  return 0;
 }
 
 function scoreCategoryRule(
-  rule: CategoryRule,
-  lowerTitle: string,
-  lowerDesc: string,
+  rule: CompiledCategoryRule,
+  analyzed: AnalyzedScoringText,
 ): number {
   let score = 0;
-  for (const kw of rule.keywords) {
-    const pattern =
-      kw.length <= 3
-        ? buildWordBoundaryPattern(kw)
-        : new RegExp(escapeRegExp(kw), "i");
 
-    if (pattern.test(lowerTitle)) {
-      score += 10 + Math.min(kw.length, 10);
-    } else if (lowerDesc && pattern.test(lowerDesc)) {
-      score += 3 + Math.min(kw.length, 5) * 0.5;
+  for (const { keyword, pattern } of rule.phrasePatterns) {
+    if (pattern.test(analyzed.mainClauseText)) {
+      const phraseLastWord = extractWordTokens(keyword).at(-1);
+      const hitsHead = phraseLastWord !== undefined && phraseLastWord === analyzed.headWord;
+      score += 25 + Math.min(keyword.length, 15) + (hitsHead ? 15 : 0);
+    } else if (pattern.test(analyzed.lowerText)) {
+      score += 10 + Math.min(keyword.length, 10);
     }
   }
+
+  const matchedWords = new Set<string>();
+  for (const word of analyzed.mainWords) {
+    if (matchedWords.has(word)) {
+      continue;
+    }
+    const wordScore = scoreWordAgainstRule(
+      word,
+      rule,
+      true,
+      word === analyzed.headWord,
+    );
+    if (wordScore > 0) {
+      matchedWords.add(word);
+      score += wordScore;
+    }
+  }
+
+  for (const word of analyzed.postWords) {
+    if (matchedWords.has(word)) {
+      continue;
+    }
+    const wordScore = scoreWordAgainstRule(word, rule, false, false);
+    if (wordScore > 0) {
+      matchedWords.add(word);
+      score += wordScore;
+    }
+  }
+
   return score;
+}
+
+function classifyCategoryFromText(
+  lowerText: string,
+  validCategoryIds: Set<string>,
+  nonFoodCategory: string,
+): string | null {
+  if (!lowerText) {
+    return null;
+  }
+
+  if (matchesAnyPattern(STRICT_NONFOOD_BRAND_PATTERNS, lowerText)) {
+    return nonFoodCategory;
+  }
+
+  const analyzed = analyzeScoringText(lowerText);
+  let bestGroceryCategory: string | null = null;
+  let bestGroceryScore = 0;
+  let nonFoodScore = 0;
+
+  for (const rule of COMPILED_CATEGORY_RULES) {
+    if (!validCategoryIds.has(rule.categoryId)) {
+      continue;
+    }
+    const score = scoreCategoryRule(rule, analyzed);
+    if (rule.categoryId === "nonfood-og-diverse") {
+      nonFoodScore = score;
+      continue;
+    }
+    if (score > bestGroceryScore) {
+      bestGroceryScore = score;
+      bestGroceryCategory = rule.categoryId;
+    }
+  }
+
+  if (nonFoodScore > bestGroceryScore && nonFoodScore > 0) {
+    return nonFoodCategory;
+  }
+
+  if (bestGroceryCategory !== null) {
+    return bestGroceryCategory;
+  }
+
+  if (matchesAnyPattern([LUPILU_BRAND_PATTERN], lowerText)) {
+    return nonFoodCategory;
+  }
+
+  return null;
 }
 
 function classifyCategory(
@@ -1013,53 +1600,35 @@ function classifyCategory(
   isNonFood: boolean,
   validCategoryIds: Set<string>,
 ): string {
-  const fallbackFood = validCategoryIds.has("kolonial-og-konserves")
-    ? "kolonial-og-konserves"
-    : [...validCategoryIds][0] ?? "kolonial-og-konserves";
-  const nonFoodCategory = validCategoryIds.has("nonfood-og-diverse")
-    ? "nonfood-og-diverse"
+  const fallbackFood = validCategoryIds.has(FALLBACK_FOOD_CATEGORY_ID)
+    ? FALLBACK_FOOD_CATEGORY_ID
+    : [...validCategoryIds][0] ?? FALLBACK_FOOD_CATEGORY_ID;
+  const nonFoodCategory = validCategoryIds.has(NONFOOD_CATEGORY_ID)
+    ? NONFOOD_CATEGORY_ID
     : fallbackFood;
 
   if (isNonFood) {
     return nonFoodCategory;
   }
 
-  const lowerTitle = title.toLowerCase();
-  const lowerDesc = (description ?? "").toLowerCase();
-
-  if (matchesAnyPattern(STRICT_NONFOOD_BRAND_PATTERNS, lowerTitle, lowerDesc)) {
-    return nonFoodCategory;
+  const fromTitle = classifyCategoryFromText(
+    title.toLowerCase().trim(),
+    validCategoryIds,
+    nonFoodCategory,
+  );
+  if (fromTitle !== null) {
+    return fromTitle;
   }
 
-  let bestGroceryCategory: string | null = null;
-  let bestGroceryScore = 0;
-  let nonFoodRule: CategoryRule | undefined;
-
-  for (const rule of CATEGORY_RULES) {
-    if (!validCategoryIds.has(rule.categoryId)) {
-      continue;
+  if (description) {
+    const fromDescription = classifyCategoryFromText(
+      description.toLowerCase().trim(),
+      validCategoryIds,
+      nonFoodCategory,
+    );
+    if (fromDescription !== null) {
+      return fromDescription;
     }
-    if (rule.categoryId === "nonfood-og-diverse") {
-      nonFoodRule = rule;
-      continue;
-    }
-
-    const score = scoreCategoryRule(rule, lowerTitle, lowerDesc);
-    if (score > bestGroceryScore) {
-      bestGroceryScore = score;
-      bestGroceryCategory = rule.categoryId;
-    }
-  }
-
-  if (bestGroceryCategory !== null) {
-    return bestGroceryCategory;
-  }
-
-  if (
-    matchesAnyPattern([LUPILU_BRAND_PATTERN], lowerTitle, lowerDesc) ||
-    (nonFoodRule && scoreCategoryRule(nonFoodRule, lowerTitle, lowerDesc) > 0)
-  ) {
-    return nonFoodCategory;
   }
 
   return fallbackFood;
@@ -1163,12 +1732,16 @@ export class DeterministicOfferClassifier implements OfferClassifier {
       (p) => p.normalizedKey === normalizedKey,
     );
     if (exactMatch) {
+      const resolvedCategoryId =
+        input.isNonFood || isNonFoodCategory(categoryId)
+          ? categoryId
+          : exactMatch.categoryId;
       return {
         productId: exactMatch.id,
         productName: exactMatch.name,
         normalizedKey: exactMatch.normalizedKey,
         brand: exactMatch.brand,
-        categoryId: exactMatch.categoryId,
+        categoryId: resolvedCategoryId,
         matchedExistingProduct: true,
       };
     }
