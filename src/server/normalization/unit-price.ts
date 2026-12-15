@@ -53,8 +53,8 @@ function parseDanishNumber(raw: string): number | null {
   }
 
   let normalized = cleaned;
-  // Handle Danish thousands separator like 1.250,50
-  if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(normalized)) {
+  // Handle Danish thousands separator like 1.250,50 or 2.800
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(normalized)) {
     normalized = normalized.replace(/\./g, "").replace(",", ".");
   } else {
     normalized = normalized.replace(",", ".");
@@ -141,6 +141,128 @@ function stripPurchaseLimitClauses(description: string | null): string {
   return cleanedLines.join("\n");
 }
 
+function detectDrainedWeight(
+  combinedText: string,
+  totalPrice: number,
+  minBuyQuantity: number,
+): ParsedUnitPriceCandidate | null {
+  const drainedRe =
+    /\b(\d+(?:[.,]\d+)?)[ \t]*\/[ \t]*(\d+(?:[.,]\d+)?)[ \t]*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml)\b/i;
+  const match = drainedRe.exec(combinedText);
+  if (!match) {
+    return null;
+  }
+
+  const v1 = parseDanishNumber(match[1] ?? "");
+  const v2 = parseDanishNumber(match[2] ?? "");
+  const spec = resolveUnitSpec(match[3]);
+  if (v1 === null || v2 === null || !spec || v1 >= v2) {
+    return null;
+  }
+
+  // Exclude standard fractional weights such as "1/2 kg", "1/4 kg", "3/4 kg"
+  const isFraction =
+    (v1 === 1 && (v2 === 2 || v2 === 4)) || (v1 === 3 && v2 === 4);
+  if (isFraction) {
+    return null;
+  }
+
+  const effectiveCount = Math.max(minBuyQuantity, 1);
+  const totalBase = effectiveCount * v1 * spec.factor;
+  if (totalBase <= 0) {
+    return null;
+  }
+
+  const unitPrice = round2(totalPrice / totalBase);
+  return {
+    unitPriceMin: unitPrice,
+    unitPriceMax: unitPrice,
+    standardUnit: spec.standardUnit,
+    isRange: false,
+    packSizeDisplay: `${formatDanishAmount(v1)} ${spec.displayUnit}`,
+  };
+}
+
+function stripMultiBuyPhrases(text: string): string {
+  return text.replace(
+    /\b(?:tag\s+|ta['’]?\s+|køb\s+)?\d{1,2}\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?|glas|bægre|ruller?|bdt\.?|bundter?)\s+for\s+(?:kr\.?\s*)?\d+(?:[.,]\d{1,2})?(?:\s*(?:kr\.?|\.?[-–]|,[-–]))?/gi,
+    " ",
+  );
+}
+
+function detectMixedMultipack(
+  combinedText: string,
+  totalPrice: number,
+  minBuyQuantity: number,
+): ParsedUnitPriceCandidate | null {
+  const cleaned = stripMultiBuyPhrases(combinedText);
+  const unitPart = "(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\\.?|pcs)";
+  const numPart = "(\\d+(?:[.,]\\d+)?)";
+  const mixedRe = new RegExp(
+    `\\b(?:(\\d{1,3})[ \\t]*[x×][ \\t]*)?${numPart}(?:[ \\t]*${unitPart})?[ \\t]+(?:eller|el\\.?)[ \\t]+(?:(\\d{1,3})[ \\t]*[x×][ \\t]*)?${numPart}[ \\t]*${unitPart}\\b`,
+    "i",
+  );
+  const match = mixedRe.exec(cleaned);
+  if (!match) {
+    return null;
+  }
+
+  const count1 = match[1] ? Number(match[1]) : 1;
+  const size1 = parseDanishNumber(match[2] ?? "");
+  const spec2 = resolveUnitSpec(match[6]);
+  const spec1 = match[3] ? resolveUnitSpec(match[3]) : spec2;
+  const count2 = match[4] ? Number(match[4]) : 1;
+  const size2 = parseDanishNumber(match[5] ?? "");
+
+  if (
+    !Number.isInteger(count1) ||
+    !Number.isInteger(count2) ||
+    (count1 < 2 && count2 < 2) ||
+    size1 === null ||
+    size2 === null ||
+    !spec1 ||
+    !spec2 ||
+    spec1.standardUnit !== spec2.standardUnit
+  ) {
+    return null;
+  }
+
+  const total1Base = count1 * size1 * spec1.factor;
+  const total2Base = count2 * size2 * spec2.factor;
+  const minBase = Math.min(total1Base, total2Base);
+  const maxBase = Math.max(total1Base, total2Base);
+  if (minBase <= 0 || maxBase <= 0) {
+    return null;
+  }
+
+  const effectiveCount = Math.max(minBuyQuantity, 1);
+  const unitPriceMin = round2(totalPrice / (effectiveCount * maxBase));
+  const unitPriceMax = round2(totalPrice / (effectiveCount * minBase));
+
+  let packSizeDisplay: string;
+  if (spec1.displayUnit === spec2.displayUnit) {
+    const minVal = Math.min(count1 * size1, count2 * size2);
+    const maxVal = Math.max(count1 * size1, count2 * size2);
+    packSizeDisplay =
+      minVal === maxVal
+        ? `${formatDanishAmount(minVal)} ${spec2.displayUnit}`
+        : `${formatDanishAmount(minVal)}–${formatDanishAmount(maxVal)} ${spec2.displayUnit}`;
+  } else {
+    packSizeDisplay =
+      minBase === maxBase
+        ? `${formatDanishAmount(minBase)} ${spec2.standardUnit}`
+        : `${formatDanishAmount(minBase)}–${formatDanishAmount(maxBase)} ${spec2.standardUnit}`;
+  }
+
+  return {
+    unitPriceMin,
+    unitPriceMax,
+    standardUnit: spec2.standardUnit,
+    isRange: minBase !== maxBase,
+    packSizeDisplay,
+  };
+}
+
 function detectMultipackCount(text: string): {
   count: number;
   sizeMin: number;
@@ -192,7 +314,7 @@ function detectMinBuyQuantity(
   rawQuantity: ExternalQuantity | null,
 ): number {
   const multiBuyRe =
-    /\b(?:tag\s+|køb\s+)?(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?|glas|bægre|ruller?|bdt\.?|bundter?)?\s+for\s+(?:kr\.?\s*)?(\d+(?:[.,]\d{1,2})?)(?:\s*(?:kr\.?|,–|,-))?/i;
+    /\b(?:tag\s+|ta['’]?\s+|køb\s+)?(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?|glas|bægre|ruller?|bdt\.?|bundter?)?\s+for\s+(?:kr\.?\s*)?(\d+(?:[.,]\d{1,2})?)(?:\s*(?:kr\.?|\.?[-–]|,[-–]))?/i;
   const multiBuyMatch = multiBuyRe.exec(combinedText);
   if (multiBuyMatch) {
     const qty = Number(multiBuyMatch[1]);
@@ -227,6 +349,20 @@ function detectMinBuyQuantity(
   return 1;
 }
 
+const NON_PROMOTIONAL_EXPLICIT_CLAUSE_PATTERNS: readonly RegExp[] = [
+  /\b(?:pris\s+)?uden\s+(?:lidl\s+plus|coop(?:\s+app)?|medlemskort|medlemskab|plus|app)\b[^.\n]*(?:\.\s*(?:pr\.?\s*(?:stk|kg|l)\.?)?)?/gi,
+  /\bikke-?medlemspris\b.*/i,
+  /\b(?:medlemsrabat|medlemspris)\b.*/i,
+];
+
+function stripNonPromotionalExplicitClauses(line: string): string {
+  let cleaned = line;
+  for (const pattern of NON_PROMOTIONAL_EXPLICIT_CLAUSE_PATTERNS) {
+    cleaned = cleaned.replace(pattern, "");
+  }
+  return cleaned.trim();
+}
+
 function parseExplicitUnitPrice(
   cleanedDescription: string,
 ): ParsedUnitPriceCandidate | null {
@@ -234,85 +370,106 @@ function parseExplicitUnitPrice(
     return null;
   }
 
-  // Range prefix: "Pr. kg 16,67-26,32" or "Literpris 8,21-10,50"
-  const prefixRangeRe =
-    /\b(?:pr\.?\s*(kg|kilo|liter|ltr|l|stk\.?)|((?:kilo|kg|liter|l|stk\.?)[\s.-]*pris))\s*:?\s*(?:fra\s+)?(\d+(?:[.,]\d{1,2})?)\s*(?:[-–]|til)\s*(\d+(?:[.,]\d{1,2})?)/i;
-  const prefixRangeMatch = prefixRangeRe.exec(cleanedDescription);
-  if (prefixRangeMatch) {
-    const unitToken = prefixRangeMatch[1] ?? prefixRangeMatch[2] ?? "";
-    const standardUnit = resolveExplicitUnitToken(unitToken);
-    const v1 = parseDanishNumber(prefixRangeMatch[3] ?? "");
-    const v2 = parseDanishNumber(prefixRangeMatch[4] ?? "");
-    if (standardUnit && v1 !== null && v2 !== null) {
-      const min = round2(Math.min(v1, v2));
-      const max = round2(Math.max(v1, v2));
-      return {
-        unitPriceMin: min,
-        unitPriceMax: max,
-        standardUnit,
-        isRange: min !== max,
-        packSizeDisplay: null,
-      };
-    }
-  }
+  const num = "(?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)";
 
-  // Range suffix: "16,67–26,32 pr. kg" or "16,67-26,32 kr./kg"
-  const suffixRangeRe =
-    /(\d+(?:[.,]\d{1,2})?)\s*[-–]\s*(\d+(?:[.,]\d{1,2})?)\s*(?:kr\.?\s*\/\s*|pr\.?\s*)(kg|kilo|liter|ltr|l|stk\.?)\b/i;
-  const suffixRangeMatch = suffixRangeRe.exec(cleanedDescription);
-  if (suffixRangeMatch) {
-    const v1 = parseDanishNumber(suffixRangeMatch[1] ?? "");
-    const v2 = parseDanishNumber(suffixRangeMatch[2] ?? "");
-    const standardUnit = resolveExplicitUnitToken(suffixRangeMatch[3] ?? "");
-    if (standardUnit && v1 !== null && v2 !== null) {
-      const min = round2(Math.min(v1, v2));
-      const max = round2(Math.max(v1, v2));
-      return {
-        unitPriceMin: min,
-        unitPriceMax: max,
-        standardUnit,
-        isRange: min !== max,
-        packSizeDisplay: null,
-      };
+  for (const line of cleanedDescription.split(/\r?\n/)) {
+    const rawTrimmed = line.trim();
+    if (!rawTrimmed || /\b(?:medlemsrabat|medlemspris)\b/i.test(rawTrimmed)) {
+      continue;
     }
-  }
-
-  // Single prefix: "Pr. kg 24,17", "Pr. kg max. 26,32", "Literpris 8,21", "Stk. pris 2,50"
-  const prefixSingleRe =
-    /\b(?:pr\.?\s*(kg|kilo|liter|ltr|l|stk\.?)|((?:kilo|kg|liter|l|stk\.?)[\s.-]*pris))\s*:?\s*(?:maks\.?\s*|max\.?\s*|op\s+til\s+|ca\.?\s*)?(?:kr\.?\s*)?(\d+(?:[.,]\d{1,2})?)/i;
-  const prefixSingleMatch = prefixSingleRe.exec(cleanedDescription);
-  if (prefixSingleMatch) {
-    const unitToken = prefixSingleMatch[1] ?? prefixSingleMatch[2] ?? "";
-    const standardUnit = resolveExplicitUnitToken(unitToken);
-    const val = parseDanishNumber(prefixSingleMatch[3] ?? "");
-    if (standardUnit && val !== null) {
-      const rounded = round2(val);
-      return {
-        unitPriceMin: rounded,
-        unitPriceMax: rounded,
-        standardUnit,
-        isRange: false,
-        packSizeDisplay: null,
-      };
+    const trimmed = stripNonPromotionalExplicitClauses(rawTrimmed);
+    if (!trimmed) {
+      continue;
     }
-  }
 
-  // Single suffix: "13.90 pr. kg", "290.00 pr. liter", "8,21 kr./l", "2,50 kr/stk"
-  const suffixSingleRe =
-    /(\d+(?:[.,]\d{1,2})?)\s*(?:kr\.?\s*\/\s*|kr\.?\s+pr\.?\s*|pr\.?\s*)(kg|kilo|liter|ltr|l|stk\.?)\b/i;
-  const suffixSingleMatch = suffixSingleRe.exec(cleanedDescription);
-  if (suffixSingleMatch) {
-    const val = parseDanishNumber(suffixSingleMatch[1] ?? "");
-    const standardUnit = resolveExplicitUnitToken(suffixSingleMatch[2] ?? "");
-    if (standardUnit && val !== null) {
-      const rounded = round2(val);
-      return {
-        unitPriceMin: rounded,
-        unitPriceMax: rounded,
-        standardUnit,
-        isRange: false,
-        packSizeDisplay: null,
-      };
+    // Range prefix: "Pr. kg 16,67-26,32" or "Literpris 8,21-10,50"
+    const prefixRangeRe = new RegExp(
+      `\\b(?:pr\\.?[ \\t]*(kg|kilo|liter|ltr|l|stk\\.?)|((?:kilo|kg|liter|l|stk\\.?)[ \\t.-]*pris))[ \\t]*:?[ \\t]*(?:fra[ \\t]+)?(${num})(?:[-–]|[ \\t]+[-–][ \\t]+|[ \\t]+til[ \\t]+)(${num})(?![ \\t]*%)`,
+      "i",
+    );
+    const prefixRangeMatch = prefixRangeRe.exec(trimmed);
+    if (prefixRangeMatch) {
+      const unitToken = prefixRangeMatch[1] ?? prefixRangeMatch[2] ?? "";
+      const standardUnit = resolveExplicitUnitToken(unitToken);
+      const v1 = parseDanishNumber(prefixRangeMatch[3] ?? "");
+      const v2 = parseDanishNumber(prefixRangeMatch[4] ?? "");
+      if (standardUnit && v1 !== null && v2 !== null) {
+        const min = round2(Math.min(v1, v2));
+        const max = round2(Math.max(v1, v2));
+        return {
+          unitPriceMin: min,
+          unitPriceMax: max,
+          standardUnit,
+          isRange: min !== max,
+          packSizeDisplay: null,
+        };
+      }
+    }
+
+    // Range suffix: "16,67–26,32 pr. kg" or "16,67-26,32 kr./kg"
+    const suffixRangeRe = new RegExp(
+      `(?<![\\d.,])(${num})(?:[-–]|[ \\t]+[-–][ \\t]+)(${num})[ \\t]*(?:kr\\.?[ \\t]*\\/[ \\t]*|pr\\.?[ \\t]*)(kg|kilo|liter|ltr|l|stk\\.?)\\b`,
+      "i",
+    );
+    const suffixRangeMatch = suffixRangeRe.exec(trimmed);
+    if (suffixRangeMatch) {
+      const v1 = parseDanishNumber(suffixRangeMatch[1] ?? "");
+      const v2 = parseDanishNumber(suffixRangeMatch[2] ?? "");
+      const standardUnit = resolveExplicitUnitToken(suffixRangeMatch[3] ?? "");
+      if (standardUnit && v1 !== null && v2 !== null) {
+        const min = round2(Math.min(v1, v2));
+        const max = round2(Math.max(v1, v2));
+        return {
+          unitPriceMin: min,
+          unitPriceMax: max,
+          standardUnit,
+          isRange: min !== max,
+          packSizeDisplay: null,
+        };
+      }
+    }
+
+    // Single prefix: "Pr. kg 24,17", "Pr. kg max. 26,32", "Literpris 8,21", "Stk. pris 2,50"
+    const prefixSingleRe = new RegExp(
+      `\\b(?:pr\\.?[ \\t]*(kg|kilo|liter|ltr|l|stk\\.?)|((?:kilo|kg|liter|l|stk\\.?)[ \\t.-]*pris))[ \\t]*:?[ \\t]*(?:maks\\.?[ \\t]*|max\\.?[ \\t]*|op[ \\t]+til[ \\t]+|ca\\.?[ \\t]*)?(?:kr\\.?[ \\t]*)?(${num})`,
+      "i",
+    );
+    const prefixSingleMatch = prefixSingleRe.exec(trimmed);
+    if (prefixSingleMatch) {
+      const unitToken = prefixSingleMatch[1] ?? prefixSingleMatch[2] ?? "";
+      const standardUnit = resolveExplicitUnitToken(unitToken);
+      const val = parseDanishNumber(prefixSingleMatch[3] ?? "");
+      if (standardUnit && val !== null) {
+        const rounded = round2(val);
+        return {
+          unitPriceMin: rounded,
+          unitPriceMax: rounded,
+          standardUnit,
+          isRange: false,
+          packSizeDisplay: null,
+        };
+      }
+    }
+
+    // Single suffix: "13.90 pr. kg", "290.00 pr. liter", "8,21 kr./l", "2,50 kr/stk"
+    const suffixSingleRe = new RegExp(
+      `(?<![\\d.,])(${num})[ \\t]*(?:kr\\.?[ \\t]*\\/[ \\t]*|kr\\.?[ \\t]+pr\\.?[ \\t]*|pr\\.?[ \\t]*)(kg|kilo|liter|ltr|l|stk\\.?)\\b`,
+      "i",
+    );
+    const suffixSingleMatch = suffixSingleRe.exec(trimmed);
+    if (suffixSingleMatch) {
+      const val = parseDanishNumber(suffixSingleMatch[1] ?? "");
+      const standardUnit = resolveExplicitUnitToken(suffixSingleMatch[2] ?? "");
+      if (standardUnit && val !== null) {
+        const rounded = round2(val);
+        return {
+          unitPriceMin: rounded,
+          unitPriceMax: rounded,
+          standardUnit,
+          isRange: false,
+          packSizeDisplay: null,
+        };
+      }
     }
   }
 
@@ -505,10 +662,7 @@ function computeFromTextSize(
 
   // Single weight/volume/count size in text: "200 g", "1,5 l", "1 liter", "10 stk.", "30 ark"
   // Avoid matching multi-buy counts like "3 stk. for 30 kr."
-  const withoutMultiBuy = combinedText.replace(
-    /\b(?:tag\s+|køb\s+)?\d{1,2}\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?)\s+for\s+(?:kr\.?\s*)?\d+(?:[.,]\d{1,2})?/gi,
-    " ",
-  );
+  const withoutMultiBuy = stripMultiBuyPhrases(combinedText);
 
   const singleRe =
     /\b(\d+(?:[.,]\d+)?)\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|ark|ruller?|kapsler|tabs)\b/i;
@@ -549,6 +703,25 @@ function computeFromTextSize(
   return null;
 }
 
+function isExplicitConsistent(
+  explicit: ParsedUnitPriceCandidate,
+  calculated: ParsedUnitPriceCandidate,
+): boolean {
+  if (explicit.standardUnit !== calculated.standardUnit) {
+    return false;
+  }
+  if (explicit.isRange !== calculated.isRange) {
+    return false;
+  }
+  const minDiff =
+    Math.abs(explicit.unitPriceMin - calculated.unitPriceMin) /
+    Math.max(calculated.unitPriceMin, 0.01);
+  const maxDiff =
+    Math.abs(explicit.unitPriceMax - calculated.unitPriceMax) /
+    Math.max(calculated.unitPriceMax, 0.01);
+  return minDiff <= 0.05 && maxDiff <= 0.05;
+}
+
 export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
   const { title, description, totalPrice, rawQuantity } = input;
 
@@ -572,6 +745,16 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     rawQuantity,
   );
 
+  const mixedMultipackCandidate = detectMixedMultipack(
+    combinedText,
+    totalPrice,
+    minBuyQuantity,
+  );
+  const drainedWeightCandidate = detectDrainedWeight(
+    combinedText,
+    totalPrice,
+    minBuyQuantity,
+  );
   const explicitCandidate = parseExplicitUnitPrice(cleanedDescription);
   const rawCandidate = computeFromRawQuantity(
     rawQuantity,
@@ -612,139 +795,80 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     }
   }
 
-  const hasBetterTextPackForStk =
+  const hasBetterTextPack =
     rawCandidate?.standardUnit === "stk" &&
     rawCandidate.packSizeDisplay === "1 stk." &&
-    textCandidate?.standardUnit === "stk" &&
+    textCandidate !== null &&
     textCandidate.packSizeDisplay !== null &&
     textCandidate.packSizeDisplay !== "1 stk.";
 
-  const preferredPackDisplay =
-    multipackCandidate?.packSizeDisplay ??
-    (hasBetterTextPackForStk
-      ? textCandidate.packSizeDisplay
-      : rawCandidate?.packSizeDisplay) ??
-    textCandidate?.packSizeDisplay ??
-    null;
+  const preferredRawOrText = hasBetterTextPack
+    ? textCandidate
+    : (rawCandidate ?? textCandidate);
 
-  // 1. Multipack notation ("24 x 33 cl", "12 x 100 g", "2x50 ml") beats under-reported rawQuantity
-  if (multipackCandidate) {
-    if (
-      explicitCandidate &&
-      explicitCandidate.standardUnit === multipackCandidate.standardUnit &&
-      !multipackCandidate.isRange
-    ) {
-      const diffRatio =
-        Math.abs(
-          explicitCandidate.unitPriceMin - multipackCandidate.unitPriceMin,
-        ) / Math.max(multipackCandidate.unitPriceMin, 0.01);
-      if (diffRatio <= 0.05) {
-        return {
-          unitPriceMin: explicitCandidate.unitPriceMin,
-          unitPriceMax: explicitCandidate.unitPriceMax,
-          standardUnit: explicitCandidate.standardUnit,
-          minBuyQuantity,
-          packSizeDisplay: multipackCandidate.packSizeDisplay,
-        };
-      }
-    }
-    return {
-      unitPriceMin: multipackCandidate.unitPriceMin,
-      unitPriceMax: multipackCandidate.unitPriceMax,
-      standardUnit: multipackCandidate.standardUnit,
-      minBuyQuantity,
-      packSizeDisplay: multipackCandidate.packSizeDisplay,
-    };
-  }
-
-  // 2. Size-range candidate (e.g. 380–600 g) preserves true min/max Unit Price range
   const rangeCandidate = rawCandidate?.isRange
     ? rawCandidate
     : textCandidate?.isRange
       ? textCandidate
       : null;
 
-  if (rangeCandidate) {
-    // If explicit printed price is drastically lower (e.g., hidden multipack), trust explicit
+  const multiBuyOnlyCandidate: ParsedUnitPriceCandidate | null =
+    minBuyQuantity > 1
+      ? (() => {
+          const perPiece = round2(totalPrice / minBuyQuantity);
+          return {
+            unitPriceMin: perPiece,
+            unitPriceMax: perPiece,
+            standardUnit: "stk",
+            isRange: false,
+            packSizeDisplay: `${minBuyQuantity} stk.`,
+          };
+        })()
+      : null;
+
+  // Primary calculation from totalPrice + pack size (mixed multipack -> multipack -> drained weight -> range -> structured/text pack -> multi-buy count)
+  const calculatedCandidate =
+    mixedMultipackCandidate ??
+    multipackCandidate ??
+    drainedWeightCandidate ??
+    rangeCandidate ??
+    preferredRawOrText ??
+    multiBuyOnlyCandidate;
+
+  if (calculatedCandidate) {
     if (
       explicitCandidate &&
-      explicitCandidate.standardUnit === rangeCandidate.standardUnit
+      isExplicitConsistent(explicitCandidate, calculatedCandidate)
     ) {
-      if (explicitCandidate.isRange) {
-        return {
-          unitPriceMin: explicitCandidate.unitPriceMin,
-          unitPriceMax: explicitCandidate.unitPriceMax,
-          standardUnit: explicitCandidate.standardUnit,
-          minBuyQuantity,
-          packSizeDisplay: rangeCandidate.packSizeDisplay,
-        };
-      }
-      if (explicitCandidate.unitPriceMax < rangeCandidate.unitPriceMin * 0.7) {
-        return {
-          unitPriceMin: explicitCandidate.unitPriceMin,
-          unitPriceMax: explicitCandidate.unitPriceMax,
-          standardUnit: explicitCandidate.standardUnit,
-          minBuyQuantity,
-          packSizeDisplay: rangeCandidate.packSizeDisplay,
-        };
-      }
+      return {
+        unitPriceMin: explicitCandidate.unitPriceMin,
+        unitPriceMax: explicitCandidate.unitPriceMax,
+        standardUnit: explicitCandidate.standardUnit,
+        minBuyQuantity,
+        packSizeDisplay: calculatedCandidate.packSizeDisplay,
+      };
     }
-
     return {
-      unitPriceMin: rangeCandidate.unitPriceMin,
-      unitPriceMax: rangeCandidate.unitPriceMax,
-      standardUnit: rangeCandidate.standardUnit,
+      unitPriceMin: calculatedCandidate.unitPriceMin,
+      unitPriceMax: calculatedCandidate.unitPriceMax,
+      standardUnit: calculatedCandidate.standardUnit,
       minBuyQuantity,
-      packSizeDisplay: rangeCandidate.packSizeDisplay,
+      packSizeDisplay: calculatedCandidate.packSizeDisplay,
     };
   }
 
-  // 3. Explicit Danish comparison-price annotation (after purchase-limit stripping)
+  // Fallback to explicit printed comparison price only when pack size is unknown
   if (explicitCandidate) {
     return {
       unitPriceMin: explicitCandidate.unitPriceMin,
       unitPriceMax: explicitCandidate.unitPriceMax,
       standardUnit: explicitCandidate.standardUnit,
       minBuyQuantity,
-      packSizeDisplay: preferredPackDisplay,
+      packSizeDisplay: null,
     };
   }
 
-  // 4. Structured upstream quantity fields (unless rawQuantity only says 1 stk. while text has a multi-piece count)
-  if (rawCandidate && !hasBetterTextPackForStk) {
-    return {
-      unitPriceMin: rawCandidate.unitPriceMin,
-      unitPriceMax: rawCandidate.unitPriceMax,
-      standardUnit: rawCandidate.standardUnit,
-      minBuyQuantity,
-      packSizeDisplay: rawCandidate.packSizeDisplay,
-    };
-  }
-
-  // 5. Text-parsed size fallback
-  if (textCandidate) {
-    return {
-      unitPriceMin: textCandidate.unitPriceMin,
-      unitPriceMax: textCandidate.unitPriceMax,
-      standardUnit: textCandidate.standardUnit,
-      minBuyQuantity,
-      packSizeDisplay: textCandidate.packSizeDisplay,
-    };
-  }
-
-  // 6. Multi-buy count-only fallback ("3 for 30 kr.")
-  if (minBuyQuantity > 1) {
-    const perPiece = round2(totalPrice / minBuyQuantity);
-    return {
-      unitPriceMin: perPiece,
-      unitPriceMax: perPiece,
-      standardUnit: "stk",
-      minBuyQuantity,
-      packSizeDisplay: `${minBuyQuantity} stk.`,
-    };
-  }
-
-  // 7. Missing or unparseable size: graceful fallback
+  // Missing or unparseable size: graceful fallback
   return {
     unitPriceMin: null,
     unitPriceMax: null,
