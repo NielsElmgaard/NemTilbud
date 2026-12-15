@@ -1,3 +1,4 @@
+import { deduplicateSameChainOffers } from "./offer-deduplication.js";
 import type {
   OfferDto,
   OfferSortMode,
@@ -217,7 +218,17 @@ export function buildProductOfferGroups(
 
   const groups: ProductOfferGroupDto[] = [];
   for (const group of groupsByProductId.values()) {
-    const sortedOffers = [...group.offers].sort(compareOffersForBest);
+    const deduplicatedOffers = deduplicateSameChainOffers(group.offers).map(
+      ({ representative, mergedIds }) => {
+        const combinedMerged = Array.from(
+          new Set([...(representative.mergedOfferIds ?? []), ...mergedIds]),
+        ).filter((id) => id !== representative.id);
+        return combinedMerged.length > 0
+          ? { ...representative, mergedOfferIds: combinedMerged }
+          : representative;
+      },
+    );
+    const sortedOffers = [...deduplicatedOffers].sort(compareOffersForBest);
     const bestOffer = sortedOffers[0];
     if (!bestOffer) {
       continue;

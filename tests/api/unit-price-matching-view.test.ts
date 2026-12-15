@@ -1682,4 +1682,358 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     db.close();
   });
+
+  it("deduplicates same-Chain overlapping Offers deterministically (recording mergedOfferIds) while preserving distinct variants and non-overlapping windows", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-12-04T10:00:00.000Z");
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-uge",
+              chainExternalId: "rema-1000",
+              label: "Ugeavis 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 4,
+              rawSnapshot: {},
+            },
+            {
+              source: "fake",
+              externalId: "rema-weekend",
+              chainExternalId: "rema-1000",
+              label: "Weekendavis",
+              validFrom: "2026-12-03T00:00:00.000Z",
+              validTo: "2026-12-06T22:59:59.000Z",
+              publishedAt: "2026-12-02T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 2,
+              rawSnapshot: {},
+            },
+            {
+              source: "fake",
+              externalId: "rema-next-week",
+              chainExternalId: "rema-1000",
+              label: "Ugeavis 50",
+              validFrom: "2026-12-06T23:00:00.000Z",
+              validTo: "2026-12-12T22:59:59.000Z",
+              publishedAt: "2026-12-04T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: {},
+            },
+          ],
+          netto: [
+            {
+              source: "fake",
+              externalId: "netto-uge",
+              chainExternalId: "netto",
+              label: "Netto Uge 49",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: {},
+            },
+          ],
+        },
+        {
+          "rema-uge": [
+            // Duplicate 1 (no image, short desc, shorter validTo than weekend)
+            {
+              source: "fake",
+              externalId: "lurpak-dup-a",
+              circularExternalId: "rema-uge",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør",
+              description: "  Godt smør  ",
+              totalPrice: 12,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "g",
+                siUnitSymbol: "kg",
+                siFactor: 0.001,
+                sizeFrom: 200,
+                sizeTo: 200,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+            // Duplicate 2 (has imageUrl -> wins tie-breaker #1 even though shorter description & validTo)
+            {
+              source: "fake",
+              externalId: "lurpak-dup-b",
+              circularExternalId: "rema-uge",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør",
+              description: "Kort",
+              totalPrice: 12,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: "https://example.com/lurpak-rema.jpg",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 2,
+              rawQuantity: {
+                unitSymbol: "g",
+                siUnitSymbol: "kg",
+                siFactor: 0.001,
+                sizeFrom: 200,
+                sizeTo: 200,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+            // Real variant in same chain (250g @ 15 kr -> same 60 kr/kg, different packSizeDisplay & totalPrice)
+            {
+              source: "fake",
+              externalId: "lurpak-variant-250",
+              circularExternalId: "rema-uge",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør 250 g",
+              description: "Stor pakke",
+              totalPrice: 15,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 3,
+              rawQuantity: {
+                unitSymbol: "g",
+                siUnitSymbol: "kg",
+                siFactor: 0.001,
+                sizeFrom: 250,
+                sizeTo: 250,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+            // Tie-breaker #2/#3 test on a second product (Arla Letmælk): same imageUrl (null), same desc length
+            {
+              source: "fake",
+              externalId: "arla-uge-shorter",
+              circularExternalId: "rema-uge",
+              chainExternalId: "rema-1000",
+              title: "Arla Letmælk",
+              description: "   1 liter   ",
+              totalPrice: 10,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 4,
+              rawQuantity: {
+                unitSymbol: "l",
+                siUnitSymbol: "l",
+                siFactor: 1,
+                sizeFrom: 1,
+                sizeTo: 1,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+          ],
+          "rema-weekend": [
+            // Duplicate 3 for Lurpak from overlapping circular (no image -> loses to lurpak-dup-b)
+            {
+              source: "fake",
+              externalId: "lurpak-dup-c",
+              circularExternalId: "rema-weekend",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør",
+              description: "Meget lang weekend beskrivelse",
+              totalPrice: 12,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-12-03T00:00:00.000Z",
+              validTo: "2026-12-06T22:59:59.000Z",
+              publishedAt: "2026-12-02T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "g",
+                siUnitSymbol: "kg",
+                siFactor: 0.001,
+                sizeFrom: 200,
+                sizeTo: 200,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+            // Overlapping Arla duplicate with later validTo -> wins tie-breaker #3 and keeps its own dates
+            {
+              source: "fake",
+              externalId: "arla-weekend-later",
+              circularExternalId: "rema-weekend",
+              chainExternalId: "rema-1000",
+              title: "Arla Letmælk",
+              description: "1 liter",
+              totalPrice: 10,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-12-03T00:00:00.000Z",
+              validTo: "2026-12-06T22:59:59.000Z",
+              publishedAt: "2026-12-02T11:00:00.000Z",
+              circularPage: 2,
+              rawQuantity: {
+                unitSymbol: "l",
+                siUnitSymbol: "l",
+                siFactor: 1,
+                sizeFrom: 1,
+                sizeTo: 1,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+          ],
+          "rema-next-week": [
+            // Non-overlapping week 50 Arla Letmælk at same price -> preserved in window=all!
+            {
+              source: "fake",
+              externalId: "arla-next-week",
+              circularExternalId: "rema-next-week",
+              chainExternalId: "rema-1000",
+              title: "Arla Letmælk",
+              description: "1 liter",
+              totalPrice: 10,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-12-06T23:00:00.000Z",
+              validTo: "2026-12-12T22:59:59.000Z",
+              publishedAt: "2026-12-04T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "l",
+                siUnitSymbol: "l",
+                siFactor: 1,
+                sizeFrom: 1,
+                sizeTo: 1,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+          ],
+          "netto-uge": [
+            // Different chain at same price -> must NOT be deduplicated against REMA 1000
+            {
+              source: "fake",
+              externalId: "lurpak-netto",
+              circularExternalId: "netto-uge",
+              chainExternalId: "netto",
+              title: "Lurpak Smør",
+              description: "Netto tilbud",
+              totalPrice: 12,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T11:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: {
+                unitSymbol: "g",
+                siUnitSymbol: "kg",
+                siFactor: 0.001,
+                sizeFrom: 200,
+                sizeTo: 200,
+                piecesFrom: 1,
+                piecesTo: 1,
+                piecesMin: null,
+                piecesMax: null,
+              },
+              rawSnapshot: {},
+            },
+          ],
+        },
+      ),
+      clock: () => now,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+
+    const currentRes = await app.request("/api/offers?window=current");
+    expect(currentRes.status).toBe(200);
+    const currentBody = (await currentRes.json()) as OffersResponse;
+
+    const lurpakGroup = currentBody.groups.find((g) => g.productName === "Lurpak Smør");
+    expect(lurpakGroup).toBeDefined();
+    // 3 surviving offers: REMA 200g representative (lurpak-dup-b), REMA 250g variant, Netto 200g
+    expect(lurpakGroup?.offerCount).toBe(3);
+    expect(lurpakGroup?.chainCount).toBe(2);
+
+    const lurpakOffers = [
+      lurpakGroup!.bestOffer,
+      ...lurpakGroup!.alternativeOffers,
+    ];
+    const rema200 = lurpakOffers.find(
+      (o) => o.chainId === "rema-1000" && o.packSizeDisplay === "200 g",
+    );
+    expect(rema200?.externalId).toBe("lurpak-dup-b");
+    expect(rema200?.imageUrl).toBe("https://example.com/lurpak-rema.jpg");
+    expect(rema200?.mergedOfferIds).toHaveLength(2);
+    expect(
+      lurpakOffers.some((o) => o.externalId === "lurpak-variant-250"),
+    ).toBe(true);
+    expect(lurpakOffers.some((o) => o.externalId === "lurpak-netto")).toBe(true);
+
+    const arlaAllRes = await app.request("/api/offers?window=all");
+    expect(arlaAllRes.status).toBe(200);
+    const arlaAllBody = (await arlaAllRes.json()) as OffersResponse;
+    const arlaGroup = arlaAllBody.groups.find((g) => g.productName === "Arla Letmælk");
+    expect(arlaGroup).toBeDefined();
+    // Week 49 (collapsed 2 -> 1, winner arla-weekend-later) + Week 50 (non-overlapping) = 2 offers
+    expect(arlaGroup?.offerCount).toBe(2);
+    expect(arlaGroup?.chainCount).toBe(1);
+    const arlaOffers = [arlaGroup!.bestOffer, ...arlaGroup!.alternativeOffers];
+    const arlaWeekend = arlaOffers.find(
+      (o) => o.externalId === "arla-weekend-later",
+    );
+    expect(arlaWeekend).toBeDefined();
+    expect(arlaWeekend?.validFrom).toBe("2026-12-03T00:00:00.000Z");
+    expect(arlaWeekend?.validTo).toBe("2026-12-06T22:59:59.000Z");
+    expect(arlaWeekend?.mergedOfferIds).toHaveLength(1);
+
+    db.close();
+  });
 });

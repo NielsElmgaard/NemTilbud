@@ -1211,4 +1211,181 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     );
     expect(screen.getByLabelText("Søg i tilbud")).toHaveValue("kær");
   });
+
+  it("computes +N kæde(r) from distinct chainCount instead of alternativeOffers.length and sums mergedOfferIds shopping list quantities", async () => {
+    const settings: AppSettingsDto = {
+      defaultChainIds: ["rema-1000", "netto", "lidl"],
+      includeNonFood: false,
+      tripPlanPriorityMode: "max_coverage_then_lowest_total",
+      tripPlanMaxChains: 2,
+      updatedAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    const remaVariant200 = makeOffer({
+      id: "rema-lurpak-200",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "Lurpak Smør 200 g",
+      totalPrice: 12,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 60,
+      unitPriceMax: 60,
+      packSizeDisplay: "200 g",
+      mergedOfferIds: ["rema-lurpak-dup"],
+    });
+    const remaVariant250 = makeOffer({
+      id: "rema-lurpak-250",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "Lurpak Smør 250 g",
+      totalPrice: 16,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 64,
+      unitPriceMax: 64,
+      packSizeDisplay: "250 g",
+    });
+
+    const nettoKaffe200 = makeOffer({
+      id: "netto-kaffe-200",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Merrild Kaffe 200 g",
+      totalPrice: 20,
+      productId: "prod:merrild",
+      productName: "Merrild Kaffe",
+      unitPriceMin: 100,
+      unitPriceMax: 100,
+      packSizeDisplay: "200 g",
+    });
+    const nettoKaffe400 = makeOffer({
+      id: "netto-kaffe-400",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Merrild Kaffe 400 g",
+      totalPrice: 42,
+      productId: "prod:merrild",
+      productName: "Merrild Kaffe",
+      unitPriceMin: 105,
+      unitPriceMax: 105,
+      packSizeDisplay: "400 g",
+    });
+    const remaKaffe400 = makeOffer({
+      id: "rema-kaffe-400",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "Merrild Kaffe 400 g",
+      totalPrice: 44,
+      productId: "prod:merrild",
+      productName: "Merrild Kaffe",
+      unitPriceMin: 110,
+      unitPriceMax: 110,
+      packSizeDisplay: "400 g",
+    });
+
+    const groups: ProductOfferGroupDto[] = [
+      {
+        // Same-chain variants only (chainCount = 1, alternativeOffers = 1) -> NO +N kæde badge
+        productId: "prod:lurpak-smoer",
+        productName: "Lurpak Smør",
+        brand: "Lurpak",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        categorySortOrder: 7,
+        bestOffer: remaVariant200,
+        alternativeOffers: [remaVariant250],
+        offerCount: 2,
+        chainCount: 1,
+      },
+      {
+        // 3 offers across 2 chains (chainCount = 2, alternativeOffers = 2) -> "+1 kæde", not "+2 kæder"
+        productId: "prod:merrild",
+        productName: "Merrild Kaffe",
+        brand: "Merrild",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        categorySortOrder: 7,
+        bestOffer: nettoKaffe200,
+        alternativeOffers: [nettoKaffe400, remaKaffe400],
+        offerCount: 3,
+        chainCount: 2,
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/sync/status")) return jsonResponse(syncStatusFixture);
+      if (url.startsWith("/api/chains")) return jsonResponse({ chains: chainsFixture });
+      if (url.startsWith("/api/categories")) return jsonResponse({ categories: categoriesFixture });
+      if (url.startsWith("/api/settings")) return jsonResponse(settings);
+      if (url.startsWith("/api/offers")) {
+        return jsonResponse({
+          groups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groups.length,
+            totalOffers: 5,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.startsWith("/api/shopping-list")) {
+        return jsonResponse({
+          entries: [
+            {
+              id: 1,
+              kind: "offer",
+              label: "Lurpak Smør",
+              quantity: 2,
+              checked: false,
+              selectedOfferId: "rema-lurpak-dup",
+              productId: "prod:lurpak-smoer",
+              productName: "Lurpak Smør",
+              brand: "Lurpak",
+              categoryId: "smoer-og-blandingsprodukter",
+              categoryName: "Smør & blandingsprodukter",
+              selectedOffer: remaVariant200,
+              nextWeekWarning: null,
+              createdAt: "2026-11-30T10:00:00.000Z",
+              updatedAt: "2026-11-30T10:00:00.000Z",
+            },
+          ],
+          summary: {
+            totalEntries: 1,
+            uncheckedEntries: 1,
+            checkedEntries: 0,
+            offerEntries: 1,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        });
+      }
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    const lurpakCard = (
+      await screen.findByRole("heading", { name: "Lurpak Smør" })
+    ).closest("article")!;
+    expect(within(lurpakCard).queryByText(/\+\d+\s+kæde/i)).toBeNull();
+    // Quantity 2 from collapsed duplicate ID ("rema-lurpak-dup") is reflected on card button
+    expect(
+      within(lurpakCard).getByRole("button", {
+        name: /på indkøbslisten \(2\)/i,
+      }),
+    ).toBeInTheDocument();
+
+    const merrildCard = screen
+      .getByRole("heading", { name: "Merrild Kaffe" })
+      .closest("article")!;
+    expect(within(merrildCard).getByText("+1 kæde")).toBeInTheDocument();
+    expect(within(merrildCard).queryByText("+2 kæder")).toBeNull();
+  });
 });
