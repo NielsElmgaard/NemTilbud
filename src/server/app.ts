@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type {
@@ -23,7 +20,7 @@ import {
   AliasRuleValidationError,
 } from "./alias-rules/alias-rules-service.js";
 import { registerPasswordAuth } from "./auth/password-auth.js";
-import type { AppDatabase } from "./db/client.js";
+import type { AppDatabase } from "./db/database.js";
 import { categories, chains, offers, products } from "./db/schema.js";
 import type {
   CircularDataSource,
@@ -138,7 +135,6 @@ export interface CreateAppOptions {
   classifier?: OfferClassifier;
   watchEventBus?: WatchEventBus;
   onWatchMatched?: WatchMatchedListener;
-  staticDir?: string;
   appPassword?: string;
   sessionSecret?: string;
 }
@@ -713,22 +709,8 @@ export function createApp(options: CreateAppOptions): Hono {
       throw error;
     }
   });
-  if (options.staticDir && fs.existsSync(options.staticDir)) {
-    const resolvedStaticDir = path.resolve(options.staticDir);
-    const relativeRoot = path.relative(process.cwd(), resolvedStaticDir) || ".";
-    const indexHtmlPath = path.join(resolvedStaticDir, "index.html");
-
-    app.use("/*", serveStatic({ root: relativeRoot }));
-
-    if (fs.existsSync(indexHtmlPath)) {
-      app.get("*", (c) => {
-        if (c.req.path.startsWith("/api/")) {
-          return c.json({ error: "Not found" }, 404);
-        }
-        return c.html(fs.readFileSync(indexHtmlPath, "utf8"));
-      });
-    }
-  }
+  app.all("/api", (c) => c.json({ error: "Not found" }, 404));
+  app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
   return app;
 }

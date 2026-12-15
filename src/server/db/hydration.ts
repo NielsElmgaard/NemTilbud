@@ -1,5 +1,5 @@
 import { inArray } from "drizzle-orm";
-import type { AppDatabase } from "./client.js";
+import type { AppDatabase } from "./database.js";
 import { categories, products } from "./schema.js";
 
 export interface HydratedProductRecord {

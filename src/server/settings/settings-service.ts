@@ -4,7 +4,7 @@ import type {
   TripPlanPriorityMode,
   UpdateAppSettingsRequest,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { appSettings, chains } from "../db/schema.js";
 import {
   VALID_TRIP_PLAN_PRIORITY_MODES,

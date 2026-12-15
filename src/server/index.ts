@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createDatabase } from "./db/client.js";
 import { TjekDataSource } from "./ingestion/tjek-data-source.js";
+import { registerNodeStaticAssets } from "./node-static.js";
 
 const port = Number(process.env.PORT ?? "3001");
 const databasePath =
@@ -17,10 +18,10 @@ const dataSource = new TjekDataSource();
 const app = createApp({
   db,
   dataSource,
-  staticDir,
   appPassword,
   sessionSecret,
 });
+registerNodeStaticAssets(app, staticDir);
 
 const server = serve(
   {
