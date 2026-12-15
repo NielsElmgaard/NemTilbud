@@ -63,6 +63,32 @@ function resolveCategoryAliasRule(
 }
 
 /**
+ * Checks whether an explicit user `category_reassignment` Alias Rule targets
+ * the given Offer title or canonical Product normalizedKey.
+ */
+export function hasCategoryReassignmentRule(
+  rules: readonly PersistedAliasRuleRecord[],
+  title: string,
+  resolvedNormalizedKey: string,
+  validCategoryIds: ReadonlySet<string>,
+): boolean {
+  if (rules.length === 0) {
+    return false;
+  }
+  const normalizedTitle = normalizeAliasTitle(title);
+  const { normalizedKey: computedKey } = computeOfferNormalizedKey(title);
+  return rules.some(
+    (r) =>
+      r.ruleType === "category_reassignment" &&
+      r.targetCategoryId !== null &&
+      validCategoryIds.has(r.targetCategoryId) &&
+      ((r.matchScope === "title" && r.matchKey === normalizedTitle) ||
+        (r.matchScope === "product_key" &&
+          (r.matchKey === computedKey || r.matchKey === resolvedNormalizedKey))),
+  );
+}
+
+/**
  * Decorator around OfferClassifier (ADR-0001) ensuring persisted Alias Rules
  * always execute with highest precedence before deterministic/fuzzy matching.
  */

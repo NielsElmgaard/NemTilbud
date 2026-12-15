@@ -685,7 +685,7 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
     }
   });
 
-  it("guards Royal brand against fish titles (Royal Skagenfood), strips Lidl catalog bracket numbers ([ 5 ]), and matches compound-spaced Chef Select variants (#59)", async () => {
+  it("guards Royal brand against fish titles (Royal Skagenfood), strips Lidl Circular bracket numbers ([ 5 ]), and matches compound-spaced Chef Select variants (#59)", async () => {
     const app = await syncFixture(
       {
         "rema-1000": [makeCircular("rema-1000", "rema-w49")],

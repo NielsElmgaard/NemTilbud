@@ -45,6 +45,20 @@ export function isNonFoodCategory(categoryId: string): boolean {
   return categoryId === NONFOOD_CATEGORY_ID;
 }
 
+/**
+ * Upgrades an existing food Product candidate in place to NONFOOD_CATEGORY_ID.
+ * Returns true if the candidate's category changed.
+ */
+export function promoteProductCandidateToNonFood(
+  candidate: ExistingProductCandidate | undefined,
+): boolean {
+  if (!candidate || isNonFoodCategory(candidate.categoryId)) {
+    return false;
+  }
+  candidate.categoryId = NONFOOD_CATEGORY_ID;
+  return true;
+}
+
 interface BrandEntry {
   canonical: string;
   aliases: readonly string[];
@@ -1735,22 +1749,43 @@ function normalizeApostrophes(value: string): string {
   return value.replace(/[’‘ʼ´`]/g, "'");
 }
 
+function createPackSizePatterns(unitAlternatives: string): readonly RegExp[] {
+  return [
+    new RegExp(
+      `\\b\\d{1,3}\\s*[x×]\\s*\\d+(?:[.,]\\d+)?(?:\\s*[-–]\\s*\\d+(?:[.,]\\d+)?)?\\s*(?:${unitAlternatives})\\b`,
+      "gi",
+    ),
+    new RegExp(
+      `\\b\\d+(?:[.,]\\d+)?\\s*[-–]\\s*\\d+(?:[.,]\\d+)?\\s*(?:${unitAlternatives})\\b`,
+      "gi",
+    ),
+    new RegExp(
+      `\\b(?:½|1\\/2|\\d+(?:[.,]\\d+)?)\\s*(?:${unitAlternatives})\\b`,
+      "gi",
+    ),
+    /\b\d{1,3}\s*-\s*pak\b/gi,
+  ];
+}
+
+const CLEAN_TITLE_PACK_PATTERNS = createPackSizePatterns(
+  "kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\\.?|pcs",
+);
+const SCORING_PACK_PATTERNS = createPackSizePatterns(
+  "kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\\.?|pcs|pak",
+);
+
+function stripPackSizes(text: string, patterns: readonly RegExp[]): string {
+  let result = text;
+  for (const pattern of patterns) {
+    result = result.replace(pattern, " ");
+  }
+  return result;
+}
+
 function cleanTitleText(rawTitle: string): string {
   let text = normalizeApostrophes(rawTitle).trim();
   // Remove multipacks and pack sizes ("24 x 33 cl", "380-600 g", "250 g", "1,5 l", "10 stk.", "6-pak", "½ kg")
-  text = text.replace(
-    /\b\d{1,3}\s*[x×]\s*\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/gi,
-    " ",
-  );
-  text = text.replace(
-    /\b\d+(?:[.,]\d+)?\s*[-–]\s*\d+(?:[.,]\d+)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/gi,
-    " ",
-  );
-  text = text.replace(
-    /\b(?:½|1\/2|\d+(?:[.,]\d+)?)\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/gi,
-    " ",
-  );
-  text = text.replace(/\b\d{1,3}\s*-\s*pak\b/gi, " ");
+  text = stripPackSizes(text, CLEAN_TITLE_PACK_PATTERNS);
   text = text.replace(/\b\d{1,2}\s+for\s+\d+(?:[.,]\d{1,2})?\s*(?:kr\.?|,–|,-)?\b/gi, " ");
   text = text.replace(/\[\s*(?:\d{1,2}|[a-z])\s*\]/gi, " ");
   text = text.replace(/[()[\],;:!?/\\]+/g, " ");
@@ -1934,20 +1969,7 @@ function matchesAnyPattern(
 }
 
 function stripPackSizesForScoring(lowerText: string): string {
-  return lowerText
-    .replace(
-      /\b\d{1,3}\s*[x×]\s*\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|pak)\b/gi,
-      " ",
-    )
-    .replace(
-      /\b\d+(?:[.,]\d+)?\s*[-–]\s*\d+(?:[.,]\d+)?\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|pak)\b/gi,
-      " ",
-    )
-    .replace(
-      /\b(?:½|1\/2|\d+(?:[.,]\d+)?)\s*(?:kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs|pak)\b/gi,
-      " ",
-    )
-    .replace(/\b\d{1,3}\s*-\s*pak\b/gi, " ");
+  return stripPackSizes(lowerText, SCORING_PACK_PATTERNS);
 }
 
 function extractWordTokens(text: string): string[] {
@@ -2207,7 +2229,8 @@ function classifyCategory(
   return fallbackFood;
 }
 
-function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {
+/** Computes Jaccard token similarity between two normalized token arrays. */
+export function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {
   if (a.length === 0 || b.length === 0) {
     return 0;
   }
@@ -2462,7 +2485,9 @@ export class DeterministicOfferClassifier implements OfferClassifier {
       null;
 
     for (const candidate of input.existingProducts) {
-      if (candidate.categoryId !== categoryId) {
+      const allowNonFoodCrossCategory =
+        input.isNonFood && !isNonFoodCategory(candidate.categoryId);
+      if (candidate.categoryId !== categoryId && !allowNonFoodCrossCategory) {
         continue;
       }
 
@@ -2497,12 +2522,16 @@ export class DeterministicOfferClassifier implements OfferClassifier {
     }
 
     if (bestFuzzy) {
+      const resolvedCategoryId =
+        input.isNonFood || isNonFoodCategory(categoryId)
+          ? categoryId
+          : bestFuzzy.product.categoryId;
       return {
         productId: bestFuzzy.product.id,
         productName: bestFuzzy.product.name,
         normalizedKey: bestFuzzy.product.normalizedKey,
         brand: bestFuzzy.product.brand,
-        categoryId: bestFuzzy.product.categoryId,
+        categoryId: resolvedCategoryId,
         matchedExistingProduct: true,
       };
     }

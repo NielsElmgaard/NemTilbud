@@ -23,9 +23,11 @@ import {
   type ExistingProductCandidate,
   FALLBACK_FOOD_CATEGORY_ID,
   isNonFoodCategory,
+  jaccardSimilarity,
   NONFOOD_CATEGORY_ID,
   type OfferClassificationResult,
   type OfferClassifier,
+  promoteProductCandidateToNonFood,
 } from "../matching/offer-classifier.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
 
@@ -190,6 +192,7 @@ interface OfferRow {
 interface ComputedOfferPlan {
   offer: OfferRow;
   circularIsNonFood: boolean;
+  rawQuantity: ExternalQuantity | null;
   unitPrice: BackfillUnitPriceSnapshot;
   classification: OfferClassificationResult;
   resolvedCategoryId: string;
@@ -253,20 +256,54 @@ function tokenizeNormalizedKey(normalizedKey: string): string[] {
     .filter((t) => t.length >= 2);
 }
 
-function jaccardSimilarity(tokensA: readonly string[], tokensB: readonly string[]): number {
-  if (tokensA.length === 0 || tokensB.length === 0) {
-    return 0;
+function trackFreshClassification(
+  pool: ExistingProductCandidate[],
+  result: OfferClassificationResult,
+  circularIsNonFood: boolean,
+): void {
+  if (!result.matchedExistingProduct) {
+    pool.push({
+      id: result.productId,
+      name: result.productName,
+      normalizedKey: result.normalizedKey,
+      brand: result.brand,
+      categoryId: circularIsNonFood ? NONFOOD_CATEGORY_ID : result.categoryId,
+    });
+    return;
   }
-  const setA = new Set(tokensA);
-  const setB = new Set(tokensB);
-  let intersection = 0;
-  for (const token of setA) {
-    if (setB.has(token)) {
-      intersection += 1;
+  if (circularIsNonFood) {
+    promoteProductCandidateToNonFood(
+      pool.find((p) => p.id === result.productId),
+    );
+  }
+}
+
+/** Tracks unique (matchScope, matchKey) pairs without string-delimited keys. */
+class ScopeKeyIndex {
+  private readonly keysByScope = new Map<string, Set<string>>();
+
+  constructor(entries: ReadonlyArray<{ matchScope: string; matchKey: string }>) {
+    for (const entry of entries) {
+      this.add(entry.matchScope, entry.matchKey);
     }
   }
-  const union = new Set([...setA, ...setB]).size;
-  return union > 0 ? intersection / union : 0;
+
+  has(scope: string, key: string): boolean {
+    return this.keysByScope.get(scope)?.has(key) ?? false;
+  }
+
+  add(scope: string, key: string): void {
+    let keys = this.keysByScope.get(scope);
+    if (!keys) {
+      keys = new Set<string>();
+      this.keysByScope.set(scope, keys);
+    }
+    keys.add(key);
+  }
+
+  delete(scope: string, key: string): void {
+    this.keysByScope.get(scope)?.delete(key);
+  }
 }
 
 function pickMajority<T extends string>(values: readonly T[], fallback: T): T {
@@ -319,6 +356,67 @@ export class BackfillService {
     const maxExamples = options.maxExamples ?? DEFAULT_MAX_EXAMPLES;
     const nowIso = this.clock().toISOString();
 
+    const inputs = await this.loadInputs();
+    const replay = this.replayClassification(inputs);
+    const { offerPlans, clusters, claimedExistingIds } =
+      this.reconcileClustersAndUnitPrices(inputs, replay);
+    const mutations = this.planDatabaseMutations(
+      inputs,
+      offerPlans,
+      clusters,
+      claimedExistingIds,
+      maxExamples,
+    );
+
+    if (!dryRun) {
+      await this.applyBackfillWrites(inputs, mutations, nowIso);
+    }
+
+    const anomalies = this.computeRemainingAnomalies(
+      offerPlans,
+      [...mutations.finalProductById.values()],
+      maxExamples,
+    );
+
+    const hasChanges =
+      mutations.offerUpdates.length > 0 ||
+      mutations.productsToInsert.length > 0 ||
+      mutations.productsToUpdate.length > 0 ||
+      mutations.productsToDelete.length > 0 ||
+      mutations.shoppingListUpdates.length > 0 ||
+      mutations.watchUpdates.length > 0 ||
+      mutations.aliasRuleUpdates.length > 0;
+
+    return {
+      summary: {
+        dryRun,
+        executedAt: nowIso,
+        totalOffersScanned: inputs.allOfferRows.length,
+        totalProductsBefore: inputs.existingProductRows.length,
+        totalProductsAfter: mutations.finalProductById.size,
+        offersUpdatedCount: mutations.offerUpdates.length,
+        unitPriceChangesCount: mutations.unitPriceChangesCount,
+        categoryChangesCount: mutations.categoryChangesCount,
+        productReassignmentsCount: mutations.productReassignmentsCount,
+        productsCreatedCount: mutations.productsToInsert.length,
+        productsUpdatedCount: mutations.productsToUpdate.length,
+        productsMergedCount: mutations.productsMergedCount,
+        productsSplitCount: mutations.productsSplitCount,
+        orphanedProductsDeletedCount: mutations.productsToDelete.length,
+        shoppingListEntriesUpdatedCount: mutations.shoppingListUpdates.length,
+        watchesUpdatedCount: mutations.watchUpdates.length,
+        aliasRulesUpdatedCount: mutations.aliasRuleUpdates.length,
+        hasChanges,
+      },
+      unitPriceChanges: mutations.unitPriceChanges,
+      categoryChanges: mutations.categoryChanges,
+      productMerges: mutations.productMerges,
+      productSplits: mutations.productSplits,
+      anomalies,
+    };
+  }
+
+  private async loadInputs() {
     const [
       allCategories,
       allCircularRows,
@@ -399,21 +497,41 @@ export class BackfillService {
         .all(),
     ]);
 
-    const circularIsNonFoodById = new Map(
-      allCircularRows.map((c) => [c.id, c.isNonFood]),
-    );
-    const existingProductsById = new Map<string, ExistingProductRow>(
-      existingProductRows.map((p) => [p.id, p]),
-    );
-    const existingProductsByNormalizedKey = new Map<string, ExistingProductRow>(
-      existingProductRows.map((p) => [p.normalizedKey, p]),
-    );
+    return {
+      allCategories,
+      existingProductRows,
+      allOfferRows,
+      persistedAliasRules,
+      existingShoppingListRows,
+      existingWatchRows,
+      existingAliasRuleRows,
+      circularIsNonFoodById: new Map(
+        allCircularRows.map((c) => [c.id, c.isNonFood]),
+      ),
+      existingProductsById: new Map<string, ExistingProductRow>(
+        existingProductRows.map((p) => [p.id, p]),
+      ),
+      existingProductsByNormalizedKey: new Map<string, ExistingProductRow>(
+        existingProductRows.map((p) => [p.normalizedKey, p]),
+      ),
+    };
+  }
+
+  private replayClassification(
+    inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+  ) {
+    const {
+      allCategories,
+      allOfferRows,
+      persistedAliasRules,
+      circularIsNonFoodById,
+      existingProductsById,
+    } = inputs;
 
     // Pass 1: Run deterministic base classifier fresh (isolated from stale DB products)
     // so we know each offer's uncorrupted deterministic normalizedKey/category/brand
     // and can supply up-to-date metadata for AliasRule target products.
     const pass1Products: ExistingProductCandidate[] = [];
-    const pass1ByOfferId = new Map<string, OfferClassificationResult>();
     const pass1ByOldProductId = new Map<string, OfferClassificationResult[]>();
 
     for (const offer of allOfferRows) {
@@ -432,25 +550,7 @@ export class BackfillService {
         ? NONFOOD_CATEGORY_ID
         : result.categoryId;
 
-      if (!result.matchedExistingProduct) {
-        pass1Products.push({
-          id: result.productId,
-          name: result.productName,
-          normalizedKey: result.normalizedKey,
-          brand: result.brand,
-          categoryId: resolvedCategoryId,
-        });
-      } else if (circularIsNonFood) {
-        const matched = pass1Products.find((p) => p.id === result.productId);
-        if (matched && matched.categoryId !== NONFOOD_CATEGORY_ID) {
-          matched.categoryId = NONFOOD_CATEGORY_ID;
-        }
-      }
-
-      pass1ByOfferId.set(offer.id, {
-        ...result,
-        categoryId: resolvedCategoryId,
-      });
+      trackFreshClassification(pass1Products, result, circularIsNonFood);
 
       if (offer.productId) {
         const list = pass1ByOldProductId.get(offer.productId) ?? [];
@@ -464,52 +564,11 @@ export class BackfillService {
         .map((r) => r.targetProductId)
         .filter((id): id is string => id !== null),
     );
-    const aliasTargetCandidates: ExistingProductCandidate[] = [];
-    for (const targetId of aliasTargetIds) {
-      const existing = existingProductsById.get(targetId);
-      if (!existing) {
-        continue;
-      }
-      const pass1Results = pass1ByOldProductId.get(targetId) ?? [];
-      if (pass1Results.length === 0) {
-        aliasTargetCandidates.push({
-          id: existing.id,
-          name: existing.name,
-          normalizedKey: existing.normalizedKey,
-          brand: existing.brand,
-          categoryId: existing.categoryId,
-        });
-      } else {
-        const chosenKey =
-          pass1Results.find((r) => r.normalizedKey === existing.normalizedKey)
-            ?.normalizedKey ??
-          pickMajority(
-            pass1Results.map((r) => r.normalizedKey),
-            pass1Results[0]!.normalizedKey,
-          );
-        const matchingResults = pass1Results.filter(
-          (r) => r.normalizedKey === chosenKey,
-        );
-        const anyNonFood = matchingResults.some((r) =>
-          isNonFoodCategory(r.categoryId),
-        );
-        const chosenCategory = anyNonFood
-          ? NONFOOD_CATEGORY_ID
-          : pickMajority(
-              matchingResults.map((r) => r.categoryId),
-              matchingResults[0]!.categoryId,
-            );
-        const chosenBrand =
-          matchingResults.find((r) => r.brand !== null)?.brand ?? null;
-        aliasTargetCandidates.push({
-          id: existing.id,
-          name: existing.name,
-          normalizedKey: chosenKey,
-          brand: chosenBrand,
-          categoryId: chosenCategory,
-        });
-      }
-    }
+    const aliasTargetCandidates = this.buildAliasTargetCandidates(
+      aliasTargetIds,
+      existingProductsById,
+      pass1ByOldProductId,
+    );
 
     // Pass 2: Classify using AliasRuleOfferClassifier backed by an isolated
     // fresh-products-only base classifier, so Alias Rules execute with full
@@ -521,20 +580,7 @@ export class BackfillService {
           ...input,
           existingProducts: pass2FreshProducts,
         });
-        if (!res.matchedExistingProduct) {
-          pass2FreshProducts.push({
-            id: res.productId,
-            name: res.productName,
-            normalizedKey: res.normalizedKey,
-            brand: res.brand,
-            categoryId: res.categoryId,
-          });
-        } else if (input.isNonFood) {
-          const matched = pass2FreshProducts.find((p) => p.id === res.productId);
-          if (matched && matched.categoryId !== NONFOOD_CATEGORY_ID) {
-            matched.categoryId = NONFOOD_CATEGORY_ID;
-          }
-        }
+        trackFreshClassification(pass2FreshProducts, res, input.isNonFood);
         return res;
       },
     };
@@ -603,13 +649,6 @@ export class BackfillService {
       }
       const resolvedIsNonFood =
         circularIsNonFood || isNonFoodCategory(resolvedCategoryId);
-      const unitPrice = normalizeUnitPrice({
-        title: offer.title,
-        description: offer.description,
-        totalPrice: offer.totalPrice,
-        rawQuantity,
-        isNonFood: resolvedIsNonFood,
-      });
       const aliasTargetProductId =
         classification.matchedExistingProduct &&
         aliasTargetIds.has(classification.productId)
@@ -619,12 +658,13 @@ export class BackfillService {
       const plan: ComputedOfferPlan = {
         offer,
         circularIsNonFood,
+        rawQuantity,
         unitPrice: {
-          unitPriceMin: unitPrice.unitPriceMin,
-          unitPriceMax: unitPrice.unitPriceMax,
-          standardUnit: unitPrice.standardUnit,
-          minBuyQuantity: unitPrice.minBuyQuantity,
-          packSizeDisplay: unitPrice.packSizeDisplay,
+          unitPriceMin: null,
+          unitPriceMax: null,
+          standardUnit: null,
+          minBuyQuantity: 1,
+          packSizeDisplay: null,
         },
         classification,
         resolvedCategoryId,
@@ -650,8 +690,82 @@ export class BackfillService {
       cluster.offers.push(plan);
     }
 
+    return {
+      offerPlans,
+      clusters: [...clustersByNormalizedKey.values()],
+      titleRuleKeys,
+      productKeyCategoryRuleByTargetId,
+    };
+  }
+
+  private buildAliasTargetCandidates(
+    aliasTargetIds: ReadonlySet<string>,
+    existingProductsById: ReadonlyMap<string, ExistingProductRow>,
+    pass1ByOldProductId: ReadonlyMap<string, OfferClassificationResult[]>,
+  ): ExistingProductCandidate[] {
+    const candidates: ExistingProductCandidate[] = [];
+    for (const targetId of aliasTargetIds) {
+      const existing = existingProductsById.get(targetId);
+      if (!existing) {
+        continue;
+      }
+      const pass1Results = pass1ByOldProductId.get(targetId) ?? [];
+      if (pass1Results.length === 0) {
+        candidates.push({
+          id: existing.id,
+          name: existing.name,
+          normalizedKey: existing.normalizedKey,
+          brand: existing.brand,
+          categoryId: existing.categoryId,
+        });
+        continue;
+      }
+
+      const chosenKey =
+        pass1Results.find((r) => r.normalizedKey === existing.normalizedKey)
+          ?.normalizedKey ??
+        pickMajority(
+          pass1Results.map((r) => r.normalizedKey),
+          pass1Results[0]!.normalizedKey,
+        );
+      const matchingResults = pass1Results.filter(
+        (r) => r.normalizedKey === chosenKey,
+      );
+      const anyNonFood = matchingResults.some((r) =>
+        isNonFoodCategory(r.categoryId),
+      );
+      const chosenCategory = anyNonFood
+        ? NONFOOD_CATEGORY_ID
+        : pickMajority(
+            matchingResults.map((r) => r.categoryId),
+            matchingResults[0]!.categoryId,
+          );
+      const chosenBrand =
+        matchingResults.find((r) => r.brand !== null)?.brand ?? null;
+      candidates.push({
+        id: existing.id,
+        name: existing.name,
+        normalizedKey: chosenKey,
+        brand: chosenBrand,
+        categoryId: chosenCategory,
+      });
+    }
+    return candidates;
+  }
+
+  private reconcileClustersAndUnitPrices(
+    inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+    replay: ReturnType<BackfillService["replayClassification"]>,
+  ) {
+    const { existingProductsById, existingProductsByNormalizedKey } = inputs;
+    const {
+      offerPlans,
+      clusters,
+      titleRuleKeys,
+      productKeyCategoryRuleByTargetId,
+    } = replay;
+
     // Apply cluster-wide isNonFood upgrade & resolve final cluster metadata
-    const clusters = [...clustersByNormalizedKey.values()];
     for (const cluster of clusters) {
       const hasNonFoodCircular = cluster.offers.some(
         (p) => p.circularIsNonFood,
@@ -755,7 +869,7 @@ export class BackfillService {
     }
 
     // Ensure any product_key category_reassignment rule targeting a cluster's
-    // surviving product applies uniformly across all non-title-overridden offers
+    // surviving product applies uniformly across all offers without a title Alias Rule
     // in that cluster so Run 1 matches Run 2 idempotently.
     for (const cluster of clusters) {
       const rule = productKeyCategoryRuleByTargetId.get(
@@ -776,6 +890,43 @@ export class BackfillService {
       }
     }
 
+    // Compute Unit Price after cluster-wide isNonFood & category_reassignment
+    // reconciliation so promoted non-food Offers run in non-food mode.
+    for (const plan of offerPlans) {
+      const normalized = normalizeUnitPrice({
+        title: plan.offer.title,
+        description: plan.offer.description,
+        totalPrice: plan.offer.totalPrice,
+        rawQuantity: plan.rawQuantity,
+        isNonFood: plan.resolvedIsNonFood,
+      });
+      plan.unitPrice = {
+        unitPriceMin: normalized.unitPriceMin,
+        unitPriceMax: normalized.unitPriceMax,
+        standardUnit: normalized.standardUnit,
+        minBuyQuantity: normalized.minBuyQuantity,
+        packSizeDisplay: normalized.packSizeDisplay,
+      };
+    }
+
+    return { offerPlans, clusters, claimedExistingIds };
+  }
+
+  private planDatabaseMutations(
+    inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+    offerPlans: readonly ComputedOfferPlan[],
+    clusters: readonly ProductCluster[],
+    claimedExistingIds: ReadonlySet<string>,
+    maxExamples: number,
+  ) {
+    const {
+      existingProductRows,
+      existingProductsById,
+      existingShoppingListRows,
+      existingWatchRows,
+      existingAliasRuleRows,
+    } = inputs;
+
     // Build product provenance maps for merge/split tracking & FK remapping
     const oldProductOffersCount = new Map<string, number>();
     const oldToNewOfferCounts = new Map<string, Map<string, number>>();
@@ -793,7 +944,8 @@ export class BackfillService {
             oldProdId,
             (oldProductOffersCount.get(oldProdId) ?? 0) + 1,
           );
-          const toNew = oldToNewOfferCounts.get(oldProdId) ?? new Map<string, number>();
+          const toNew =
+            oldToNewOfferCounts.get(oldProdId) ?? new Map<string, number>();
           toNew.set(
             cluster.survivingProductId,
             (toNew.get(cluster.survivingProductId) ?? 0) + 1,
@@ -855,8 +1007,9 @@ export class BackfillService {
       string,
       { id: string; name: string; normalizedKey: string; brand: string | null; categoryId: string }
     >();
+    const deletedIdSet = new Set(productsToDelete.map((d) => d.id));
     for (const oldProd of existingProductRows) {
-      if (!productsToDelete.some((d) => d.id === oldProd.id)) {
+      if (!deletedIdSet.has(oldProd.id)) {
         finalProductById.set(oldProd.id, {
           id: oldProd.id,
           name: oldProd.name,
@@ -1004,7 +1157,10 @@ export class BackfillService {
       }
       const absorbed = [...sourceCounts.entries()]
         .filter(([oldId]) => oldId !== cluster.survivingProductId)
-        .filter(([oldId]) => remapDeletedProductId.get(oldId) === cluster.survivingProductId);
+        .filter(
+          ([oldId]) =>
+            remapDeletedProductId.get(oldId) === cluster.survivingProductId,
+        );
 
       if (absorbed.length > 0) {
         productsMergedCount += absorbed.length;
@@ -1069,7 +1225,10 @@ export class BackfillService {
       let nextProductId = entry.productId;
       let nextCategoryId = entry.categoryId;
 
-      if (entry.selectedOfferId && offerPlanByOfferId.has(entry.selectedOfferId)) {
+      if (
+        entry.selectedOfferId &&
+        offerPlanByOfferId.has(entry.selectedOfferId)
+      ) {
         const plan = offerPlanByOfferId.get(entry.selectedOfferId)!;
         nextProductId = newProductIdByOfferId.get(entry.selectedOfferId)!;
         nextCategoryId = plan.resolvedCategoryId;
@@ -1108,9 +1267,7 @@ export class BackfillService {
       targetProductId: string | null;
       matchKey: string;
     }> = [];
-    const claimedRuleScopeKeys = new Set(
-      existingAliasRuleRows.map((r) => `${r.matchScope}\0${r.matchKey}`),
-    );
+    const claimedRuleScopeKeys = new ScopeKeyIndex(existingAliasRuleRows);
     for (const rule of existingAliasRuleRows) {
       const nextTargetProductId = rule.targetProductId
         ? (remapDeletedProductId.get(rule.targetProductId) ??
@@ -1124,13 +1281,14 @@ export class BackfillService {
         nextTargetProductId
       ) {
         const finalProd = finalProductById.get(nextTargetProductId);
-        if (finalProd && finalProd.normalizedKey !== rule.matchKey) {
-          const candidateScopeKey = `${rule.matchScope}\0${finalProd.normalizedKey}`;
-          if (!claimedRuleScopeKeys.has(candidateScopeKey)) {
-            claimedRuleScopeKeys.delete(`${rule.matchScope}\0${rule.matchKey}`);
-            claimedRuleScopeKeys.add(candidateScopeKey);
-            nextMatchKey = finalProd.normalizedKey;
-          }
+        if (
+          finalProd &&
+          finalProd.normalizedKey !== rule.matchKey &&
+          !claimedRuleScopeKeys.has(rule.matchScope, finalProd.normalizedKey)
+        ) {
+          claimedRuleScopeKeys.delete(rule.matchScope, rule.matchKey);
+          claimedRuleScopeKeys.add(rule.matchScope, finalProd.normalizedKey);
+          nextMatchKey = finalProd.normalizedKey;
         }
       }
 
@@ -1146,168 +1304,147 @@ export class BackfillService {
       }
     }
 
-    // Apply writes in FK-safe and UNIQUE(normalized_key)-safe order
-    if (!dryRun) {
-      const statements: BatchItem<"sqlite">[] = [];
-      const deletedIdSet = new Set(productsToDelete.map((p) => p.id));
-      const desiredKeys = new Set<string>([
-        ...productsToInsert.map((c) => c.normalizedKey),
-        ...productsToUpdate.map((u) => u.cluster.normalizedKey),
-      ]);
+    return {
+      finalProductById,
+      productsToDelete,
+      productsToInsert,
+      productsToUpdate,
+      offerUpdates,
+      shoppingListUpdates,
+      watchUpdates,
+      aliasRuleUpdates,
+      unitPriceChanges,
+      unitPriceChangesCount,
+      categoryChanges,
+      categoryChangesCount,
+      productReassignmentsCount,
+      productMerges,
+      productsMergedCount,
+      productSplits,
+      productsSplitCount,
+    };
+  }
 
-      // W1: Park any existing product row whose old normalizedKey collides with a
-      // new/updated normalizedKey so UNIQUE(normalized_key) never trips mid-batch.
-      for (const existing of existingProductRows) {
-        if (!desiredKeys.has(existing.normalizedKey)) {
-          continue;
-        }
-        const isBeingDeleted = deletedIdSet.has(existing.id);
-        const isBeingUpdatedToDifferentKey = productsToUpdate.some(
-          (u) =>
-            u.existing.id === existing.id &&
-            u.cluster.normalizedKey !== existing.normalizedKey,
-        );
-        if (isBeingDeleted || isBeingUpdatedToDifferentKey) {
-          statements.push(
-            this.db.db
-              .update(products)
-              .set({
-                normalizedKey: `__backfill_tmp__${existing.id}`,
-                updatedAt: nowIso,
-              })
-              .where(eq(products.id, existing.id)),
-          );
-        }
-      }
+  private async applyBackfillWrites(
+    inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+    mutations: ReturnType<BackfillService["planDatabaseMutations"]>,
+    nowIso: string,
+  ): Promise<void> {
+    const statements: BatchItem<"sqlite">[] = [];
+    const deletedIdSet = new Set(mutations.productsToDelete.map((p) => p.id));
+    const desiredKeys = new Set<string>([
+      ...mutations.productsToInsert.map((c) => c.normalizedKey),
+      ...mutations.productsToUpdate.map((u) => u.cluster.normalizedKey),
+    ]);
 
-      // W2: Insert newly split/created Products
-      for (const cluster of productsToInsert) {
-        statements.push(
-          this.db.db.insert(products).values({
-            id: cluster.survivingProductId,
-            name: cluster.targetName,
-            normalizedKey: cluster.normalizedKey,
-            brand: cluster.targetBrand,
-            categoryId: cluster.targetCategoryId,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          }),
-        );
+    // W1: Park any existing product row whose old normalizedKey collides with a
+    // new/updated normalizedKey so UNIQUE(normalized_key) never trips mid-batch.
+    for (const existing of inputs.existingProductRows) {
+      if (!desiredKeys.has(existing.normalizedKey)) {
+        continue;
       }
-
-      // W3: Update Offers & FK references (shopping_list_entries, watches, alias_rules)
-      for (const update of offerUpdates) {
-        statements.push(
-          this.db.db
-            .update(offers)
-            .set(update.set)
-            .where(eq(offers.id, update.offerId)),
-        );
-      }
-      for (const update of shoppingListUpdates) {
-        statements.push(
-          this.db.db
-            .update(shoppingListEntries)
-            .set({
-              productId: update.productId,
-              categoryId: update.categoryId,
-              updatedAt: nowIso,
-            })
-            .where(eq(shoppingListEntries.id, update.id)),
-        );
-      }
-      for (const update of watchUpdates) {
-        statements.push(
-          this.db.db
-            .update(watches)
-            .set({
-              targetProductId: update.targetProductId,
-              updatedAt: nowIso,
-            })
-            .where(eq(watches.id, update.id)),
-        );
-      }
-      for (const update of aliasRuleUpdates) {
-        statements.push(
-          this.db.db
-            .update(aliasRules)
-            .set({
-              targetProductId: update.targetProductId,
-              matchKey: update.matchKey,
-              updatedAt: nowIso,
-            })
-            .where(eq(aliasRules.id, update.id)),
-        );
-      }
-
-      // W4: Delete orphaned/absorbed Products (all FKs now moved away)
-      for (const oldProd of productsToDelete) {
-        statements.push(
-          this.db.db.delete(products).where(eq(products.id, oldProd.id)),
-        );
-      }
-
-      // W5: Update surviving Products metadata
-      for (const { cluster, existing } of productsToUpdate) {
+      const isBeingDeleted = deletedIdSet.has(existing.id);
+      const isBeingUpdatedToDifferentKey = mutations.productsToUpdate.some(
+        (u) =>
+          u.existing.id === existing.id &&
+          u.cluster.normalizedKey !== existing.normalizedKey,
+      );
+      if (isBeingDeleted || isBeingUpdatedToDifferentKey) {
         statements.push(
           this.db.db
             .update(products)
             .set({
-              normalizedKey: cluster.normalizedKey,
-              brand: cluster.targetBrand,
-              categoryId: cluster.targetCategoryId,
+              normalizedKey: `__backfill_tmp__${existing.id}`,
               updatedAt: nowIso,
             })
             .where(eq(products.id, existing.id)),
         );
       }
-
-      await batchInChunks(this.db.db, statements);
     }
 
-    // Compute remaining anomalies on the post-backfill state
-    const anomalies = this.computeRemainingAnomalies(
-      offerPlans,
-      [...finalProductById.values()],
-      maxExamples,
-    );
+    // W2: Insert newly split/created Products
+    for (const cluster of mutations.productsToInsert) {
+      statements.push(
+        this.db.db.insert(products).values({
+          id: cluster.survivingProductId,
+          name: cluster.targetName,
+          normalizedKey: cluster.normalizedKey,
+          brand: cluster.targetBrand,
+          categoryId: cluster.targetCategoryId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }),
+      );
+    }
 
-    const hasChanges =
-      offerUpdates.length > 0 ||
-      productsToInsert.length > 0 ||
-      productsToUpdate.length > 0 ||
-      productsToDelete.length > 0 ||
-      shoppingListUpdates.length > 0 ||
-      watchUpdates.length > 0 ||
-      aliasRuleUpdates.length > 0;
+    // W3: Update Offers & FK references (shopping_list_entries, watches, alias_rules)
+    for (const update of mutations.offerUpdates) {
+      statements.push(
+        this.db.db
+          .update(offers)
+          .set(update.set)
+          .where(eq(offers.id, update.offerId)),
+      );
+    }
+    for (const update of mutations.shoppingListUpdates) {
+      statements.push(
+        this.db.db
+          .update(shoppingListEntries)
+          .set({
+            productId: update.productId,
+            categoryId: update.categoryId,
+            updatedAt: nowIso,
+          })
+          .where(eq(shoppingListEntries.id, update.id)),
+      );
+    }
+    for (const update of mutations.watchUpdates) {
+      statements.push(
+        this.db.db
+          .update(watches)
+          .set({
+            targetProductId: update.targetProductId,
+            updatedAt: nowIso,
+          })
+          .where(eq(watches.id, update.id)),
+      );
+    }
+    for (const update of mutations.aliasRuleUpdates) {
+      statements.push(
+        this.db.db
+          .update(aliasRules)
+          .set({
+            targetProductId: update.targetProductId,
+            matchKey: update.matchKey,
+            updatedAt: nowIso,
+          })
+          .where(eq(aliasRules.id, update.id)),
+      );
+    }
 
-    return {
-      summary: {
-        dryRun,
-        executedAt: nowIso,
-        totalOffersScanned: allOfferRows.length,
-        totalProductsBefore: existingProductRows.length,
-        totalProductsAfter: finalProductById.size,
-        offersUpdatedCount: offerUpdates.length,
-        unitPriceChangesCount,
-        categoryChangesCount,
-        productReassignmentsCount,
-        productsCreatedCount: productsToInsert.length,
-        productsUpdatedCount: productsToUpdate.length,
-        productsMergedCount,
-        productsSplitCount,
-        orphanedProductsDeletedCount: productsToDelete.length,
-        shoppingListEntriesUpdatedCount: shoppingListUpdates.length,
-        watchesUpdatedCount: watchUpdates.length,
-        aliasRulesUpdatedCount: aliasRuleUpdates.length,
-        hasChanges,
-      },
-      unitPriceChanges,
-      categoryChanges,
-      productMerges,
-      productSplits,
-      anomalies,
-    };
+    // W4: Delete orphaned/absorbed Products (all FKs now moved away)
+    for (const oldProd of mutations.productsToDelete) {
+      statements.push(
+        this.db.db.delete(products).where(eq(products.id, oldProd.id)),
+      );
+    }
+
+    // W5: Update surviving Products metadata
+    for (const { cluster, existing } of mutations.productsToUpdate) {
+      statements.push(
+        this.db.db
+          .update(products)
+          .set({
+            normalizedKey: cluster.normalizedKey,
+            brand: cluster.targetBrand,
+            categoryId: cluster.targetCategoryId,
+            updatedAt: nowIso,
+          })
+          .where(eq(products.id, existing.id)),
+      );
+    }
+
+    await batchInChunks(this.db.db, statements);
   }
 
   private computeRemainingAnomalies(
@@ -1465,11 +1602,11 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     `Produkter før -> efter: ${summary.totalProductsBefore} -> ${summary.totalProductsAfter}`,
     `Opdaterede tilbud: ${summary.offersUpdatedCount} (priser: ${summary.unitPriceChangesCount}, kategorier: ${summary.categoryChangesCount}, produkt-flyt: ${summary.productReassignmentsCount})`,
     `Produkter: +${summary.productsCreatedCount} oprettet, ${summary.productsUpdatedCount} opdateret, ${summary.productsMergedCount} flettet, ${summary.productsSplitCount} splittet, -${summary.orphanedProductsDeletedCount} forældreløse slettet`,
-    `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, overvågninger=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
+    `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, watches=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
   ];
 
   if (report.unitPriceChanges.length > 0) {
-    lines.push("", `Ændrede sammenligningspriser (${report.unitPriceChanges.length} af ${summary.unitPriceChangesCount}):`);
+    lines.push("", `Ændrede enhedspriser (${report.unitPriceChanges.length} af ${summary.unitPriceChangesCount}):`);
     for (const item of report.unitPriceChanges) {
       lines.push(
         `  - [${item.chainId}] ${item.title} (${item.totalPrice} kr): ${formatPriceRange(item.before)} -> ${formatPriceRange(item.after)}`,
@@ -1512,7 +1649,7 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     "",
     `Resterende anomalier:`,
     `  - Brede prisintervaller (>=${WIDE_UNIT_PRICE_RATIO_THRESHOLD}x): ${report.anomalies.wideUnitPriceRangesCount}`,
-    `  - Manglende sammenligningspris: ${report.anomalies.missingUnitPricesCount}`,
+    `  - Manglende enhedspris: ${report.anomalies.missingUnitPricesCount}`,
     `  - Fallback (kolonial-og-konserves): ${report.anomalies.fallbackCategoryOffersCount}`,
     `  - Mulige dublet-produkter: ${report.anomalies.potentialNearDuplicateProductsCount}`,
   );

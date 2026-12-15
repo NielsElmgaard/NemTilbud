@@ -9,7 +9,10 @@ import type {
   SyncStatusResponse,
   SyncTrigger,
 } from "../../shared/types.js";
-import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
+import {
+  AliasRuleOfferClassifier,
+  hasCategoryReassignmentRule,
+} from "../alias-rules/alias-rule-offer-classifier.js";
 import { AliasRulesService } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
 import {
@@ -23,9 +26,9 @@ import {
 } from "../db/schema.js";
 import {
   DeterministicOfferClassifier,
-  FALLBACK_FOOD_CATEGORY_ID,
   NONFOOD_CATEGORY_ID,
   isNonFoodCategory,
+  promoteProductCandidateToNonFood,
   type ExistingProductCandidate,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
@@ -336,6 +339,7 @@ export class SyncService {
         .from(categories)
         .orderBy(asc(categories.sortOrder))
         .all();
+      const validCategoryIds = new Set(allCategories.map((c) => c.id));
 
       const existingProducts: ExistingProductCandidate[] = await this.db.db
         .select({
@@ -428,11 +432,19 @@ export class SyncService {
               });
 
               let resolvedProductId = classification.productId;
+              const hasCategoryOverride = hasCategoryReassignmentRule(
+                persistedAliasRules,
+                offer.title,
+                classification.normalizedKey,
+                validCategoryIds,
+              );
+              const resolvedCategoryId =
+                circular.isNonFood && !hasCategoryOverride
+                  ? NONFOOD_CATEGORY_ID
+                  : classification.categoryId;
               const resolvedIsNonFood =
-                circular.isNonFood || isNonFoodCategory(classification.categoryId);
-              const resolvedCategoryId = circular.isNonFood
-                ? NONFOOD_CATEGORY_ID
-                : classification.categoryId;
+                (circular.isNonFood && !hasCategoryOverride) ||
+                isNonFoodCategory(resolvedCategoryId);
 
               const unitPrice = normalizeUnitPrice({
                 title: offer.title,
@@ -478,21 +490,14 @@ export class SyncService {
                 }
               }
 
-              if (circular.isNonFood) {
+              if (circular.isNonFood && !hasCategoryOverride) {
                 const existingProduct = txProducts.find(
                   (p) => p.id === resolvedProductId,
                 );
-                if (
-                  existingProduct &&
-                  existingProduct.categoryId === FALLBACK_FOOD_CATEGORY_ID
-                ) {
-                  existingProduct.categoryId = resolvedCategoryId;
-                  const byKey = productsByNormalizedKey.get(
-                    existingProduct.normalizedKey,
+                if (promoteProductCandidateToNonFood(existingProduct)) {
+                  promoteProductCandidateToNonFood(
+                    productsByNormalizedKey.get(existingProduct!.normalizedKey),
                   );
-                  if (byKey) {
-                    byKey.categoryId = resolvedCategoryId;
-                  }
                   nonFoodProductIdsToUpgrade.add(resolvedProductId);
                 }
               }

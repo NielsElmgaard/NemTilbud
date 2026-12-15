@@ -264,14 +264,16 @@ function detectMixedMultipack(
   };
 }
 
-function detectMultipackCount(text: string): {
+interface MultipackSpec {
   countMin: number;
   countMax: number;
   sizeMin: number;
   sizeMax: number;
   spec: UnitSpec;
   display: string;
-} | null {
+}
+
+function detectMultipackCount(text: string): MultipackSpec | null {
   const multipackRe =
     /\b(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*[x×]\s*(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/i;
   const match = multipackRe.exec(text);
@@ -809,129 +811,145 @@ function isExplicitConsistent(
   return minDiff <= 0.05 && maxDiff <= 0.05;
 }
 
-export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
-  const { title, description, totalPrice, rawQuantity, isNonFood = false } = input;
-
-  if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
-    return {
-      unitPriceMin: null,
-      unitPriceMax: null,
-      standardUnit: null,
-      minBuyQuantity: 1,
-      packSizeDisplay: null,
-    };
-  }
-
-  const cleanedDescription = stripPurchaseLimitClauses(description);
-  const combinedText = `${title}\n${cleanedDescription}`.trim();
-
-  const rawCandidate = computeFromRawQuantity(
-    rawQuantity,
-    totalPrice,
-    1,
-  );
-  const skipTextWeightAndVolume =
-    isNonFood && (rawCandidate === null || rawCandidate.standardUnit === "stk");
-
-  const multipack = skipTextWeightAndVolume
-    ? null
-    : detectMultipackCount(combinedText);
-  const minBuyQuantity = detectMinBuyQuantity(
-    combinedText,
-    totalPrice,
-    rawQuantity,
-  );
-
-  const mixedMultipackCandidate = skipTextWeightAndVolume
-    ? null
-    : detectMixedMultipack(
-        combinedText,
-        totalPrice,
-        minBuyQuantity,
-      );
-  const drainedWeightCandidate = skipTextWeightAndVolume
-    ? null
-    : detectDrainedWeight(
-        combinedText,
-        totalPrice,
-        minBuyQuantity,
-      );
-  const explicitCandidate = parseExplicitUnitPrice(cleanedDescription);
-
-  const isPerPersonMin =
+function isPerPersonMinimumBuy(
+  combinedText: string,
+  rawQuantity: ExternalQuantity | null,
+  minBuyQuantity: number,
+): boolean {
+  return (
     minBuyQuantity > 1 &&
     rawQuantity?.piecesMin != null &&
     Math.round(rawQuantity.piecesMin) === minBuyQuantity &&
     /\b(?:pr\.?\s*person|kuverter|personer)\b/i.test(combinedText) &&
     !/\b\d{1,2}\s*(?:stk\.?|pk\.?|pakker?|poser?|dåser?|flasker?|bakker?)?\s+for\b/i.test(
       combinedText,
-    );
-
-  const effectiveBuyDivisor = isPerPersonMin ? 1 : minBuyQuantity;
-
-  const rawCandidateWithMinBuy = computeFromRawQuantity(
-    rawQuantity,
-    totalPrice,
-    effectiveBuyDivisor,
+    )
   );
-  const rawSinglePackCandidate =
-    multipack === null &&
-    rawQuantity?.piecesFrom != null &&
-    rawQuantity.piecesFrom > 1
-      ? computeFromRawQuantity(rawQuantity, totalPrice, effectiveBuyDivisor, true)
-      : null;
+}
 
-  const vPackMatch = /\bv\/\s*(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?|flasker?|dåser?)\b/i.exec(
-    combinedText,
-  );
-  const vPackMultiplier =
-    effectiveBuyDivisor === 1 &&
-    multipack === null &&
-    rawQuantity?.unitSymbol?.toLowerCase() === "pcs" &&
-    rawQuantity.piecesFrom != null &&
-    rawQuantity.piecesFrom > 1 &&
-    vPackMatch &&
-    Number(vPackMatch[1]) === Math.round(rawQuantity.piecesFrom)
-      ? Math.round(rawQuantity.piecesFrom)
-      : 1;
-
-  const textCandidate = computeFromTextSize(
-    combinedText,
-    totalPrice,
-    effectiveBuyDivisor * vPackMultiplier,
-    skipTextWeightAndVolume,
-  );
-
-  let multipackCandidate: ParsedUnitPriceCandidate | null = null;
-  if (multipack) {
-    // When upstream piecesMin (or "N for X kr") equals the "N x size" count in text
-    // without explicitly specifying packs ("N pk./pakker/kasser/rammer for ..."),
-    // "N x size" already describes the N multi-buy units — do not double-multiply.
-    const explicitMultipackMultiBuy =
-      /\b\d{1,2}\s*(?:pk\.?|pakker?|kasser?|rammer?)\s+for\b/i.test(combinedText);
-    const effectiveCount =
-      minBuyQuantity > 1 &&
-      minBuyQuantity === multipack.countMin &&
-      multipack.countMin === multipack.countMax &&
-      !explicitMultipackMultiBuy
-        ? 1
-        : Math.max(minBuyQuantity, 1);
-    const totalMinBase =
-      effectiveCount * multipack.countMin * multipack.sizeMin * multipack.spec.factor;
-    const totalMaxBase =
-      effectiveCount * multipack.countMax * multipack.sizeMax * multipack.spec.factor;
-    if (totalMinBase > 0 && totalMaxBase > 0) {
-      multipackCandidate = {
-        unitPriceMin: round2(totalPrice / totalMaxBase),
-        unitPriceMax: round2(totalPrice / totalMinBase),
-        standardUnit: multipack.spec.standardUnit,
-        isRange:
-          multipack.sizeMin !== multipack.sizeMax ||
-          multipack.countMin !== multipack.countMax,
-        packSizeDisplay: multipack.display,
-      };
-    }
+/**
+ * Detects Danish promotional pack phrasing like "v/ 3 stk." (e.g. "89,- v/ 3 stk.")
+ * where upstream rawQuantity reports piece count (`unitSymbol: "pcs"`, `piecesFrom > 1`)
+ * and each piece also carries a weight or volume in text.
+ */
+function detectPerPiecePromoPackCount(
+  combinedText: string,
+  rawQuantity: ExternalQuantity | null,
+  effectiveBuyDivisor: number,
+  multipack: MultipackSpec | null,
+): number {
+  if (
+    effectiveBuyDivisor !== 1 ||
+    multipack !== null ||
+    rawQuantity?.unitSymbol?.toLowerCase() !== "pcs" ||
+    rawQuantity.piecesFrom == null ||
+    rawQuantity.piecesFrom <= 1
+  ) {
+    return 1;
   }
+
+  const perPiecePromoPackMatch =
+    /\bv\/\s*(\d{1,2})\s*(?:stk\.?|pk\.?|pakker?|flasker?|dåser?)\b/i.exec(
+      combinedText,
+    );
+  const perPiecePromoPackCount = perPiecePromoPackMatch
+    ? Number(perPiecePromoPackMatch[1])
+    : null;
+  return perPiecePromoPackCount === Math.round(rawQuantity.piecesFrom)
+    ? Math.round(rawQuantity.piecesFrom)
+    : 1;
+}
+
+function computeMultipackCandidate(
+  multipack: MultipackSpec | null,
+  totalPrice: number,
+  minBuyQuantity: number,
+  combinedText: string,
+): ParsedUnitPriceCandidate | null {
+  if (!multipack) {
+    return null;
+  }
+
+  // When upstream piecesMin (or "N for X kr") equals the "N x size" count in text
+  // without explicitly specifying packs ("N pk./pakker/kasser/rammer for ..."),
+  // "N x size" already describes the N multi-buy units — do not double-multiply.
+  const explicitMultipackMultiBuy =
+    /\b\d{1,2}\s*(?:pk\.?|pakker?|kasser?|rammer?)\s+for\b/i.test(combinedText);
+  const effectiveCount =
+    minBuyQuantity > 1 &&
+    minBuyQuantity === multipack.countMin &&
+    multipack.countMin === multipack.countMax &&
+    !explicitMultipackMultiBuy
+      ? 1
+      : Math.max(minBuyQuantity, 1);
+  const totalMinBase =
+    effectiveCount * multipack.countMin * multipack.sizeMin * multipack.spec.factor;
+  const totalMaxBase =
+    effectiveCount * multipack.countMax * multipack.sizeMax * multipack.spec.factor;
+
+  if (totalMinBase <= 0 || totalMaxBase <= 0) {
+    return null;
+  }
+
+  return {
+    unitPriceMin: round2(totalPrice / totalMaxBase),
+    unitPriceMax: round2(totalPrice / totalMinBase),
+    standardUnit: multipack.spec.standardUnit,
+    isRange:
+      multipack.sizeMin !== multipack.sizeMax ||
+      multipack.countMin !== multipack.countMax,
+    packSizeDisplay: multipack.display,
+  };
+}
+
+function computeMultiBuyOnlyCandidate(
+  totalPrice: number,
+  effectiveBuyDivisor: number,
+): ParsedUnitPriceCandidate | null {
+  if (effectiveBuyDivisor <= 1) {
+    return null;
+  }
+  const perPiece = round2(totalPrice / effectiveBuyDivisor);
+  return {
+    unitPriceMin: perPiece,
+    unitPriceMax: perPiece,
+    standardUnit: "stk",
+    isRange: false,
+    packSizeDisplay: `${effectiveBuyDivisor} stk.`,
+  };
+}
+
+function selectCalculatedCandidate(params: {
+  rawQuantity: ExternalQuantity | null;
+  effectiveBuyDivisor: number;
+  perPiecePromoPackCount: number;
+  multipack: MultipackSpec | null;
+  mixedMultipackCandidate: ParsedUnitPriceCandidate | null;
+  multipackCandidate: ParsedUnitPriceCandidate | null;
+  drainedWeightCandidate: ParsedUnitPriceCandidate | null;
+  rawCandidateWithMinBuy: ParsedUnitPriceCandidate | null;
+  rawSinglePackCandidate: ParsedUnitPriceCandidate | null;
+  textCandidate: ParsedUnitPriceCandidate | null;
+  explicitCandidate: ParsedUnitPriceCandidate | null;
+  multiBuyOnlyCandidate: ParsedUnitPriceCandidate | null;
+}): {
+  calculatedCandidate: ParsedUnitPriceCandidate | null;
+  isPlaceholderRawStk: boolean;
+} {
+  const {
+    rawQuantity,
+    effectiveBuyDivisor,
+    perPiecePromoPackCount,
+    multipack,
+    mixedMultipackCandidate,
+    multipackCandidate,
+    drainedWeightCandidate,
+    rawCandidateWithMinBuy,
+    rawSinglePackCandidate,
+    textCandidate,
+    explicitCandidate,
+    multiBuyOnlyCandidate,
+  } = params;
 
   const hasBetterTextPack =
     (rawCandidateWithMinBuy?.standardUnit === "stk" &&
@@ -939,7 +957,7 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
       textCandidate !== null &&
       textCandidate.packSizeDisplay !== null &&
       textCandidate.packSizeDisplay !== "1 stk.") ||
-    (vPackMultiplier > 1 && textCandidate !== null);
+    (perPiecePromoPackCount > 1 && textCandidate !== null);
 
   const useRawSinglePackOverMulti =
     rawSinglePackCandidate !== null &&
@@ -974,21 +992,6 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
         ? textCandidate
         : null;
 
-  const multiBuyOnlyCandidate: ParsedUnitPriceCandidate | null =
-    effectiveBuyDivisor > 1
-      ? (() => {
-          const perPiece = round2(totalPrice / effectiveBuyDivisor);
-          return {
-            unitPriceMin: perPiece,
-            unitPriceMax: perPiece,
-            standardUnit: "stk",
-            isRange: false,
-            packSizeDisplay: `${effectiveBuyDivisor} stk.`,
-          };
-        })()
-      : null;
-
-  // Primary calculation from totalPrice + pack size (mixed multipack -> multipack -> drained weight -> range -> structured/text pack -> multi-buy count)
   const preferRangeOverSingleMultipack =
     multipackCandidate !== null &&
     !multipackCandidate.isRange &&
@@ -998,6 +1001,7 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     rawQuantity?.piecesFrom != null &&
     rawQuantity.piecesFrom > 1;
 
+  // Primary calculation from totalPrice + pack size (mixed multipack -> multipack -> drained weight -> range -> structured/text pack -> multi-buy count)
   const calculatedCandidate =
     mixedMultipackCandidate ??
     (preferRangeOverSingleMultipack ? rangeCandidate : multipackCandidate) ??
@@ -1014,33 +1018,123 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
     (rawQuantity?.piecesFrom == null || rawQuantity.piecesFrom <= 1) &&
     textCandidate === null;
 
+  return { calculatedCandidate, isPlaceholderRawStk };
+}
+
+export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
+  const { title, description, totalPrice, rawQuantity, isNonFood = false } = input;
+
+  if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
+    return {
+      unitPriceMin: null,
+      unitPriceMax: null,
+      standardUnit: null,
+      minBuyQuantity: 1,
+      packSizeDisplay: null,
+    };
+  }
+
+  const cleanedDescription = stripPurchaseLimitClauses(description);
+  const combinedText = `${title}\n${cleanedDescription}`.trim();
+
+  const rawCandidate = computeFromRawQuantity(rawQuantity, totalPrice, 1);
+  const skipTextWeightAndVolume =
+    isNonFood && (rawCandidate === null || rawCandidate.standardUnit === "stk");
+
+  const multipack = skipTextWeightAndVolume
+    ? null
+    : detectMultipackCount(combinedText);
+  const minBuyQuantity = detectMinBuyQuantity(
+    combinedText,
+    totalPrice,
+    rawQuantity,
+  );
+  const effectiveBuyDivisor = isPerPersonMinimumBuy(
+    combinedText,
+    rawQuantity,
+    minBuyQuantity,
+  )
+    ? 1
+    : minBuyQuantity;
+
+  const mixedMultipackCandidate = skipTextWeightAndVolume
+    ? null
+    : detectMixedMultipack(combinedText, totalPrice, minBuyQuantity);
+  const drainedWeightCandidate = skipTextWeightAndVolume
+    ? null
+    : detectDrainedWeight(combinedText, totalPrice, minBuyQuantity);
+  const explicitCandidate = parseExplicitUnitPrice(cleanedDescription);
+
+  const rawCandidateWithMinBuy = computeFromRawQuantity(
+    rawQuantity,
+    totalPrice,
+    effectiveBuyDivisor,
+  );
+  const rawSinglePackCandidate =
+    multipack === null &&
+    rawQuantity?.piecesFrom != null &&
+    rawQuantity.piecesFrom > 1
+      ? computeFromRawQuantity(rawQuantity, totalPrice, effectiveBuyDivisor, true)
+      : null;
+
+  const perPiecePromoPackCount = detectPerPiecePromoPackCount(
+    combinedText,
+    rawQuantity,
+    effectiveBuyDivisor,
+    multipack,
+  );
+  const textCandidate = computeFromTextSize(
+    combinedText,
+    totalPrice,
+    effectiveBuyDivisor * perPiecePromoPackCount,
+    skipTextWeightAndVolume,
+  );
+  const multipackCandidate = computeMultipackCandidate(
+    multipack,
+    totalPrice,
+    minBuyQuantity,
+    combinedText,
+  );
+  const multiBuyOnlyCandidate = computeMultiBuyOnlyCandidate(
+    totalPrice,
+    effectiveBuyDivisor,
+  );
+
+  const { calculatedCandidate, isPlaceholderRawStk } = selectCalculatedCandidate({
+    rawQuantity,
+    effectiveBuyDivisor,
+    perPiecePromoPackCount,
+    multipack,
+    mixedMultipackCandidate,
+    multipackCandidate,
+    drainedWeightCandidate,
+    rawCandidateWithMinBuy,
+    rawSinglePackCandidate,
+    textCandidate,
+    explicitCandidate,
+    multiBuyOnlyCandidate,
+  });
+
   if (calculatedCandidate) {
-    if (
+    const useExplicitPrice =
       explicitCandidate &&
       (isExplicitConsistent(explicitCandidate, calculatedCandidate) ||
         (isPlaceholderRawStk &&
           explicitCandidate.standardUnit === "stk" &&
           explicitCandidate.unitPriceMin > 0 &&
-          explicitCandidate.unitPriceMin < totalPrice))
-    ) {
-      return {
-        unitPriceMin: explicitCandidate.unitPriceMin,
-        unitPriceMax: explicitCandidate.unitPriceMax,
-        standardUnit: explicitCandidate.standardUnit,
-        minBuyQuantity,
-        packSizeDisplay: calculatedCandidate.packSizeDisplay,
-      };
-    }
+          explicitCandidate.unitPriceMin < totalPrice));
+
+    const chosenPrice = useExplicitPrice ? explicitCandidate : calculatedCandidate;
     return {
-      unitPriceMin: calculatedCandidate.unitPriceMin,
-      unitPriceMax: calculatedCandidate.unitPriceMax,
-      standardUnit: calculatedCandidate.standardUnit,
+      unitPriceMin: chosenPrice.unitPriceMin,
+      unitPriceMax: chosenPrice.unitPriceMax,
+      standardUnit: chosenPrice.standardUnit,
       minBuyQuantity,
       packSizeDisplay: calculatedCandidate.packSizeDisplay,
     };
   }
 
-  // Fallback to explicit printed comparison price only when pack size is unknown
+  // Fallback to explicit printed Unit Price only when pack size is unknown
   if (explicitCandidate) {
     return {
       unitPriceMin: explicitCandidate.unitPriceMin,

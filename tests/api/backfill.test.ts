@@ -761,7 +761,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
     expect(secondReport.summary.orphanedProductsDeletedCount).toBe(0);
   });
 
-  it("honors persisted Alias Rules and reports remaining audit anomalies (wide ranges, missing unit prices, fallback items, near-duplicates)", async () => {
+  it("honors persisted Alias Rules and reports remaining audit anomalies (wide ranges, missing unit prices, fallback Offers, near-duplicates)", async () => {
     const db = createDatabase(":memory:");
     closables.push(db);
 
@@ -819,7 +819,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         updatedAt: "2026-11-29T08:03:00.000Z",
       },
       {
-        id: "prod:mystery-item",
+        id: "prod:mystery-product",
         name: "Zyxw Specialitet",
         normalizedKey: "zyxw-specialitet",
         brand: null,
@@ -985,7 +985,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         publishedAt: "2026-11-25T10:00:00.000Z",
         circularPage: 4,
         isNonFood: false,
-        productId: "prod:mystery-item",
+        productId: "prod:mystery-product",
         categoryId: "kolonial-og-konserves",
         brand: null,
         unitPriceMin: null,
@@ -1361,5 +1361,144 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       silent: true,
     });
     expect(d1Second.summary.hasChanges).toBe(false);
+  });
+
+  it("re-normalizes Unit Price in non-food mode when a food-Circular Offer is promoted to nonfood-og-diverse via cluster-wide isNonFood", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+
+    await db.db.insert(schema.circulars).values([
+      {
+        id: "fake:rema-food",
+        chainId: "rema-1000",
+        source: "fake",
+        externalId: "rema-food",
+        label: "Uge 49",
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        isNonFood: false,
+        offerCount: 1,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:00:00.000Z",
+        lastSyncedAt: "2026-11-29T08:00:00.000Z",
+      },
+      {
+        id: "fake:netto-nonfood",
+        chainId: "netto",
+        source: "fake",
+        externalId: "netto-nonfood",
+        label: "Non-food Uge 49",
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        isNonFood: true,
+        offerCount: 1,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:00:00.000Z",
+        lastSyncedAt: "2026-11-29T08:00:00.000Z",
+      },
+    ]);
+
+    await db.db.insert(schema.products).values({
+      id: "prod:opbevaringsboks-i-plast",
+      name: "Opbevaringsboks i plast",
+      normalizedKey: "opbevaringsboks-i-plast",
+      brand: null,
+      categoryId: "nonfood-og-diverse",
+      createdAt: "2026-11-29T08:00:00.000Z",
+      updatedAt: "2026-11-29T08:00:00.000Z",
+    });
+
+    await db.db.insert(schema.offers).values([
+      {
+        id: "rema-1000:fake:rema-food:o1",
+        chainId: "rema-1000",
+        circularId: "fake:rema-food",
+        source: "fake",
+        externalId: "o1",
+        title: "Opbevaringsboks i plast",
+        description: "2 stk. 500 g",
+        totalPrice: 50,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        circularPage: 1,
+        isNonFood: false,
+        productId: "prod:opbevaringsboks-i-plast",
+        categoryId: "kolonial-og-konserves",
+        brand: null,
+        unitPriceMin: 100,
+        unitPriceMax: 100,
+        standardUnit: "kg",
+        minBuyQuantity: 1,
+        packSizeDisplay: "500 g",
+        rawQuantityJson: null,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:00:00.000Z",
+        lastSyncedAt: "2026-11-29T08:00:00.000Z",
+      },
+      {
+        id: "netto:fake:netto-nonfood:o2",
+        chainId: "netto",
+        circularId: "fake:netto-nonfood",
+        source: "fake",
+        externalId: "o2",
+        title: "Opbevaringsboks i plast",
+        description: "2 stk. 500 g",
+        totalPrice: 50,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        circularPage: 2,
+        isNonFood: true,
+        productId: "prod:opbevaringsboks-i-plast",
+        categoryId: "nonfood-og-diverse",
+        brand: null,
+        unitPriceMin: 25,
+        unitPriceMax: 25,
+        standardUnit: "stk",
+        minBuyQuantity: 1,
+        packSizeDisplay: "2 stk.",
+        rawQuantityJson: null,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:01:00.000Z",
+        lastSyncedAt: "2026-11-29T08:01:00.000Z",
+      },
+    ]);
+
+    const service = new BackfillService({ db, clock: () => NOW });
+    const report = await service.run({ dryRun: false });
+    expect(report.summary.offersUpdatedCount).toBe(1);
+    expect(report.summary.unitPriceChangesCount).toBe(1);
+
+    const app = createApp({
+      db,
+      dataSource: EMPTY_DATA_SOURCE,
+      clock: () => NOW,
+    });
+    const offersRes = await app.request("/api/offers?window=current&includeNonFood=true");
+    const offersBody = (await offersRes.json()) as OffersResponse;
+    expect(offersBody.groups).toHaveLength(1);
+    const allOffers = [
+      offersBody.groups[0]!.bestOffer,
+      ...offersBody.groups[0]!.alternativeOffers,
+    ];
+    for (const offer of allOffers) {
+      expect(offer.isNonFood).toBe(true);
+      expect(offer.categoryId).toBe("nonfood-og-diverse");
+      expect(offer.standardUnit).toBe("stk");
+      expect(offer.unitPriceMin).toBe(25);
+      expect(offer.packSizeDisplay).toBe("2 stk.");
+    }
+
+    const secondReport = await service.run({ dryRun: true });
+    expect(secondReport.summary.hasChanges).toBe(false);
   });
 });

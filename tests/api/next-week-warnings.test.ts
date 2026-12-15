@@ -538,7 +538,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             validTo: "2026-12-05T22:59:59.000Z",
             publishedAt: "2026-11-25T10:00:00.000Z",
             isNonFood: false,
-            offerCount: 1,
+            offerCount: 2,
             rawSnapshot: { id: "rema-w49" },
           },
         ],
@@ -604,6 +604,25 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             rawQuantity: null,
             rawSnapshot: { id: "rema-lurpak" },
           },
+          // REMA current non-food Offer at 25 kr/stk (hidden when includeNonFood=false)
+          {
+            source: "fake",
+            externalId: "rema-nonfood-box",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Opbevaringsboks",
+            description: "2 stk.",
+            totalPrice: 50,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T10:00:00.000Z",
+            circularPage: 2,
+            rawQuantity: null,
+            rawSnapshot: { id: "rema-nonfood-box" },
+          },
         ],
         "netto-w49": [
           // Netto current: Lurpak Smør 54 kr/kg (13.50 kr / 250 g) — cheaper today than Lidl next week!
@@ -627,15 +646,15 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
           },
         ],
         "netto-w50-nonfood": [
-          // Nonfood upcoming offer at 1 kr/kg (must be ignored when includeNonFood=false)
+          // Nonfood upcoming offer at 10 kr/stk (must be ignored when includeNonFood=false)
           {
             source: "fake",
-            externalId: "netto-nonfood-item",
+            externalId: "netto-nonfood-box",
             circularExternalId: "netto-w50-nonfood",
             chainExternalId: "netto",
-            title: "Lurpak smør",
-            description: "250 g",
-            totalPrice: 1,
+            title: "Opbevaringsboks",
+            description: "2 stk.",
+            totalPrice: 20,
             prePrice: null,
             currency: "DKK",
             imageUrl: null,
@@ -644,7 +663,7 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
             publishedAt: "2026-11-30T08:00:00.000Z",
             circularPage: 1,
             rawQuantity: null,
-            rawSnapshot: { id: "netto-nonfood-item" },
+            rawSnapshot: { id: "netto-nonfood-box" },
           },
         ],
         "lidl-w50": [
@@ -736,13 +755,29 @@ describe("NemTilbud Ticket #5 Next-Week Warnings API + SQLite seam", () => {
       upcomingUnitPriceMin: 58,
     });
 
-    // 4. REMA + Netto active (Lidl inactive, includeNonFood=false): non-food Netto upcoming item must NOT trigger warning!
+    // 4. REMA + Netto active (Lidl inactive, includeNonFood=false): non-food Netto upcoming Offer is excluded,
+    //    while includeNonFood=true reveals the non-food Product and its Next-Week Warning
     const remaNettoRes = await app.request(
       "/api/offers?window=current&chainIds=rema-1000,netto&includeNonFood=false",
     );
     const remaNettoBody = (await remaNettoRes.json()) as OffersResponse;
     expect(remaNettoBody.groups).toHaveLength(1);
     expect(remaNettoBody.groups[0]?.nextWeekWarning).toBeNull();
+
+    const remaNettoWithNonFoodRes = await app.request(
+      "/api/offers?window=current&chainIds=rema-1000,netto&includeNonFood=true",
+    );
+    const remaNettoWithNonFoodBody =
+      (await remaNettoWithNonFoodRes.json()) as OffersResponse;
+    expect(remaNettoWithNonFoodBody.groups).toHaveLength(2);
+    const nonFoodGroup = remaNettoWithNonFoodBody.groups.find(
+      (g) => g.bestOffer.externalId === "rema-nonfood-box",
+    );
+    expect(nonFoodGroup?.nextWeekWarning).toMatchObject({
+      kind: "product",
+      upcomingChainId: "netto",
+      upcomingUnitPriceMin: 10,
+    });
 
     db.close();
   });
