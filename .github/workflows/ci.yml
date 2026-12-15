@@ -4,6 +4,13 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".agents/**"
+      - ".githooks/**"
+      - "skills-lock.json"
+      - ".github/workflows/sync.yml"
   pull_request:
     branches:
       - main
