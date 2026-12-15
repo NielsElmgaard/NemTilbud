@@ -17,7 +17,7 @@ A single promotional price listing from a **Chain**'s **Circular**, with a total
 _Avoid_: Deal, discount, promo, item
 
 **Product**:
-A canonical grocery item identified by **Brand** and item type across pack sizes (e.g. Lurpak Smør across 200g and 250g packs), used to compare **Offers** across **Chains** and track price history via **Unit Price**.
+A canonical grocery item identified by **Brand** and specific item type or flavor line across pack sizes and **Chains** (e.g. Lurpak Smør across 200g and 250g packs, while Arla Letmælk and Arla Sødmælk — and chain private labels — remain distinct **Products** in the same **Category**), used to compare **Offers** and track price history via **Unit Price**.
 _Avoid_: SKU, article, vare
 
 **Brand**:
