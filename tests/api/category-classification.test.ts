@@ -471,7 +471,7 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
       clock: () => new Date("2026-11-30T10:00:00.000Z"),
     });
 
-    // Sync 1: only food circular exists -> item initially lands in kolonial-og-konserves
+    // Sync 1: only food circular exists -> Offer initially lands in kolonial-og-konserves
     expect((await appFoodFirst.request("/api/sync", { method: "POST" })).status).toBe(200);
     const beforeNonFoodRes = await appFoodFirst.request(
       "/api/offers?window=current&includeNonFood=true",
@@ -479,7 +479,7 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     const beforeNonFood = (await beforeNonFoodRes.json()) as OffersResponse;
     expect(beforeNonFood.groups[0]?.categoryId).toBe("kolonial-og-konserves");
 
-    // Sync 2: non-food circular containing the same item is now synced
+    // Sync 2: non-food circular containing the same Product is now synced
     includeNonFoodCircular = true;
     expect((await appFoodFirst.request("/api/sync", { method: "POST" })).status).toBe(200);
 
@@ -559,6 +559,233 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     ).json()) as OffersResponse;
     expect(reverseVisibleBody.groups).toHaveLength(1);
     expect(reverseVisibleBody.groups[0]?.categoryId).toBe("nonfood-og-diverse");
+  });
+
+  it("upgrades an existing Product in a non-fallback food Category (e.g. kaffe-og-te) to nonfood-og-diverse when later synced from a non-food Circular, unless overridden by a category_reassignment Alias Rule", async () => {
+    const db = createDatabase(":memory:");
+    dbsToClose.push(db);
+
+    let includeNonFoodCircular = false;
+    const dataSource: CircularDataSource = {
+      sourceName: "fake",
+      async fetchCirculars(chainExternalIds) {
+        if (!chainExternalIds.includes("netto")) {
+          return [];
+        }
+        const list = [makeCircular("netto", "netto-food-w49", false)];
+        if (includeNonFoodCircular) {
+          list.push(makeCircular("netto", "netto-nonfood-w49", true));
+        }
+        return list;
+      },
+      async fetchOffers(circularExternalId) {
+        if (circularExternalId === "netto-food-w49") {
+          return [
+            makeOffer({
+              externalId: "food-coffee-jar",
+              circularExternalId: "netto-food-w49",
+              chainExternalId: "netto",
+              title: "Gevalia Kaffe",
+              totalPrice: 39,
+            }),
+            makeOffer({
+              externalId: "food-override-jar",
+              circularExternalId: "netto-food-w49",
+              chainExternalId: "netto",
+              title: "Semper Grød",
+              totalPrice: 29,
+            }),
+          ];
+        }
+        if (circularExternalId === "netto-nonfood-w49") {
+          return [
+            makeOffer({
+              externalId: "nonfood-coffee-jar",
+              circularExternalId: "netto-nonfood-w49",
+              chainExternalId: "netto",
+              title: "Gevalia Kaffe",
+              totalPrice: 39,
+            }),
+            makeOffer({
+              externalId: "nonfood-override-jar",
+              circularExternalId: "netto-nonfood-w49",
+              chainExternalId: "netto",
+              title: "Semper Grød",
+              totalPrice: 29,
+            }),
+          ];
+        }
+        return [];
+      },
+    };
+
+    const app = createApp({
+      db,
+      dataSource,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    // Sync 1: both Products start in non-fallback food Categories
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+    const initialOffers = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    const coffeeGroup = initialOffers.groups.find((g) =>
+      g.bestOffer.externalId === "food-coffee-jar",
+    );
+    const babyGroup = initialOffers.groups.find((g) =>
+      g.bestOffer.externalId === "food-override-jar",
+    );
+    expect(coffeeGroup?.categoryId).toBe("kaffe-og-te");
+    expect(babyGroup?.categoryId).toBe("baby-og-smaaboern");
+
+    // User explicitly locks the baby Product to baby-og-smaaboern via category_reassignment Alias Rule
+    const reassignRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        productId: babyGroup!.productId,
+        targetCategoryId: "baby-og-smaaboern",
+      }),
+    });
+    expect(reassignRes.status).toBe(201);
+
+    // Sync 2: non-food Circular arrives containing both titles
+    includeNonFoodCircular = true;
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+
+    const visibleOffers = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    const upgradedCoffeeGroup = visibleOffers.groups.find(
+      (g) => g.productId === coffeeGroup!.productId,
+    );
+    expect(upgradedCoffeeGroup?.categoryId).toBe("nonfood-og-diverse");
+    const coffeeOffers = [
+      upgradedCoffeeGroup!.bestOffer,
+      ...upgradedCoffeeGroup!.alternativeOffers,
+    ];
+    expect(coffeeOffers).toHaveLength(2);
+    for (const offer of coffeeOffers) {
+      expect(offer.categoryId).toBe("nonfood-og-diverse");
+      expect(offer.isNonFood).toBe(true);
+    }
+
+    const preservedBabyGroup = visibleOffers.groups.find(
+      (g) => g.productId === babyGroup!.productId,
+    );
+    expect(preservedBabyGroup?.categoryId).toBe("baby-og-smaaboern");
+    const babyOffers = [
+      preservedBabyGroup!.bestOffer,
+      ...preservedBabyGroup!.alternativeOffers,
+    ];
+    expect(babyOffers).toHaveLength(2);
+    for (const offer of babyOffers) {
+      expect(offer.categoryId).toBe("baby-og-smaaboern");
+      expect(offer.isNonFood).toBe(false);
+    }
+
+    const productsBody = (await (await app.request("/api/products")).json()) as {
+      products: Array<{ id: string; categoryId: string }>;
+    };
+    expect(
+      productsBody.products.find((p) => p.id === coffeeGroup!.productId)?.categoryId,
+    ).toBe("nonfood-og-diverse");
+    expect(
+      productsBody.products.find((p) => p.id === babyGroup!.productId)?.categoryId,
+    ).toBe("baby-og-smaaboern");
+  });
+
+  it("allows isNonFood fuzzy matching against an existing slightly differently titled food Product and upgrades it to nonfood-og-diverse without creating a duplicate Product", async () => {
+    const db = createDatabase(":memory:");
+    dbsToClose.push(db);
+
+    let includeNonFoodCircular = false;
+    const dataSource: CircularDataSource = {
+      sourceName: "fake",
+      async fetchCirculars(chainExternalIds) {
+        if (!chainExternalIds.includes("netto")) {
+          return [];
+        }
+        const list = [makeCircular("netto", "netto-food-w49", false)];
+        if (includeNonFoodCircular) {
+          list.push(makeCircular("netto", "netto-nonfood-w49", true));
+        }
+        return list;
+      },
+      async fetchOffers(circularExternalId) {
+        if (circularExternalId === "netto-food-w49") {
+          return [
+            makeOffer({
+              externalId: "food-bki",
+              circularExternalId: "netto-food-w49",
+              chainExternalId: "netto",
+              title: "BKI Kaffe Classic",
+              totalPrice: 39,
+            }),
+          ];
+        }
+        if (circularExternalId === "netto-nonfood-w49") {
+          return [
+            makeOffer({
+              externalId: "nonfood-bki",
+              circularExternalId: "netto-nonfood-w49",
+              chainExternalId: "netto",
+              title: "BKI Kaffe Classic Mellemristet",
+              totalPrice: 39,
+            }),
+          ];
+        }
+        return [];
+      },
+    };
+
+    const app = createApp({
+      db,
+      dataSource,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    // Sync 1: food circular creates Product in kaffe-og-te
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+    const initialOffers = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    expect(initialOffers.groups).toHaveLength(1);
+    expect(initialOffers.groups[0]?.categoryId).toBe("kaffe-og-te");
+
+    // Sync 2: non-food circular with slightly different title fuzzy-matches the existing Product
+    includeNonFoodCircular = true;
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+
+    const hiddenRes = await app.request(
+      "/api/offers?window=current&includeNonFood=false",
+    );
+    const hiddenBody = (await hiddenRes.json()) as OffersResponse;
+    expect(hiddenBody.groups).toHaveLength(0);
+
+    const visibleRes = await app.request(
+      "/api/offers?window=current&includeNonFood=true",
+    );
+    const visibleBody = (await visibleRes.json()) as OffersResponse;
+    expect(visibleBody.groups).toHaveLength(1);
+    expect(visibleBody.groups[0]?.categoryId).toBe("nonfood-og-diverse");
+
+    const syncedOffers = [
+      visibleBody.groups[0]!.bestOffer,
+      ...visibleBody.groups[0]!.alternativeOffers,
+    ];
+    expect(syncedOffers).toHaveLength(2);
+    for (const offer of syncedOffers) {
+      expect(offer.categoryId).toBe("nonfood-og-diverse");
+      expect(offer.isNonFood).toBe(true);
+    }
+
+    const productsBody = (await (await app.request("/api/products")).json()) as {
+      products: Array<{ id: string; categoryId: string }>;
+    };
+    expect(productsBody.products).toHaveLength(1);
+    expect(productsBody.products[0]?.categoryId).toBe("nonfood-og-diverse");
   });
 
   it("prevents false-positive category regressions on compound words, tea, porter, mysli, baguette, smoothies, Nemt & Grønt glaze, and cosmetics brushes (#59)", async () => {
