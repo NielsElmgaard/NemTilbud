@@ -120,10 +120,12 @@ export class WatchEvaluator {
     this.eventBus = options.eventBus ?? new WatchEventBus();
   }
 
-  evaluateOffers(offerIds?: readonly string[]): WatchEvaluationSummary {
+  async evaluateOffers(
+    offerIds?: readonly string[],
+  ): Promise<WatchEvaluationSummary> {
     const nowIso = this.clock().toISOString();
 
-    const activeWatches = this.db.db
+    const activeWatches = await this.db.db
       .select()
       .from(watches)
       .where(eq(watches.isActive, true))
@@ -153,7 +155,7 @@ export class WatchEvaluator {
         ? and(inArray(offers.id, [...offerIds]), gte(offers.validTo, nowIso))
         : gte(offers.validTo, nowIso);
 
-    const candidateRows = this.db.db
+    const candidateRows = await this.db.db
       .select({
         offer: offers,
         productName: products.name,
@@ -176,9 +178,8 @@ export class WatchEvaluator {
       };
     }
 
-    const defaultActiveChainIds = new Set(
-      this.settingsService.getSettings().defaultChainIds,
-    );
+    const settings = await this.settingsService.getSettings();
+    const defaultActiveChainIds = new Set(settings.defaultChainIds);
 
     const emittedEvents: WatchMatchedEvent[] = [];
 
@@ -232,7 +233,7 @@ export class WatchEvaluator {
           continue;
         }
 
-        const inserted = this.db.db
+        const inserted = await this.db.db
           .insert(watchMatches)
           .values({
             watchId: watch.id,

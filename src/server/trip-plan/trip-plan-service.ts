@@ -47,7 +47,9 @@ export class TripPlanService {
     this.shoppingListService = options.shoppingListService;
   }
 
-  optimize(request: OptimizeTripPlanRequest = {}): OptimizeTripPlanResponse {
+  async optimize(
+    request: OptimizeTripPlanRequest = {},
+  ): Promise<OptimizeTripPlanResponse> {
     if (
       request !== undefined &&
       (typeof request !== "object" || request === null || Array.isArray(request))
@@ -55,8 +57,8 @@ export class TripPlanService {
       throw new TripPlanValidationError("Ugyldig forespørgsel");
     }
 
-    const settings = this.settingsService.getSettings();
-    const allChainRows = this.db.db
+    const settings = await this.settingsService.getSettings();
+    const allChainRows = await this.db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
@@ -137,10 +139,11 @@ export class TripPlanService {
       includeNonFood = request.includeNonFood;
     }
 
-    const uncheckedEntries = this.shoppingListService.listUncheckedEntries({
-      activeChainIds: eligibleChains.map((c) => c.id),
-      includeNonFood,
-    });
+    const uncheckedEntries =
+      await this.shoppingListService.listUncheckedEntries({
+        activeChainIds: eligibleChains.map((c) => c.id),
+        includeNonFood,
+      });
 
     const freeTextEntries: TripPlanFreeTextEntryDto[] = [];
     const rawOfferEntries = [];
@@ -214,7 +217,7 @@ export class TripPlanService {
 
     const matchingOfferRows =
       matchPredicates.length > 0
-        ? this.db.db
+        ? await this.db.db
             .select()
             .from(offers)
             .where(and(...conditions))

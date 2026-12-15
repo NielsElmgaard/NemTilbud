@@ -28,14 +28,14 @@ export class SettingsService {
     this.clock = options.clock;
   }
 
-  getSettings(): AppSettingsDto {
-    const allChains = this.db.db
+  async getSettings(): Promise<AppSettingsDto> {
+    const allChains = await this.db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
       .all();
 
-    const row = this.db.db
+    const row = await this.db.db
       .select()
       .from(appSettings)
       .where(eq(appSettings.id, 1))
@@ -46,7 +46,7 @@ export class SettingsService {
       const defaultChainIds = allChains
         .filter((c) => c.isActiveByDefault)
         .map((c) => c.id);
-      this.db.db
+      await this.db.db
         .insert(appSettings)
         .values({
           id: 1,
@@ -96,12 +96,12 @@ export class SettingsService {
     };
   }
 
-  updateSettings(patch: UpdateAppSettingsRequest): AppSettingsDto {
+  async updateSettings(patch: UpdateAppSettingsRequest): Promise<AppSettingsDto> {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
       throw new SettingsValidationError("Ugyldig forespørgsel");
     }
-    const current = this.getSettings();
-    const allChains = this.db.db
+    const current = await this.getSettings();
+    const allChains = await this.db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
@@ -152,7 +152,7 @@ export class SettingsService {
 
     const updatedAt = this.clock().toISOString();
 
-    this.db.db
+    await this.db.db
       .insert(appSettings)
       .values({
         id: 1,
