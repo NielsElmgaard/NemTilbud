@@ -144,6 +144,7 @@ export function useSyncMutation(fetcher: typeof fetch) {
             staleThresholdHours: prev?.staleThresholdHours ?? 12,
             chains: prev?.chains ?? [],
             isRunning: true,
+            autoSyncOnStale: prev?.autoSyncOnStale,
             latestRun: {
               id: data.syncRunId,
               status: "running",

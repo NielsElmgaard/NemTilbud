@@ -15,12 +15,18 @@ import type {
 } from "../../src/server/ingestion/circular-data-source.js";
 
 const FORBIDDEN_D1_SQL = /^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA)\b/i;
+const D1_MAX_BOUND_PARAMS = 100;
 
 function createStrictFakeD1(sqlite: Database.Database): D1DatabaseLike {
-  function assertAllowedSql(sqlText: string): void {
+  function assertAllowedSql(sqlText: string, params: unknown[] = []): void {
     if (FORBIDDEN_D1_SQL.test(sqlText)) {
       throw new Error(
         `D1 rejected forbidden SQL statement: ${sqlText}`,
+      );
+    }
+    if (params.length > D1_MAX_BOUND_PARAMS) {
+      throw new Error(
+        `too many SQL variables (${params.length} > ${D1_MAX_BOUND_PARAMS})`,
       );
     }
   }
@@ -29,7 +35,7 @@ function createStrictFakeD1(sqlite: Database.Database): D1DatabaseLike {
     sqlText: string,
     params: unknown[],
   ): D1ResultLike<Record<string, unknown>> {
-    assertAllowedSql(sqlText);
+    assertAllowedSql(sqlText, params);
     const stmt = sqlite.prepare(sqlText);
     if (stmt.reader) {
       const results = stmt.all(...params) as Record<string, unknown>[];
@@ -96,7 +102,7 @@ function createStrictFakeD1(sqlite: Database.Database): D1DatabaseLike {
         return executeStatement(sqlText, boundParams) as D1ResultLike<T>;
       },
       async raw<T = unknown[]>(): Promise<T[]> {
-        assertAllowedSql(sqlText);
+        assertAllowedSql(sqlText, boundParams);
         const stmt = sqlite.prepare(sqlText);
         return stmt.raw(true).all(...boundParams) as T[];
       },
@@ -765,5 +771,261 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       (await app.request(`/api/watches/${createdWatch.id}`, { method: "DELETE" }))
         .status,
     ).toBe(404);
+  });
+
+  it("chunks IN(...) queries and batch statements when syncing and querying >110 Products and Offers under D1's 100-parameter limit", async () => {
+    const seedDb = createDatabase(":memory:");
+    closables.push(seedDb);
+
+    const fakeD1 = createStrictFakeD1(seedDb.sqlite);
+    const batchSizes: number[] = [];
+    const trackedD1: D1DatabaseLike = {
+      prepare: (q) => fakeD1.prepare(q),
+      exec: fakeD1.exec ? (q) => fakeD1.exec!(q) : undefined,
+      async batch<T = unknown>(statements: readonly D1PreparedStatementLike[]) {
+        batchSizes.push(statements.length);
+        return fakeD1.batch<T>(statements);
+      },
+    };
+    const d1AppDb = createD1Database(trackedD1);
+
+    const OFFER_COUNT = 120;
+    const toAlphaCode = (n: number): string => {
+      const a = String.fromCharCode(97 + Math.floor(n / (26 * 26)));
+      const b = String.fromCharCode(97 + (Math.floor(n / 26) % 26));
+      const c = String.fromCharCode(97 + (n % 26));
+      return `${a}${b}${c}`;
+    };
+    const bulkOffers: ExternalOffer[] = Array.from(
+      { length: OFFER_COUNT },
+      (_, idx) => ({
+        source: "fake",
+        externalId: `bulk-offer-${idx + 1}`,
+        circularExternalId: "rema-bulk",
+        chainExternalId: "rema-1000",
+        title: `Testvare ${toAlphaCode(idx)} Øko`,
+        description: "500 g",
+        totalPrice: 10 + (idx % 20),
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        circularPage: 1,
+        rawQuantity: null,
+        rawSnapshot: {},
+      }),
+    );
+
+    const app = createApp({
+      db: d1AppDb,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+      dataSource: createTestDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-bulk",
+              chainExternalId: "rema-1000",
+              label: "Uge 49 Stor",
+              validFrom: "2026-11-28T23:00:00.000Z",
+              validTo: "2026-12-05T22:59:59.000Z",
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: OFFER_COUNT,
+              rawSnapshot: { id: "rema-bulk" },
+            },
+          ],
+        },
+        { "rema-bulk": bulkOffers },
+      ),
+    });
+
+    // Create a Watch before sync so WatchEvaluator runs on all 120 ingested offer IDs
+    const watchRes = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        targetType: "keyword",
+        targetQuery: "Testvare aaa",
+        conditionType: "any",
+      }),
+    });
+    expect(watchRes.status).toBe(201);
+
+    // 1. Sync >110 offers (also verifies batch chunking <= 40 statements per D1 batch call)
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+    const syncBody = (await syncRes.json()) as { totalOffersIngested: number };
+    expect(syncBody.totalOffersIngested).toBe(OFFER_COUNT);
+    expect(Math.max(...batchSizes)).toBeLessThanOrEqual(40);
+
+    // 2. GET /api/offers with >110 products (PriceHistoryService + hydration)
+    const offersRes = await app.request("/api/offers?window=current");
+    expect(offersRes.status).toBe(200);
+    const offersBody = (await offersRes.json()) as {
+      groups: Array<{
+        productId: string;
+        bestOffer: { id: string };
+      }>;
+    };
+    expect(offersBody.groups).toHaveLength(OFFER_COUNT);
+
+    // 3. Add all 120 offers to Shopping List -> GET /api/shopping-list + POST /api/trip-plan/optimize
+    for (const group of offersBody.groups) {
+      const addRes = await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "offer",
+          selectedOfferId: group.bestOffer.id,
+          quantity: 1,
+        }),
+      });
+      expect(addRes.status).toBe(201);
+    }
+
+    const listRes = await app.request("/api/shopping-list");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { entries: unknown[] };
+    expect(listBody.entries).toHaveLength(OFFER_COUNT);
+
+    const tripPlanRes = await app.request("/api/trip-plan/optimize", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ maxChains: 2 }),
+    });
+    expect(tripPlanRes.status).toBe(200);
+    const tripPlanBody = (await tripPlanRes.json()) as {
+      recommendedPlan: { coveredEntryCount: number } | null;
+    };
+    expect(tripPlanBody.recommendedPlan?.coveredEntryCount).toBe(OFFER_COUNT);
+
+    // 4. Verify WatchEvaluator matched the ingested offer across >110 offerIds
+    const matchesRes = await app.request("/api/watch-matches");
+    expect(matchesRes.status).toBe(200);
+    const matchesBody = (await matchesRes.json()) as { matches: unknown[] };
+    expect(matchesBody.matches).toHaveLength(1);
+  });
+
+  it("chunks IN(...) queries in AliasRulesService mergeProducts and reassign when >110 offers match", async () => {
+    const seedDb = createDatabase(":memory:");
+    closables.push(seedDb);
+
+    const d1AppDb = createD1Database(createStrictFakeD1(seedDb.sqlite));
+    const OFFER_COUNT = 115;
+
+    // Seed 115 circulars on rema-1000 each with the same-titled offer so matchingOfferIds > 100
+    const circularsList: ExternalCircular[] = Array.from(
+      { length: OFFER_COUNT },
+      (_, idx) => ({
+        source: "fake",
+        externalId: `hist-c-${idx + 1}`,
+        chainExternalId: "rema-1000",
+        label: `Uge ${idx + 1}`,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        isNonFood: false,
+        offerCount: 1,
+        rawSnapshot: { id: `hist-c-${idx + 1}` },
+      }),
+    );
+
+    const offersByCircular: Record<string, ExternalOffer[]> = {};
+    for (let idx = 0; idx < OFFER_COUNT; idx++) {
+      const circId = `hist-c-${idx + 1}`;
+      offersByCircular[circId] = [
+        {
+          source: "fake",
+          externalId: `same-title-${idx + 1}`,
+          circularExternalId: circId,
+          chainExternalId: "rema-1000",
+          title: "Kærgården Original 200 g",
+          description: "200 g",
+          totalPrice: 12,
+          prePrice: null,
+          currency: "DKK",
+          imageUrl: null,
+          validFrom: "2026-11-28T23:00:00.000Z",
+          validTo: "2026-12-05T22:59:59.000Z",
+          publishedAt: "2026-11-25T10:00:00.000Z",
+          circularPage: 1,
+          rawQuantity: null,
+          rawSnapshot: {},
+        },
+      ];
+    }
+    // Add a second distinct product to merge into
+    offersByCircular["hist-c-1"]!.push({
+      source: "fake",
+      externalId: "target-prod-offer",
+      circularExternalId: "hist-c-1",
+      chainExternalId: "rema-1000",
+      title: "Lurpak Smør 200 g",
+      description: "200 g",
+      totalPrice: 14,
+      prePrice: null,
+      currency: "DKK",
+      imageUrl: null,
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T10:00:00.000Z",
+      circularPage: 2,
+      rawQuantity: null,
+      rawSnapshot: {},
+    });
+
+    const app = createApp({
+      db: d1AppDb,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+      dataSource: createTestDataSource(
+        { "rema-1000": circularsList },
+        offersByCircular,
+      ),
+    });
+
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+
+    const productsBody = (await (
+      await app.request("/api/products")
+    ).json()) as { products: Array<{ id: string; name: string }> };
+    const kaergaarden = productsBody.products.find((p) =>
+      p.name.includes("Kærgården"),
+    );
+    const lurpak = productsBody.products.find((p) => p.name.includes("Lurpak"));
+    expect(kaergaarden).toBeDefined();
+    expect(lurpak).toBeDefined();
+
+    // Offer-level reassign across all 115 matching offers
+    const reassignRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        offerId: "rema-1000:fake:hist-c-1:same-title-1",
+        targetCategoryId: "maelk-og-mejeri",
+      }),
+    });
+    expect(reassignRes.status).toBe(201);
+    const reassignBody = (await reassignRes.json()) as {
+      affectedOfferCount: number;
+    };
+    expect(reassignBody.affectedOfferCount).toBe(OFFER_COUNT);
+
+    // Product-level merge with 115 offers on sourceProduct
+    const mergeRes = await app.request("/api/alias-rules/merge-products", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sourceProductId: kaergaarden!.id,
+        targetProductId: lurpak!.id,
+      }),
+    });
+    expect(mergeRes.status).toBe(201);
+    const mergeBody = (await mergeRes.json()) as {
+      affectedOfferCount: number;
+    };
+    expect(mergeBody.affectedOfferCount).toBe(OFFER_COUNT);
   });
 });

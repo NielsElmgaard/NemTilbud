@@ -117,7 +117,20 @@ Ud over Cloudflare D1's indbyggede 7-dages Time Travel eksporterer [`.github/wor
 
 Workflowet fejler straks, hvis `BACKUP_PASSPHRASE` mangler, sletter den ukrypterede SQL-fil før upload og gemmer kun den krypterede fil `nemtilbud-backup.sql.enc` som GitHub Actions-artifact (`nemtilbud-d1-backup-<run_id>`) med 60 dages opbevaring.
 
-Hvis du får brug for at gendanne prishistorik (**Circulars** og **Offers**), **Products**, **Shopping List**, **Watches**, **Watch Matches** og **Alias Rules** fra en backup:
+Hvis du får brug for at gendanne prishistorik (**Circulars** og **Offers**), **Products**, **Shopping List**, **Watches**, **Watch Matches** og **Alias Rules**, vælg én af disse to metoder:
+
+### a) Hurtig rollback inden for 7 dage (D1 Time Travel, in-place)
+
+Hvis databasen stadig findes og fejlen skete inden for de seneste 7 dage, kan du rulle den eksisterende `nemtilbud`-database direkte tilbage uden at oprette en ny database:
+
+```bash
+npx wrangler@4 d1 time-travel info nemtilbud
+npx wrangler@4 d1 time-travel restore nemtilbud --timestamp=<ISO-tidspunkt>
+```
+
+### b) Fuld gendannelse fra krypteret `.sql`-backup (til en ny/tom D1-database)
+
+> **Vigtigt:** `wrangler d1 export` udsender skema-DDL med `CREATE TABLE` uden `IF NOT EXISTS` samt eventuelle `PRAGMA`- og transaktionslinjer. Hvis du kører dumpet direkte mod en allerede eksisterende/udfyldt `nemtilbud`-database, fejler importen. Gendan derfor altid til en **ny/tom** D1-database:
 
 1. Download artifactet `nemtilbud-d1-backup-<run_id>` fra GitHub **Actions -> Sync Circulars** og pak `nemtilbud-backup.sql.enc` ud i en arbejdsmappe.
 2. Indlæs `BACKUP_PASSPHRASE` i miljøet (uden at gemme den i shell-historikken) og dekryptér med én kommando:
@@ -127,13 +140,16 @@ read -rs BACKUP_PASSPHRASE && export BACKUP_PASSPHRASE
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in nemtilbud-backup.sql.enc -out nemtilbud-backup.sql -pass env:BACKUP_PASSPHRASE
 ```
 
-3. Gendan det dekrypterede SQL-dump til remote D1 via Wrangler:
+3. Opret en ny/tom D1-database (fx `nemtilbud-restore`), fjern eventuelle `PRAGMA`- og transaktionslinjer (`BEGIN` / `COMMIT`) fra dumpet, og importér derefter filen mod den nye database:
 
 ```bash
-npx wrangler@4 d1 execute nemtilbud --remote --file=nemtilbud-backup.sql
+npx wrangler@4 d1 create <ny-db>
+grep -Eiv '^(PRAGMA|BEGIN(\s+TRANSACTION)?|COMMIT)\b' nemtilbud-backup.sql > nemtilbud-backup-clean.sql && mv nemtilbud-backup-clean.sql nemtilbud-backup.sql
+npx wrangler@4 d1 execute <ny-db> --remote --file=nemtilbud-backup.sql
 ```
 
-4. Slet de lokale backup-filer bagefter:
+4. Opdatér `database_id` (i [`wrangler.jsonc`](../wrangler.jsonc) og/eller GitHub-secret `CLOUDFLARE_D1_DATABASE_ID` samt Worker-bindingen) til den nye database, og deploy Workeren igen (`npx wrangler@4 deploy` eller via GitHub Actions **Deploy**).
+5. Slet de lokale backup-filer bagefter:
 
 ```bash
 rm -f nemtilbud-backup.sql nemtilbud-backup.sql.enc

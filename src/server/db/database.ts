@@ -78,3 +78,61 @@ export function createD1Database(d1: D1DatabaseLike): AppDatabase {
     },
   };
 }
+
+/** Max items per SQLite/D1 `IN (...)` clause so total bound variables stay safely below D1's 100-parameter limit. */
+export const D1_IN_CLAUSE_CHUNK_SIZE = 80;
+
+/** Max statements per D1 `db.batch(...)` call to stay safely below D1 batch/payload limits. */
+export const D1_BATCH_CHUNK_SIZE = 40;
+
+/** Split `items` into contiguous slices of at most `chunkSize` elements. */
+export function chunkArray<T>(
+  items: readonly T[],
+  chunkSize: number = D1_IN_CLAUSE_CHUNK_SIZE,
+): T[][] {
+  if (!Number.isInteger(chunkSize) || chunkSize < 1) {
+    throw new RangeError(
+      `chunkSize must be a positive integer (got ${chunkSize})`,
+    );
+  }
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+/** Run an async query callback once per chunk of `items` and flatten all result arrays in order. */
+export async function queryInChunks<T, R>(
+  items: readonly T[],
+  runChunk: (chunk: T[]) => Promise<R[]>,
+  chunkSize: number = D1_IN_CLAUSE_CHUNK_SIZE,
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results: R[] = [];
+  for (const chunk of chunkArray(items, chunkSize)) {
+    results.push(...(await runChunk(chunk)));
+  }
+  return results;
+}
+
+/** Execute Drizzle `batch` statements in bounded sequential chunks so large operations stay within D1 limits. */
+export async function batchInChunks(
+  db: DrizzleDb,
+  statements: readonly BatchItem<"sqlite">[],
+  chunkSize: number = D1_BATCH_CHUNK_SIZE,
+): Promise<unknown[]> {
+  if (statements.length === 0) {
+    return [];
+  }
+  const results: unknown[] = [];
+  for (const chunk of chunkArray(statements, chunkSize)) {
+    const chunkResults = await db.batch(
+      chunk as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
+    );
+    results.push(...(chunkResults as unknown[]));
+  }
+  return results;
+}

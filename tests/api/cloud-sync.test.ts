@@ -133,6 +133,8 @@ describe("Cloud async sync API seam (POST /api/sync & GET /api/sync/status)", ()
     const initialStatus = (await initialStatusRes.json()) as SyncStatusResponse;
     expect(initialStatus.isRunning).toBe(false);
     expect(initialStatus.latestRun).toBeNull();
+    expect(initialStatus.isStale).toBe(true);
+    expect(initialStatus.autoSyncOnStale).toBe(false);
 
     const firstRes = await app.request("/api/sync", {
       method: "POST",
@@ -259,6 +261,7 @@ describe("Cloud async sync API seam (POST /api/sync & GET /api/sync/status)", ()
       await app.request("/api/sync/status")
     ).json()) as SyncStatusResponse;
     expect(status.isRunning).toBe(false);
+    expect(status.autoSyncOnStale).toBe(true);
     expect(status.latestRun).toMatchObject({
       id: syncBody.syncRunId,
       status: "completed",
@@ -614,6 +617,7 @@ describe("Cloudflare D1 HTTP adapter and sync:d1 CLI seam", () => {
       await app.request("/api/sync/status")
     ).json()) as SyncStatusResponse;
     expect(status.isRunning).toBe(false);
+    expect(status.autoSyncOnStale).toBe(false);
     expect(status.latestRun).toMatchObject({
       id: dispatchBody.syncRunId,
       status: "completed",

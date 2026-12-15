@@ -5,7 +5,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const DEPLOY_WORKFLOW_PATH = path.join(REPO_ROOT, ".github/workflows/deploy.yml");
 const SYNC_WORKFLOW_PATH = path.join(REPO_ROOT, ".github/workflows/sync.yml");
+const CONFIGURE_D1_SCRIPT_PATH = path.join(REPO_ROOT, "scripts/configure-d1-id.mjs");
 const CLOUD_SETUP_DOC_PATH = path.join(REPO_ROOT, "docs/cloud-setup.md");
 
 const tempDirs: string[] = [];
@@ -15,6 +17,10 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function readDeployWorkflow(): string {
+  return fs.readFileSync(DEPLOY_WORKFLOW_PATH, "utf8");
+}
 
 function readSyncWorkflow(): string {
   return fs.readFileSync(SYNC_WORKFLOW_PATH, "utf8");
@@ -85,15 +91,58 @@ describe("Nightly encrypted D1 backup workflow (.github/workflows/sync.yml)", ()
     expect(retentionDays).toBeGreaterThanOrEqual(30);
     expect(retentionDays).toBeLessThanOrEqual(90);
   });
+
+  it("uses shared scripts/configure-d1-id.mjs in both deploy.yml and sync.yml and substitutes REPLACE_WITH_D1_DATABASE_ID cleanly", () => {
+    const deployWorkflow = readDeployWorkflow();
+    const syncWorkflow = readSyncWorkflow();
+
+    expect(deployWorkflow).toContain("node scripts/configure-d1-id.mjs");
+    expect(syncWorkflow).toContain("node scripts/configure-d1-id.mjs");
+    expect(deployWorkflow).not.toContain("REPLACE_WITH_D1_DATABASE_ID");
+    expect(syncWorkflow).not.toContain("REPLACE_WITH_D1_DATABASE_ID");
+
+    expect(fs.existsSync(CONFIGURE_D1_SCRIPT_PATH)).toBe(true);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemtilbud-d1-id-test-"));
+    tempDirs.push(tmpDir);
+    const configPath = path.join(tmpDir, "wrangler.jsonc");
+    fs.writeFileSync(
+      configPath,
+      '{\n  "database_id": "REPLACE_WITH_D1_DATABASE_ID"\n}\n',
+      "utf8",
+    );
+
+    // No-op when CLOUDFLARE_D1_DATABASE_ID is empty
+    execFileSync("node", [CONFIGURE_D1_SCRIPT_PATH, configPath], {
+      env: { ...process.env, CLOUDFLARE_D1_DATABASE_ID: "   " },
+    });
+    expect(fs.readFileSync(configPath, "utf8")).toContain(
+      '"REPLACE_WITH_D1_DATABASE_ID"',
+    );
+
+    // Replaces placeholder when CLOUDFLARE_D1_DATABASE_ID is set
+    execFileSync("node", [CONFIGURE_D1_SCRIPT_PATH, configPath], {
+      env: { ...process.env, CLOUDFLARE_D1_DATABASE_ID: "  d1-uuid-1234  " },
+    });
+    expect(fs.readFileSync(configPath, "utf8")).toContain('"d1-uuid-1234"');
+    expect(fs.readFileSync(configPath, "utf8")).not.toContain(
+      "REPLACE_WITH_D1_DATABASE_ID",
+    );
+  });
 });
 
 describe("Backup documentation and OpenSSL roundtrip (docs/cloud-setup.md)", () => {
-  it("documents BACKUP_PASSPHRASE secret, one-line decryption command, and wrangler d1 execute restore command", () => {
+  it("documents BACKUP_PASSPHRASE secret, D1 Time Travel restore, and restoring decrypted SQL into a fresh D1 database", () => {
     const doc = readCloudSetupDoc();
 
     expect(doc).toContain("`BACKUP_PASSPHRASE`");
     expect(doc).toMatch(/^openssl enc -d [^\n]+$/m);
-    expect(doc).toContain("npx wrangler@4 d1 execute nemtilbud --remote --file=nemtilbud-backup.sql");
+    expect(doc).toContain("npx wrangler@4 d1 time-travel restore");
+    expect(doc).toContain("CREATE TABLE");
+    expect(doc).toContain("IF NOT EXISTS");
+    expect(doc).toContain("PRAGMA");
+    expect(doc).toContain("npx wrangler@4 d1 execute <ny-db> --remote --file=nemtilbud-backup.sql");
+    expect(doc).not.toContain("npx wrangler@4 d1 execute nemtilbud --remote --file=nemtilbud-backup.sql");
   });
 
   it("roundtrips a sample SQL dump identically using workflow encryption and the exact documented decryption command", () => {

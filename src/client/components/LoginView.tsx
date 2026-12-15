@@ -25,8 +25,7 @@ export function LoginView({
       <main className="login-card">
         <h1 className="login-title">NemTilbud</h1>
         <p className="login-subtitle">
-          Log ind med adgangskoden for at se tilbud, indkøbsliste og
-          overvågninger.
+          Log ind med adgangskoden for at se tilbud, indkøbsliste og nye fund.
         </p>
 
         <form className="login-form" onSubmit={(e) => void handleSubmit(e)}>

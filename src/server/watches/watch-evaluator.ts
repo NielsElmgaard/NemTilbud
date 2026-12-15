@@ -4,7 +4,7 @@ import type {
   WatchConditionType,
   WatchTargetType,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/database.js";
+import { type AppDatabase, queryInChunks } from "../db/database.js";
 import {
   categories,
   offers,
@@ -178,17 +178,10 @@ export class WatchEvaluator {
         )
         .all();
 
-    let candidateRows: CandidateRow[];
-    if (offerIds === undefined) {
-      candidateRows = await queryCandidates();
-    } else {
-      candidateRows = [];
-      const CHUNK_SIZE = 80;
-      for (let i = 0; i < offerIds.length; i += CHUNK_SIZE) {
-        const chunk = offerIds.slice(i, i + CHUNK_SIZE);
-        candidateRows.push(...(await queryCandidates(chunk)));
-      }
-    }
+    const candidateRows: CandidateRow[] =
+      offerIds === undefined
+        ? await queryCandidates()
+        : await queryInChunks(offerIds, (chunk) => queryCandidates(chunk));
 
     if (candidateRows.length === 0) {
       return {

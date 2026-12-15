@@ -411,4 +411,45 @@ describe("Cloud sync UI seam (202 loader, polling, error state & auto-refresh)",
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
+
+  it("does not trigger POST /api/sync on mount when status is stale but autoSyncOnStale is false (cloud mode)", async () => {
+    let syncPostCalls = 0;
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.startsWith("/api/sync/status")) {
+        const staleCloudStatus: SyncStatusResponse = {
+          ...baseStatus,
+          isStale: true,
+          isRunning: false,
+          autoSyncOnStale: false,
+        };
+        return new Response(JSON.stringify(staleCloudStatus), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      if (url === "/api/sync" && method === "POST") {
+        syncPostCalls += 1;
+        return new Response(JSON.stringify({}), { status: 202 });
+      }
+
+      if (url.startsWith("/api/offers")) {
+        return new Response(JSON.stringify(makeOffersResponse([initialOffer])), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    expect(await screen.findByText("Arla Sødmælk")).toBeInTheDocument();
+    expect(syncPostCalls).toBe(0);
+  });
 });
