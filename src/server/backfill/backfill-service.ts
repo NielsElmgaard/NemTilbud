@@ -572,12 +572,6 @@ export class BackfillService {
       const circularIsNonFood =
         circularIsNonFoodById.get(offer.circularId) ?? offer.isNonFood;
       const rawQuantity = parseRawQuantity(offer.rawQuantityJson);
-      const unitPrice = normalizeUnitPrice({
-        title: offer.title,
-        description: offer.description,
-        totalPrice: offer.totalPrice,
-        rawQuantity,
-      });
 
       const classification = effectiveClassifier.classify({
         title: offer.title,
@@ -609,6 +603,13 @@ export class BackfillService {
       }
       const resolvedIsNonFood =
         circularIsNonFood || isNonFoodCategory(resolvedCategoryId);
+      const unitPrice = normalizeUnitPrice({
+        title: offer.title,
+        description: offer.description,
+        totalPrice: offer.totalPrice,
+        rawQuantity,
+        isNonFood: resolvedIsNonFood,
+      });
       const aliasTargetProductId =
         classification.matchedExistingProduct &&
         aliasTargetIds.has(classification.productId)

@@ -560,4 +560,524 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     expect(reverseVisibleBody.groups).toHaveLength(1);
     expect(reverseVisibleBody.groups[0]?.categoryId).toBe("nonfood-og-diverse");
   });
+
+  it("prevents false-positive category regressions on compound words, tea, porter, mysli, baguette, smoothies, Nemt & Grønt glaze, and cosmetics brushes (#59)", async () => {
+    const body = await syncAndFetchOffers(
+      {
+        meny: [makeCircular("meny", "meny-w49")],
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        "365discount": [makeCircular("365discount", "365-w49")],
+        "rema-1000": [makeCircular("rema-1000", "rema-w49")],
+      },
+      {
+        "meny-w49": [
+          makeOffer({
+            externalId: "julefrokost",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "JULEFROKOST",
+            description: "Marinerede sild med karrysalat, stegt fiskefilet og ribbenssteg med rødkål.",
+            totalPrice: 159.95,
+          }),
+          makeOffer({
+            externalId: "limfjordsporter",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "LIMFJORDSPORTER",
+            description: "Mørk porter med noter af lakrids og chokolade.",
+            totalPrice: 25,
+          }),
+          makeOffer({
+            externalId: "pukka-te",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "PUKKA ØKOLOGISK TE",
+            description: "Urtete med noter af lakrids og pebermynte.",
+            totalPrice: 28,
+          }),
+        ],
+        "lidl-w49": [
+          makeOffer({
+            externalId: "crownfield-mysli",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CROWNFIELD Mysli",
+            description: "Sprød mysli med nødder og chokolade.",
+            totalPrice: 22,
+          }),
+          makeOffer({
+            externalId: "lupilu-smoothie",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "LUPILU Økologisk grøntsags- eller frugtsmoothie",
+            totalPrice: 8,
+          }),
+          makeOffer({
+            externalId: "cien-kosmetiksaet",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CIEN Kosmetiksæt",
+            description: "8 dele. 6 kosmetikbørster og -pensler og 2 svampe.",
+            totalPrice: 59,
+          }),
+        ],
+        "365-w49": [
+          makeOffer({
+            externalId: "irma-baguette",
+            circularExternalId: "365-w49",
+            chainExternalId: "365discount",
+            title: "Irma økologisk surdejsbaguette",
+            description: "Frost.",
+            totalPrice: 15,
+          }),
+        ],
+        "rema-w49": [
+          makeOffer({
+            externalId: "nemt-groent-balsamico",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Nemt & Grønt Balsamico glace",
+            totalPrice: 20,
+          }),
+          makeOffer({
+            externalId: "frilandsgris-skinkeculotte",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "REMA 1000 Frilandsgris Skinkeculotte med tomat & ramsløg eller nakkefilet",
+            totalPrice: 49,
+          }),
+        ],
+      },
+    );
+
+    const byExtId = new Map(
+      body.groups.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]).map((o) => [o.externalId, o]),
+    );
+
+    expect(byExtId.get("julefrokost")?.categoryId).toBe("paalaeg-og-koel");
+    expect(byExtId.get("limfjordsporter")?.categoryId).toBe("oel-vin-og-spiritus");
+    expect(byExtId.get("pukka-te")?.categoryId).toBe("kaffe-og-te");
+    expect(byExtId.get("crownfield-mysli")?.categoryId).toBe("morgenmad");
+    expect(byExtId.get("lupilu-smoothie")?.categoryId).toBe("drikkevarer");
+    expect(byExtId.get("cien-kosmetiksaet")?.categoryId).toBe("nonfood-og-diverse");
+    expect(byExtId.get("irma-baguette")?.categoryId).toBe("broed-og-bagvaerk");
+    expect(byExtId.get("nemt-groent-balsamico")?.categoryId).toBe("kolonial-og-konserves");
+    expect(byExtId.get("frilandsgris-skinkeculotte")?.categoryId).toBe("koed-og-fjerkrae");
+  });
+
+  it("classifies mixed-circular non-food items (candles, plants, gift wrap, calendars, tools, electronics, apparel, craft sets) into nonfood-og-diverse (#59)", async () => {
+    const body = await syncAndFetchOffers(
+      {
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        meny: [makeCircular("meny", "meny-w49")],
+        "rema-1000": [makeCircular("rema-1000", "rema-w49")],
+        "365discount": [makeCircular("365discount", "365-w49")],
+      },
+      {
+        "lidl-w49": [
+          makeOffer({
+            externalId: "crelando-paper",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CRELANDO Farvet papir eller karton",
+            totalPrice: 20,
+          }),
+          makeOffer({
+            externalId: "esmara-cardigan",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "ESMARA Grovstrikket cardigan",
+            totalPrice: 99,
+          }),
+          makeOffer({
+            externalId: "hyacinter-lidl",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "Hyacinter i kurv",
+            totalPrice: 25,
+          }),
+          makeOffer({
+            externalId: "julekaktus-lidl",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "Tofarvet julekaktus",
+            totalPrice: 25,
+          }),
+          makeOffer({
+            externalId: "3m-gaffatape",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "3M Gaffatape i neon",
+            totalPrice: 15,
+          }),
+          makeOffer({
+            externalId: "tronic-batterier",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "TRONIC Knapcellebatterier",
+            totalPrice: 20,
+          }),
+          makeOffer({
+            externalId: "philips-toaster",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "Philips Toaster",
+            totalPrice: 179,
+          }),
+        ],
+        "meny-w49": [
+          makeOffer({
+            externalId: "asp-stagelys",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "ASP-HOLMBLAD STAGELYS",
+            description: "Råhvid eller Grøn. 2,1x25,5 cm. Stk. pris 6,24.",
+            totalPrice: 24.95,
+          }),
+          makeOffer({
+            externalId: "gavebaand-meny",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "GAVEPAPIR, GAVEMÆRKER ELLER GAVEBÅND",
+            totalPrice: 30,
+          }),
+        ],
+        "rema-w49": [
+          makeOffer({
+            externalId: "laklys-vase",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Laklys, lysestager eller vase",
+            totalPrice: 29,
+          }),
+          makeOffer({
+            externalId: "kalender-2027",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Bog, spil eller 2027 kalender",
+            totalPrice: 49,
+          }),
+        ],
+        "365-w49": [
+          makeOffer({
+            externalId: "massagepistol-365",
+            circularExternalId: "365-w49",
+            chainExternalId: "365discount",
+            title: "Massagepistol",
+            totalPrice: 49,
+          }),
+          makeOffer({
+            externalId: "garnmarked-365",
+            circularExternalId: "365-w49",
+            chainExternalId: "365discount",
+            title: "Garnmarked",
+            totalPrice: 10,
+          }),
+        ],
+      },
+    );
+
+    const byExtId = new Map(
+      body.groups.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]).map((o) => [o.externalId, o]),
+    );
+
+    for (const id of [
+      "crelando-paper",
+      "esmara-cardigan",
+      "hyacinter-lidl",
+      "julekaktus-lidl",
+      "3m-gaffatape",
+      "tronic-batterier",
+      "philips-toaster",
+      "asp-stagelys",
+      "gavebaand-meny",
+      "laklys-vase",
+      "kalender-2027",
+      "massagepistol-365",
+      "garnmarked-365",
+    ]) {
+      expect(byExtId.get(id)?.categoryId, `expected ${id} to be nonfood-og-diverse`).toBe("nonfood-og-diverse");
+    }
+  });
+
+  it("classifies remaining wines, craft beers, spirits, household consumables, pet food, and personal care items out of kolonial-og-konserves (#59)", async () => {
+    const body = await syncAndFetchOffers(
+      {
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        meny: [makeCircular("meny", "meny-w49")],
+        "rema-1000": [makeCircular("rema-1000", "rema-w49")],
+        "365discount": [makeCircular("365discount", "365-w49")],
+      },
+      {
+        "lidl-w49": [
+          makeOffer({
+            externalId: "lugana-wine",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "Ca' del Lago Lugana",
+            description: "12,5 % alc. 75 cl.",
+            totalPrice: 69,
+          }),
+          makeOffer({
+            externalId: "chateauneuf-spaces",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "Chateauneuf du Pape",
+            totalPrice: 179,
+          }),
+          makeOffer({
+            externalId: "pistacielikoer",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "DELUXE Pistacielikør",
+            totalPrice: 65,
+          }),
+          makeOffer({
+            externalId: "hundefuldfoder",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "MAX'S WORLD Hundefuldfoder",
+            totalPrice: 7,
+          }),
+        ],
+        "meny-w49": [
+          makeOffer({
+            externalId: "grimbergen-1664",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "GRIMBERGEN ELLER 1664",
+            totalPrice: 69,
+          }),
+          makeOffer({
+            externalId: "leffe-hoegaarden",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "LEFFE ELLER HOEGAARDEN",
+            totalPrice: 27,
+          }),
+          makeOffer({
+            externalId: "tawny-port",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "PORTO VALDOURO 10 YEARS OLD PORT",
+            totalPrice: 99.95,
+          }),
+          makeOffer({
+            externalId: "middagsservietter",
+            circularExternalId: "meny-w49",
+            chainExternalId: "meny",
+            title: "ASP-HOLMBLAD MIDDAGSSERVIETTER",
+            totalPrice: 20,
+          }),
+        ],
+        "rema-w49": [
+          makeOffer({
+            externalId: "linieaquavit",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Norsk Linieaquavit",
+            totalPrice: 99,
+          }),
+          makeOffer({
+            externalId: "rema-batterier",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "REMA 1000 Batterier",
+            totalPrice: 20,
+          }),
+          makeOffer({
+            externalId: "libresse-tena",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Libresse hygiejnebind, trusseindlæg eller Tena discreet",
+            totalPrice: 30,
+          }),
+        ],
+        "365-w49": [
+          makeOffer({
+            externalId: "klorin-cillit",
+            circularExternalId: "365-w49",
+            chainExternalId: "365discount",
+            title: "Klorin eller Cillit Bang rengøringsmiddel",
+            totalPrice: 25,
+          }),
+          makeOffer({
+            externalId: "livol-vitaminer",
+            circularExternalId: "365-w49",
+            chainExternalId: "365discount",
+            title: "Livol vitaminer",
+            totalPrice: 79,
+          }),
+          makeOffer({
+            externalId: "neutral-pleje",
+            circularExternalId: "365-w49",
+            chainExternalId: "365discount",
+            title: "Neutral krops- eller hårpleje",
+            totalPrice: 20,
+          }),
+        ],
+      },
+    );
+
+    const byExtId = new Map(
+      body.groups.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]).map((o) => [o.externalId, o]),
+    );
+
+    for (const id of [
+      "lugana-wine",
+      "chateauneuf-spaces",
+      "pistacielikoer",
+      "grimbergen-1664",
+      "leffe-hoegaarden",
+      "tawny-port",
+      "linieaquavit",
+    ]) {
+      expect(byExtId.get(id)?.categoryId, `expected ${id} to be oel-vin-og-spiritus`).toBe("oel-vin-og-spiritus");
+    }
+
+    for (const id of [
+      "hundefuldfoder",
+      "middagsservietter",
+      "rema-batterier",
+      "klorin-cillit",
+    ]) {
+      expect(byExtId.get(id)?.categoryId, `expected ${id} to be husholdning`).toBe("husholdning");
+    }
+
+    for (const id of [
+      "libresse-tena",
+      "livol-vitaminer",
+      "neutral-pleje",
+    ]) {
+      expect(byExtId.get(id)?.categoryId, `expected ${id} to be personlig-pleje`).toBe("personlig-pleje");
+    }
+  });
+
+  it("classifies Danish produce, meat, fish, deli, bakery, candy/biscuit, dairy, frozen, beverage, coffee, and baby items out of kolonial-og-konserves (#59)", async () => {
+    const body = await syncAndFetchOffers(
+      {
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        netto: [makeCircular("netto", "netto-w49")],
+        meny: [makeCircular("meny", "meny-w49")],
+        "rema-1000": [makeCircular("rema-1000", "rema-w49")],
+        "365discount": [makeCircular("365discount", "365-w49")],
+      },
+      {
+        "lidl-w49": [
+          makeOffer({ externalId: "stilktomater", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "Stilktomater", totalPrice: 10 }),
+          makeOffer({ externalId: "kiwier", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "Kiwier", totalPrice: 15 }),
+          makeOffer({ externalId: "berberiandebryst", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "Berberiandebryst", totalPrice: 29 }),
+          makeOffer({ externalId: "torskefilet", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "HAVBLÅ Torskefilet", totalPrice: 29 }),
+          makeOffer({ externalId: "juleskum", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "CLOETTA Juleskum", totalPrice: 29 }),
+          makeOffer({ externalId: "gelatelli", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "GELATELLI Is i bæger", totalPrice: 35 }),
+          makeOffer({ externalId: "instantkaffe", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "BELLAROM Instantkaffe", totalPrice: 39 }),
+        ],
+        "netto-w49": [
+          makeOffer({ externalId: "laksestykke", circularExternalId: "netto-w49", chainExternalId: "netto", title: "Netto fersk laksestykke", totalPrice: 89 }),
+          makeOffer({ externalId: "flodekartofler", circularExternalId: "netto-w49", chainExternalId: "netto", title: "Peka flødekartofler", totalPrice: 20 }),
+          makeOffer({ externalId: "kanelsnurrer", circularExternalId: "netto-w49", chainExternalId: "netto", title: "Salling princip kardemomme- eller kanelsnurrer", totalPrice: 35 }),
+          makeOffer({ externalId: "rugkiks", circularExternalId: "netto-w49", chainExternalId: "netto", title: "Løgismose rugkiks", totalPrice: 30 }),
+          makeOffer({ externalId: "helbonner", circularExternalId: "netto-w49", chainExternalId: "netto", title: "Copenhagen Roaster helbønner", totalPrice: 99 }),
+        ],
+        "meny-w49": [
+          makeOffer({ externalId: "aspargeskartofler", circularExternalId: "meny-w49", chainExternalId: "meny", title: "OMHU DANSKE ASPARGESKARTOFLER ELLER BABYKARTOFLER", totalPrice: 15 }),
+          makeOffer({ externalId: "juleskinke", circularExternalId: "meny-w49", chainExternalId: "meny", title: "JULESKINKE", totalPrice: 44.95 }),
+          makeOffer({ externalId: "ribena", circularExternalId: "meny-w49", chainExternalId: "meny", title: "RIBENA", totalPrice: 25 }),
+        ],
+        "rema-w49": [
+          makeOffer({ externalId: "kalveculotte", circularExternalId: "rema-w49", chainExternalId: "rema-1000", title: "Kalveculotte", totalPrice: 69.95 }),
+          makeOffer({ externalId: "cremefine", circularExternalId: "rema-w49", chainExternalId: "rema-1000", title: "Cremefine Madlavning eller piskning", totalPrice: 9 }),
+          makeOffer({ externalId: "blue-keld", circularExternalId: "rema-w49", chainExternalId: "rema-1000", title: "Blue Keld", totalPrice: 10 }),
+        ],
+        "365-w49": [
+          makeOffer({ externalId: "semper-grod", circularExternalId: "365-w49", chainExternalId: "365discount", title: "Semper to go grød", totalPrice: 7.5 }),
+        ],
+      },
+    );
+
+    const byExtId = new Map(
+      body.groups.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]).map((o) => [o.externalId, o]),
+    );
+
+    expect(byExtId.get("stilktomater")?.categoryId).toBe("frugt-og-groent");
+    expect(byExtId.get("kiwier")?.categoryId).toBe("frugt-og-groent");
+    expect(byExtId.get("aspargeskartofler")?.categoryId).toBe("frugt-og-groent");
+    expect(byExtId.get("berberiandebryst")?.categoryId).toBe("koed-og-fjerkrae");
+    expect(byExtId.get("kalveculotte")?.categoryId).toBe("koed-og-fjerkrae");
+    expect(byExtId.get("torskefilet")?.categoryId).toBe("fisk-og-skaldyr");
+    expect(byExtId.get("laksestykke")?.categoryId).toBe("fisk-og-skaldyr");
+    expect(byExtId.get("flodekartofler")?.categoryId).toBe("paalaeg-og-koel");
+    expect(byExtId.get("juleskinke")?.categoryId).toBe("paalaeg-og-koel");
+    expect(byExtId.get("kanelsnurrer")?.categoryId).toBe("broed-og-bagvaerk");
+    expect(byExtId.get("juleskum")?.categoryId).toBe("slik-og-snacks");
+    expect(byExtId.get("rugkiks")?.categoryId).toBe("slik-og-snacks");
+    expect(byExtId.get("cremefine")?.categoryId).toBe("maelk-og-mejeri");
+    expect(byExtId.get("gelatelli")?.categoryId).toBe("frost");
+    expect(byExtId.get("ribena")?.categoryId).toBe("drikkevarer");
+    expect(byExtId.get("blue-keld")?.categoryId).toBe("drikkevarer");
+    expect(byExtId.get("instantkaffe")?.categoryId).toBe("kaffe-og-te");
+    expect(byExtId.get("helbonner")?.categoryId).toBe("kaffe-og-te");
+    expect(byExtId.get("semper-grod")?.categoryId).toBe("baby-og-smaaboern");
+  });
+
+  it("classifies remaining Danish compounds (jubilæumshvedemel, julesylte, blomsterhonning, æblejuice, rainforestbanan), specialty cheeses, To Øl, Corona, Corny, and Cien non-food (#59)", async () => {
+    const body = await syncAndFetchOffers(
+      {
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        netto: [makeCircular("netto", "netto-w49")],
+        meny: [makeCircular("meny", "meny-w49")],
+        "rema-1000": [makeCircular("rema-1000", "rema-w49")],
+        "365discount": [makeCircular("365discount", "365-w49")],
+      },
+      {
+        "lidl-w49": [
+          makeOffer({ externalId: "jubilaeumshvedemel", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "VALSEMØLLEN Jubilæumshvedemel", totalPrice: 12 }),
+          makeOffer({ externalId: "julesylte", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "STRYHN'S Julesylte", totalPrice: 24 }),
+          makeOffer({ externalId: "rainforestbanan", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "Rainforestbanan", totalPrice: 2 }),
+          makeOffer({ externalId: "cien-vaegt", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "CIEN Kropsanalysevægt", totalPrice: 99 }),
+          makeOffer({ externalId: "mozzarellakugler", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "MILBONA Mozzarellakugler", totalPrice: 25 }),
+          makeOffer({ externalId: "manukahonning", circularExternalId: "lidl-w49", chainExternalId: "lidl", title: "DELUXE Manukahonning", totalPrice: 129 }),
+        ],
+        "netto-w49": [
+          makeOffer({ externalId: "aeblejuice", circularExternalId: "netto-w49", chainExternalId: "netto", title: "ØGO økologisk æblejuice", totalPrice: 12 }),
+          makeOffer({ externalId: "to-oel-julesovs", circularExternalId: "netto-w49", chainExternalId: "netto", title: "To øl julesovs", description: "44 cl. + pant. Pr. liter 27,27", totalPrice: 12 }),
+          makeOffer({ externalId: "gouda-netto", circularExternalId: "netto-w49", chainExternalId: "netto", title: "La Campagna gouda", totalPrice: 30 }),
+        ],
+        "meny-w49": [
+          makeOffer({ externalId: "corona-meny", circularExternalId: "meny-w49", chainExternalId: "meny", title: "CORONA", totalPrice: 10 }),
+          makeOffer({ externalId: "burrata-meny", circularExternalId: "meny-w49", chainExternalId: "meny", title: "OMHU BURRATA", totalPrice: 20 }),
+          makeOffer({ externalId: "julelys-meny", circularExternalId: "meny-w49", chainExternalId: "meny", title: "SELVSLUKKENDE JULELYS", totalPrice: 19.95 }),
+        ],
+        "rema-w49": [
+          makeOffer({ externalId: "kanelsnegl-rema", circularExternalId: "rema-w49", chainExternalId: "rema-1000", title: "Kanelsnegl eller Wienerjulebolle", totalPrice: 20 }),
+          makeOffer({ externalId: "mikrotabs-rema", circularExternalId: "rema-w49", chainExternalId: "rema-1000", title: "REMA 1000 Mikrotabs maskinopvask", totalPrice: 20 }),
+        ],
+        "365-w49": [
+          makeOffer({ externalId: "corny-365", circularExternalId: "365-w49", chainExternalId: "365discount", title: "Corny Big müslibar", totalPrice: 7.5 }),
+          makeOffer({ externalId: "kiksemarked-365", circularExternalId: "365-w49", chainExternalId: "365discount", title: "Coop kiksemarked", totalPrice: 14 }),
+        ],
+      },
+    );
+
+    const byExtId = new Map(
+      body.groups.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]).map((o) => [o.externalId, o]),
+    );
+
+    expect(byExtId.get("jubilaeumshvedemel")?.categoryId).toBe("broed-og-bagvaerk");
+    expect(byExtId.get("kanelsnegl-rema")?.categoryId).toBe("broed-og-bagvaerk");
+    expect(byExtId.get("julesylte")?.categoryId).toBe("paalaeg-og-koel");
+    expect(byExtId.get("rainforestbanan")?.categoryId).toBe("frugt-og-groent");
+    expect(byExtId.get("aeblejuice")?.categoryId).toBe("drikkevarer");
+    expect(byExtId.get("to-oel-julesovs")?.categoryId).toBe("oel-vin-og-spiritus");
+    expect(byExtId.get("corona-meny")?.categoryId).toBe("oel-vin-og-spiritus");
+    expect(byExtId.get("mozzarellakugler")?.categoryId).toBe("ost");
+    expect(byExtId.get("gouda-netto")?.categoryId).toBe("ost");
+    expect(byExtId.get("burrata-meny")?.categoryId).toBe("ost");
+    expect(byExtId.get("manukahonning")?.categoryId).toBe("morgenmad");
+    expect(byExtId.get("corny-365")?.categoryId).toBe("morgenmad");
+    expect(byExtId.get("kiksemarked-365")?.categoryId).toBe("slik-og-snacks");
+    expect(byExtId.get("mikrotabs-rema")?.categoryId).toBe("husholdning");
+    expect(byExtId.get("cien-vaegt")?.categoryId).toBe("nonfood-og-diverse");
+    expect(byExtId.get("julelys-meny")?.categoryId).toBe("nonfood-og-diverse");
+  });
 });

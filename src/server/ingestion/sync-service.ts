@@ -417,12 +417,6 @@ export class SyncService {
 
             for (const offer of fetchedOffers) {
               const offerId = `${chain.id}:${circularId}:${offer.externalId}`;
-              const unitPrice = normalizeUnitPrice({
-                title: offer.title,
-                description: offer.description,
-                totalPrice: offer.totalPrice,
-                rawQuantity: offer.rawQuantity,
-              });
 
               const classification = classifier.classify({
                 title: offer.title,
@@ -439,6 +433,14 @@ export class SyncService {
               const resolvedCategoryId = circular.isNonFood
                 ? NONFOOD_CATEGORY_ID
                 : classification.categoryId;
+
+              const unitPrice = normalizeUnitPrice({
+                title: offer.title,
+                description: offer.description,
+                totalPrice: offer.totalPrice,
+                rawQuantity: offer.rawQuantity,
+                isNonFood: resolvedIsNonFood,
+              });
 
               if (!classification.matchedExistingProduct) {
                 const byKey = productsByNormalizedKey.get(
