@@ -502,8 +502,9 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
       name: /Lurpak Smør/i,
     });
     const altList = within(lurpakDialog).getByRole("list");
+    const remaRow = within(altList).getByText("REMA 1000").closest("li")!;
     await user.click(
-      within(altList).getByRole("button", { name: /tilføj.*indkøbsliste/i }),
+      within(remaRow).getByRole("button", { name: /^tilføj$/i }),
     );
     await user.click(within(lurpakDialog).getByRole("button", { name: "Luk" }));
 

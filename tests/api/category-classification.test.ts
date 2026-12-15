@@ -604,14 +604,14 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
               circularExternalId: "netto-nonfood-w49",
               chainExternalId: "netto",
               title: "Gevalia Kaffe",
-              totalPrice: 39,
+              totalPrice: 45,
             }),
             makeOffer({
               externalId: "nonfood-override-jar",
               circularExternalId: "netto-nonfood-w49",
               chainExternalId: "netto",
               title: "Semper Grød",
-              totalPrice: 29,
+              totalPrice: 35,
             }),
           ];
         }
@@ -732,7 +732,7 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
               circularExternalId: "netto-nonfood-w49",
               chainExternalId: "netto",
               title: "BKI Kaffe Classic Mellemristet",
-              totalPrice: 39,
+              totalPrice: 45,
             }),
           ];
         }

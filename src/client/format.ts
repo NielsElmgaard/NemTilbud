@@ -1,4 +1,4 @@
-import type { StandardUnit, WatchConditionType } from "../shared/types.js";
+import type { OfferDto, StandardUnit, WatchConditionType } from "../shared/types.js";
 
 const DANISH_TIME_ZONE = "Europe/Copenhagen";
 
@@ -140,4 +140,22 @@ export function getChainBadgeStyle(backgroundColor: string): {
   const luminance = getRelativeLuminance(backgroundColor);
   const color = luminance !== null && luminance > 0.36 ? "#111827" : "#ffffff";
   return { backgroundColor, color };
+}
+
+/** Sum Shopping List quantities across an Offer's id and any collapsed mergedOfferIds. */
+export function getOfferShoppingListQuantity(
+  offer: Pick<OfferDto, "id" | "mergedOfferIds">,
+  quantitiesByOfferId: ReadonlyMap<string, number> | undefined,
+): number {
+  if (!quantitiesByOfferId || quantitiesByOfferId.size === 0) {
+    return 0;
+  }
+  const ids = offer.mergedOfferIds?.length
+    ? new Set([offer.id, ...offer.mergedOfferIds])
+    : [offer.id];
+  let total = 0;
+  for (const id of ids) {
+    total += quantitiesByOfferId.get(id) ?? 0;
+  }
+  return total;
 }

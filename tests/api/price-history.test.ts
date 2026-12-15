@@ -893,4 +893,215 @@ describe("NemTilbud Ticket #4 Price History & Price Verdict HTTP API + SQLite se
 
     db.close();
   });
+
+  it("deduplicates same-Chain overlapping Offers in computeVerdictsForOffers and getProductHistory so duplicates neither inflate dataPointCount nor skew median", async () => {
+    const db = createDatabase(":memory:");
+    const feed = createMutableDataSource();
+    let now = new Date("2026-09-10T10:00:00.000Z");
+
+    const app = createApp({
+      db,
+      dataSource: feed.dataSource,
+      clock: () => now,
+    });
+
+    // Point 1 (Sep 2026): Netto Lurpak 200g @ 12 kr (60 kr/kg)
+    feed.setData(
+      {
+        netto: [
+          makeCircular(
+            "netto-2026-w37",
+            "netto",
+            "2026-09-08T00:00:00.000Z",
+            "2026-09-15T23:59:59.000Z",
+            "Uge 37",
+          ),
+        ],
+      },
+      {
+        "netto-2026-w37": [
+          makeWeightOffer({
+            externalId: "lurpak-netto-w37",
+            circularExternalId: "netto-2026-w37",
+            chainExternalId: "netto",
+            title: "Lurpak Smør",
+            totalPrice: 12,
+            grams: 200,
+            validFrom: "2026-09-08T00:00:00.000Z",
+            validTo: "2026-09-15T23:59:59.000Z",
+          }),
+        ],
+      },
+    );
+    await app.request("/api/sync", { method: "POST" });
+
+    // Week 2 (Nov 2026): REMA 1000 has 3 overlapping duplicates (2 in ugeavis, 1 in weekendavis) @ 10 kr / 200g = 50 kr/kg
+    // Without dedup: 1 + 3 = 4 points (>= 3) -> false verdict! With dedup: 1 + 1 = 2 points (< 3) -> insufficient_history.
+    now = new Date("2026-11-29T10:00:00.000Z");
+    feed.setData(
+      {
+        "rema-1000": [
+          makeCircular(
+            "rema-2026-w48",
+            "rema-1000",
+            "2026-11-24T00:00:00.000Z",
+            "2026-12-01T23:59:59.000Z",
+            "Uge 48",
+          ),
+          makeCircular(
+            "rema-2026-w48-weekend",
+            "rema-1000",
+            "2026-11-27T00:00:00.000Z",
+            "2026-12-02T23:59:59.000Z",
+            "Weekendavis 48",
+          ),
+        ],
+      },
+      {
+        "rema-2026-w48": [
+          makeWeightOffer({
+            externalId: "lurpak-rema-dup-1",
+            circularExternalId: "rema-2026-w48",
+            chainExternalId: "rema-1000",
+            title: "Lurpak Smør",
+            totalPrice: 10,
+            grams: 200,
+            validFrom: "2026-11-24T00:00:00.000Z",
+            validTo: "2026-12-01T23:59:59.000Z",
+          }),
+          {
+            ...makeWeightOffer({
+              externalId: "lurpak-rema-dup-2-img",
+              circularExternalId: "rema-2026-w48",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør",
+              totalPrice: 10,
+              grams: 200,
+              validFrom: "2026-11-24T00:00:00.000Z",
+              validTo: "2026-12-01T23:59:59.000Z",
+            }),
+            imageUrl: "https://example.com/lurpak-best.jpg",
+          },
+        ],
+        "rema-2026-w48-weekend": [
+          makeWeightOffer({
+            externalId: "lurpak-rema-dup-3-weekend",
+            circularExternalId: "rema-2026-w48-weekend",
+            chainExternalId: "rema-1000",
+            title: "Lurpak Smør",
+            totalPrice: 10,
+            grams: 200,
+            validFrom: "2026-11-27T00:00:00.000Z",
+            validTo: "2026-12-02T23:59:59.000Z",
+          }),
+        ],
+      },
+    );
+    await app.request("/api/sync", { method: "POST" });
+
+    let offersRes = await app.request("/api/offers");
+    expect(offersRes.status).toBe(200);
+    let offersBody = (await offersRes.json()) as {
+      groups: Array<{
+        productId: string;
+        priceVerdict: {
+          status: string;
+          dataPointCount: number;
+          medianUnitPrice: number | null;
+        };
+      }>;
+    };
+    expect(offersBody.groups[0]?.priceVerdict).toMatchObject({
+      status: "insufficient_history",
+      dataPointCount: 2,
+      medianUnitPrice: null,
+    });
+
+    const lurpakProductId = offersBody.groups[0]!.productId;
+    let historyRes = await app.request(
+      `/api/products/${encodeURIComponent(lurpakProductId)}/history`,
+    );
+    expect(historyRes.status).toBe(200);
+    let historyBody = (await historyRes.json()) as {
+      summary: { dataPointCount: number; hasSufficientHistory: boolean };
+      points: Array<{ circularLabel: string; unitPrice: number }>;
+    };
+    expect(historyBody.summary).toMatchObject({
+      dataPointCount: 2,
+      hasSufficientHistory: false,
+    });
+    expect(historyBody.points).toHaveLength(2);
+
+    // Add Lidl (70 kr/kg) + distinct REMA 250g variant (15 kr / 250g = 60 kr/kg) in same week
+    // Distinct points: [60 (Netto), 50 (REMA 200g deduplicated), 70 (Lidl), 60 (REMA 250g)] -> median = 60, count = 4
+    feed.setData(
+      {
+        lidl: [
+          makeCircular(
+            "lidl-2026-w48",
+            "lidl",
+            "2026-11-24T00:00:00.000Z",
+            "2026-12-01T23:59:59.000Z",
+            "Lidl Uge 48",
+          ),
+        ],
+        "rema-1000": [
+          makeCircular(
+            "rema-2026-w48-var",
+            "rema-1000",
+            "2026-11-24T00:00:00.000Z",
+            "2026-12-01T23:59:59.000Z",
+            "Uge 48 Variant",
+          ),
+        ],
+      },
+      {
+        "lidl-2026-w48": [
+          makeWeightOffer({
+            externalId: "lurpak-lidl-w48",
+            circularExternalId: "lidl-2026-w48",
+            chainExternalId: "lidl",
+            title: "Lurpak Smør",
+            totalPrice: 14,
+            grams: 200,
+            validFrom: "2026-11-24T00:00:00.000Z",
+            validTo: "2026-12-01T23:59:59.000Z",
+          }),
+        ],
+        "rema-2026-w48-var": [
+          makeWeightOffer({
+            externalId: "lurpak-rema-250g",
+            circularExternalId: "rema-2026-w48-var",
+            chainExternalId: "rema-1000",
+            title: "Lurpak Smør",
+            totalPrice: 15,
+            grams: 250,
+            validFrom: "2026-11-24T00:00:00.000Z",
+            validTo: "2026-12-01T23:59:59.000Z",
+          }),
+        ],
+      },
+    );
+    await app.request("/api/sync", { method: "POST" });
+
+    offersRes = await app.request("/api/offers");
+    offersBody = (await offersRes.json()) as typeof offersBody;
+    expect(offersBody.groups[0]?.priceVerdict).toMatchObject({
+      status: "great",
+      dataPointCount: 4,
+      medianUnitPrice: 60,
+    });
+
+    historyRes = await app.request(
+      `/api/products/${encodeURIComponent(lurpakProductId)}/history`,
+    );
+    historyBody = (await historyRes.json()) as typeof historyBody;
+    expect(historyBody.summary).toMatchObject({
+      dataPointCount: 4,
+      hasSufficientHistory: true,
+    });
+    expect(historyBody.points).toHaveLength(4);
+
+    db.close();
+  });
 });

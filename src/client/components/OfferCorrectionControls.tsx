@@ -9,6 +9,7 @@ export interface TargetProductOption {
 
 export interface OfferCorrectionControlsProps {
   group: ProductOfferGroupDto;
+  initialOfferId?: string;
   categories: readonly CategoryDto[];
   availableTargetProducts: readonly TargetProductOption[];
   isSubmitting: boolean;
@@ -30,6 +31,7 @@ export interface OfferCorrectionControlsProps {
 /** Lazily mounted Alias Rule correction form inside ProductDetailSheet. */
 export function OfferCorrectionControls({
   group,
+  initialOfferId,
   categories,
   availableTargetProducts,
   isSubmitting,
@@ -52,14 +54,19 @@ export function OfferCorrectionControls({
     [group.bestOffer, group.alternativeOffers],
   );
 
+  const resolvedInitialOffer =
+    allOffersInGroup.find((o) => o.id === initialOfferId) ?? group.bestOffer;
+
   const [categoryScope, setCategoryScope] = useState<"product" | "offer">(
     hasCanonicalProduct ? "product" : "offer",
   );
-  const [selectedOfferId, setSelectedOfferId] = useState(group.bestOffer.id);
+  const [selectedOfferId, setSelectedOfferId] = useState(
+    resolvedInitialOffer.id,
+  );
   const [selectedCategoryId, setSelectedCategoryId] = useState(() =>
     hasCanonicalProduct
       ? group.categoryId
-      : (group.bestOffer.categoryId ?? group.categoryId),
+      : (resolvedInitialOffer.categoryId ?? group.categoryId),
   );
   const [selectedTargetProductId, setSelectedTargetProductId] = useState(
     () => otherProducts[0]?.productId ?? "",

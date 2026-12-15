@@ -697,8 +697,9 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
 
     // Add alternative offer from inside detail sheet
     const altList = within(dialog).getByRole("list");
+    const nettoRow = within(altList).getByText("Netto").closest("li")!;
     await user.click(
-      within(altList).getByRole("button", { name: /tilføj til indkøbsliste/i }),
+      within(nettoRow).getByRole("button", { name: /^tilføj$/i }),
     );
     await waitFor(() => {
       expect(addedOfferIds).toContain("netto-lurpak");
@@ -1214,5 +1215,279 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     // Second Escape closes the sheet
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("renders a stable Alle tilbud list, switches focused Offer details and badges on row click without reordering, preserves per-row add with mergedOfferIds, and preselects focused offerId in Ret match", async () => {
+    const user = userEvent.setup();
+    const addedOfferIds: string[] = [];
+
+    const lurpakBest = makeOffer({
+      id: "rema-lurpak-200",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "LURPAK 200G UGEAVIS",
+      description: "Klassisk Lurpak smør 200 g",
+      imageUrl: "https://example.com/lurpak-200.jpg",
+      totalPrice: 12,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 60,
+      unitPriceMax: 60,
+      packSizeDisplay: "200 g",
+      minBuyQuantity: 1,
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      isNonFood: false,
+      isUpcoming: false,
+      priceVerdict: goodVerdict,
+      nextWeekWarning: null,
+    });
+
+    const lurpakAltSameChain = makeOffer({
+      id: "rema-lurpak-250",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "LURPAK STOR PAKKE 250G",
+      description: "Ekstra stor pakke i weekendavis",
+      imageUrl: "https://example.com/lurpak-250.jpg",
+      totalPrice: 16.25,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 65,
+      unitPriceMax: 65,
+      packSizeDisplay: "250 g",
+      minBuyQuantity: 2,
+      validFrom: "2026-12-03T00:00:00.000Z",
+      validTo: "2026-12-06T22:59:59.000Z",
+      isNonFood: true,
+      isUpcoming: true,
+      priceVerdict: highVerdict,
+      nextWeekWarning: productWarning,
+    });
+
+    const lurpakAltNetto = makeOffer({
+      id: "netto-lurpak-200",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "LURPAK NETTO",
+      description: "Netto tilbud",
+      imageUrl: "https://example.com/lurpak-netto.jpg",
+      totalPrice: 14,
+      productId: "prod:lurpak-smoer",
+      productName: "Lurpak Smør",
+      unitPriceMin: 70,
+      unitPriceMax: 70,
+      packSizeDisplay: "200 g",
+      mergedOfferIds: ["netto-lurpak-dup"],
+    });
+
+    const groups: ProductOfferGroupDto[] = [
+      {
+        productId: "prod:lurpak-smoer",
+        productName: "Lurpak Smør",
+        brand: "Lurpak",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        categorySortOrder: 7,
+        bestOffer: lurpakBest,
+        alternativeOffers: [lurpakAltSameChain, lurpakAltNetto],
+        offerCount: 3,
+        chainCount: 2,
+        priceVerdict: goodVerdict,
+        nextWeekWarning: null,
+      },
+    ];
+
+    let shoppingEntries: ShoppingListEntryDto[] = [
+      {
+        id: 10,
+        kind: "offer",
+        label: "Lurpak Smør",
+        quantity: 1,
+        checked: false,
+        selectedOfferId: "netto-lurpak-dup",
+        productId: "prod:lurpak-smoer",
+        productName: "Lurpak Smør",
+        brand: "Lurpak",
+        categoryId: "smoer-og-blandingsprodukter",
+        categoryName: "Smør & blandingsprodukter",
+        selectedOffer: lurpakAltNetto,
+        nextWeekWarning: null,
+        createdAt: "2026-11-30T10:00:00.000Z",
+        updatedAt: "2026-11-30T10:00:00.000Z",
+      },
+    ];
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === "string" ? input : input.toString();
+      const url = new URL(rawUrl, "http://localhost");
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+      if (url.pathname === "/api/chains") return jsonResponse({ chains: chainsFixture });
+      if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+      if (url.pathname === "/api/settings") return jsonResponse(settingsFixture);
+      if (url.pathname === "/api/products") {
+        return jsonResponse({
+          products: [
+            {
+              id: "prod:lurpak-smoer",
+              name: "Lurpak Smør",
+              brand: "Lurpak",
+              categoryId: "smoer-og-blandingsprodukter",
+              categoryName: "Smør & blandingsprodukter",
+              standardUnit: "kg",
+            },
+            {
+              id: "prod:oatly",
+              name: "Oatly iKaffe",
+              brand: "Oatly",
+              categoryId: "kaffe-og-te",
+              categoryName: "Kaffe & te",
+              standardUnit: "kg",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: 1,
+            totalOffers: 3,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "GET") {
+        return jsonResponse({
+          entries: shoppingEntries,
+          summary: {
+            totalEntries: shoppingEntries.length,
+            uncheckedEntries: shoppingEntries.length,
+            checkedEntries: 0,
+            offerEntries: shoppingEntries.length,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          selectedOfferId: string;
+        };
+        addedOfferIds.push(body.selectedOfferId);
+        const created: ShoppingListEntryDto = {
+          id: 11 + addedOfferIds.length,
+          kind: "offer",
+          label: "Lurpak Smør",
+          quantity: 1,
+          checked: false,
+          selectedOfferId: body.selectedOfferId,
+          productId: "prod:lurpak-smoer",
+          productName: "Lurpak Smør",
+          brand: "Lurpak",
+          categoryId: "smoer-og-blandingsprodukter",
+          categoryName: "Smør & blandingsprodukter",
+          selectedOffer: lurpakAltSameChain,
+          nextWeekWarning: null,
+          createdAt: "2026-11-30T10:05:00.000Z",
+          updatedAt: "2026-11-30T10:05:00.000Z",
+        };
+        shoppingEntries = [...shoppingEntries, created];
+        return jsonResponse(created, 201);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    render(<App fetchImpl={stubFetch} />);
+
+    const lurpakCard = (
+      await screen.findByRole("heading", { name: "Lurpak Smør" })
+    ).closest("article")!;
+    await user.click(lurpakCard);
+
+    const dialog = await screen.findByRole("dialog", { name: /Lurpak Smør/i });
+
+    // Top section starts focused on bestOffer (REMA 200 g)
+    expect(within(dialog).getByText("LURPAK 200G UGEAVIS")).toBeInTheDocument();
+    expect(within(dialog).getByText("Klassisk Lurpak smør 200 g")).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "LURPAK 200G UGEAVIS" })).toHaveAttribute(
+      "src",
+      "https://example.com/lurpak-200.jpg",
+    );
+
+    // Stable list below shows all 3 offers with Billigst marker and aria-pressed on focused row
+    expect(within(dialog).getByRole("heading", { name: "Alle tilbud (3)" })).toBeInTheDocument();
+    const offersList = within(dialog).getByRole("list");
+    const listItems = within(offersList).getAllByRole("listitem");
+    expect(listItems).toHaveLength(3);
+
+    expect(within(listItems[0]!).getByText("Billigst")).toBeInTheDocument();
+    expect(within(listItems[0]!).getByRole("button", { pressed: true })).toBeInTheDocument();
+    expect(within(listItems[1]!).getByRole("button", { pressed: false })).toBeInTheDocument();
+    expect(within(listItems[2]!).getByRole("button", { pressed: false })).toBeInTheDocument();
+
+    // Netto row reflects quantity 1 from collapsed mergedOfferIds ("netto-lurpak-dup")
+    expect(
+      within(listItems[2]!).getByRole("button", { name: /på liste \(1\) · \+1/i }),
+    ).toBeInTheDocument();
+
+    // Clicking per-row add button on Netto adds netto-lurpak-200 WITHOUT changing focused top offer
+    await user.click(
+      within(listItems[2]!).getByRole("button", { name: /på liste \(1\) · \+1/i }),
+    );
+    await waitFor(() => {
+      expect(addedOfferIds).toContain("netto-lurpak-200");
+    });
+    expect(within(dialog).getByText("LURPAK 200G UGEAVIS")).toBeInTheDocument();
+    expect(within(listItems[0]!).getByRole("button", { pressed: true })).toBeInTheDocument();
+
+    // Clicking row 2 (REMA 250g) switches focused top section without reordering list
+    await user.click(within(listItems[1]!).getByRole("button", { pressed: false }));
+
+    expect(within(dialog).getByText("LURPAK STOR PAKKE 250G")).toBeInTheDocument();
+    expect(within(dialog).getByText("Ekstra stor pakke i weekendavis")).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "LURPAK STOR PAKKE 250G" })).toHaveAttribute(
+      "src",
+      "https://example.com/lurpak-250.jpg",
+    );
+    expect(within(dialog).getByText("Nonfood")).toBeInTheDocument();
+    expect(within(dialog).getByText("Kommende")).toBeInTheDocument();
+    const topOfferSection = dialog.querySelector<HTMLElement>(
+      ".detail-sheet-best-offer",
+    )!;
+    expect(within(topOfferSection).getByText("REMA 1000")).toBeInTheDocument();
+    expect(within(topOfferSection).getByText("250 g")).toBeInTheDocument();
+    expect(within(topOfferSection).getByText("Min. 2 stk.")).toBeInTheDocument();
+    expect(within(topOfferSection).getByText("3. dec. – 6. dec.")).toBeInTheDocument();
+    expect(within(topOfferSection).getByText("16,25 kr.")).toBeInTheDocument();
+    expect(within(topOfferSection).getByText("65,00 kr/kg")).toBeInTheDocument();
+    expect(within(topOfferSection).getByText(/Over median/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Samme vare kommer billigere:/i)).toBeInTheDocument();
+
+    const updatedItems = within(within(dialog).getByRole("list")).getAllByRole("listitem");
+    expect(updatedItems.map((li) => li.textContent)).toHaveLength(3);
+    expect(within(updatedItems[0]!).getByRole("button", { pressed: false })).toBeInTheDocument();
+    expect(within(updatedItems[1]!).getByRole("button", { pressed: true })).toBeInTheDocument();
+
+    // Primary button adds the currently focused offer (rema-lurpak-250)
+    await user.click(
+      within(dialog).getByRole("button", { name: /^tilføj til indkøbsliste$/i }),
+    );
+    await waitFor(() => {
+      expect(addedOfferIds).toContain("rema-lurpak-250");
+    });
+
+    // Opening Ret match preselects the currently focused offerId (rema-lurpak-250)
+    await user.click(within(dialog).getByRole("button", { name: /flere handlinger/i }));
+    await user.click(within(dialog).getByRole("menuitem", { name: "Ret match" }));
+
+    const moveSelect = await within(dialog).findByLabelText("Tilbud der flyttes");
+    expect(moveSelect).toHaveValue("rema-lurpak-250");
   });
 });

@@ -724,7 +724,7 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
             circularExternalId: "lidl-w49",
             chainExternalId: "lidl",
             title: "CRIVIT Skistrømper",
-            totalPrice: 30,
+            totalPrice: 35,
           }),
           makeOffer({
             externalId: "chef-select-hyphen",
@@ -738,7 +738,7 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
             circularExternalId: "lidl-w49",
             chainExternalId: "lidl",
             title: "CHEF SELECT Chili-cheese-nuggets, goudaringe eller mozzarellasticks",
-            totalPrice: 18,
+            totalPrice: 20,
           }),
         ],
       },
