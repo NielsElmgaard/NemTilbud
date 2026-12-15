@@ -73,3 +73,28 @@ Gå til **GitHub Repository -> Settings -> Secrets and variables -> Actions -> N
 - Når deployet er færdigt, udskrives din `https://nemtilbud.<subdomæne>.workers.dev`-URL i job-loggen:
   - `GET /api/health` skal returnere `{"ok":true}`.
   - Åbn forsiden i browser/mobil og log ind med din `APP_PASSWORD`.
+
+## 6. (Valgfri) Migrér eksisterende lokal database til D1
+
+Hvis du allerede har en lokal SQLite-database (`data/nemtilbud.db`) med prishistorik (**Circulars** og **Offers**), **Products**, **Shopping List**, **Watches**, **Watch Matches**, **Alias Rules** og indstillinger, kan du eksportere den til D1-kompatibel SQL og importere den én gang i Cloudflare D1:
+
+1. Sørg for at D1-skemaet allerede er oprettet (via `npx wrangler@4 d1 migrations apply nemtilbud --remote` eller første deploy).
+2. Eksportér den lokale SQLite-database (bruger `DATABASE_PATH` eller `data/nemtilbud.db` som standard; angiv evt. `--db <sti>`):
+
+```bash
+npm run db:export-d1 -- --out nemtilbud-d1-export.sql
+```
+
+3. Kør eksportfilen mod remote D1 via Wrangler:
+
+```bash
+npx wrangler@4 d1 execute nemtilbud --remote --file=nemtilbud-d1-export.sql
+```
+
+4. Slet den midlertidige eksportfil lokalt bagefter, så den ikke bliver committet:
+
+```bash
+rm nemtilbud-d1-export.sql
+```
+
+> Eksporten rydder eksisterende rækker i korrekt foreign-key-rækkefølge og genindsætter alle data uden `PRAGMA`, transaktions-wrappers eller `sqlite_sequence`-ændringer, så kommandoen kan køres sikkert mod en allerede initialiseret D1-database.
