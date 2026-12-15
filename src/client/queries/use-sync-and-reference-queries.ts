@@ -25,7 +25,7 @@ const EMPTY_CHAINS: ChainDto[] = [];
 const EMPTY_CATEGORIES: CategoryDto[] = [];
 
 /** Query sync status across all configured Chains. */
-export function useSyncStatusQuery(fetcher: typeof fetch) {
+export function useSyncStatusQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: syncStatusQueryKey(),
     queryFn: ({ signal }) =>
@@ -35,11 +35,12 @@ export function useSyncStatusQuery(fetcher: typeof fetch) {
         { signal },
         "Kunne ikke hente synkroniseringsstatus",
       ),
+    enabled,
   });
 }
 
 /** Query all available grocery Chains. */
-export function useChainsQuery(fetcher: typeof fetch) {
+export function useChainsQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: chainsQueryKey(),
     queryFn: async ({ signal }) => {
@@ -52,11 +53,12 @@ export function useChainsQuery(fetcher: typeof fetch) {
       );
       return body.chains ?? EMPTY_CHAINS;
     },
+    enabled,
   });
 }
 
 /** Query all normalized grocery Categories. */
-export function useCategoriesQuery(fetcher: typeof fetch) {
+export function useCategoriesQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: categoriesQueryKey(),
     queryFn: async ({ signal }) => {
@@ -69,11 +71,12 @@ export function useCategoriesQuery(fetcher: typeof fetch) {
       );
       return body.categories ?? EMPTY_CATEGORIES;
     },
+    enabled,
   });
 }
 
 /** Query persisted user settings. */
-export function useSettingsQuery(fetcher: typeof fetch) {
+export function useSettingsQuery(fetcher: typeof fetch, enabled = true) {
   return useQuery({
     queryKey: settingsQueryKey(),
     queryFn: ({ signal }) =>
@@ -84,6 +87,7 @@ export function useSettingsQuery(fetcher: typeof fetch) {
         null,
         "Kunne ikke hente indstillinger",
       ),
+    enabled,
   });
 }
 

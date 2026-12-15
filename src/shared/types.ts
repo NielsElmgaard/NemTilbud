@@ -598,6 +598,11 @@ export interface TripPlanOptionDto {
   uncoveredEntries: TripPlanUncoveredEntryDto[];
 }
 
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  authEnabled: boolean;
+}
+
 export interface OptimizeTripPlanResponse {
   status: TripPlanStatus;
   priorityMode: TripPlanPriorityMode;
