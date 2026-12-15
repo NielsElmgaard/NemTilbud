@@ -1,0 +1,1520 @@
+import { asc, eq } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import type { StandardUnit } from "../../shared/types.js";
+import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
+import {
+  AliasRulesService,
+  normalizeAliasTitle,
+  type PersistedAliasRuleRecord,
+} from "../alias-rules/alias-rules-service.js";
+import { type AppDatabase, batchInChunks } from "../db/database.js";
+import {
+  aliasRules,
+  categories,
+  circulars,
+  offers,
+  products,
+  shoppingListEntries,
+  watches,
+} from "../db/schema.js";
+import type { Clock, ExternalQuantity } from "../ingestion/circular-data-source.js";
+import {
+  DeterministicOfferClassifier,
+  type ExistingProductCandidate,
+  FALLBACK_FOOD_CATEGORY_ID,
+  isNonFoodCategory,
+  NONFOOD_CATEGORY_ID,
+  type OfferClassificationResult,
+  type OfferClassifier,
+} from "../matching/offer-classifier.js";
+import { normalizeUnitPrice } from "../normalization/unit-price.js";
+
+const DEFAULT_MAX_EXAMPLES = 25;
+const WIDE_UNIT_PRICE_RATIO_THRESHOLD = 2.5;
+const NEAR_DUPLICATE_JACCARD_THRESHOLD = 0.5;
+
+export interface BackfillRunOptions {
+  dryRun?: boolean;
+  maxExamples?: number;
+}
+
+export interface BackfillUnitPriceSnapshot {
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: StandardUnit | null;
+  minBuyQuantity: number;
+  packSizeDisplay: string | null;
+}
+
+export interface BackfillUnitPriceChangeExample {
+  offerId: string;
+  title: string;
+  chainId: string;
+  totalPrice: number;
+  before: BackfillUnitPriceSnapshot;
+  after: BackfillUnitPriceSnapshot;
+}
+
+export interface BackfillCategoryChangeExample {
+  offerId: string;
+  title: string;
+  chainId: string;
+  beforeCategoryId: string | null;
+  afterCategoryId: string;
+}
+
+export interface BackfillProductMergeExample {
+  survivingProductId: string;
+  survivingProductName: string;
+  survivingNormalizedKey: string;
+  absorbedProducts: Array<{
+    productId: string;
+    productName: string;
+    movedOfferCount: number;
+  }>;
+}
+
+export interface BackfillProductSplitExample {
+  sourceProductId: string;
+  sourceProductName: string;
+  resultingProducts: Array<{
+    productId: string;
+    productName: string;
+    normalizedKey: string;
+    offerCount: number;
+    sampleOfferTitles: string[];
+  }>;
+}
+
+export interface BackfillWideUnitPriceAnomaly {
+  offerId: string;
+  title: string;
+  chainId: string;
+  unitPriceMin: number;
+  unitPriceMax: number;
+  ratio: number;
+  standardUnit: StandardUnit;
+  packSizeDisplay: string | null;
+}
+
+export interface BackfillMissingUnitPriceAnomaly {
+  offerId: string;
+  title: string;
+  chainId: string;
+  totalPrice: number;
+  description: string | null;
+}
+
+export interface BackfillFallbackCategoryAnomaly {
+  offerId: string;
+  title: string;
+  chainId: string;
+}
+
+export interface BackfillNearDuplicateAnomaly {
+  categoryId: string;
+  similarity: number;
+  productA: { id: string; name: string; brand: string | null; normalizedKey: string };
+  productB: { id: string; name: string; brand: string | null; normalizedKey: string };
+}
+
+export interface BackfillAuditSummary {
+  dryRun: boolean;
+  executedAt: string;
+  totalOffersScanned: number;
+  totalProductsBefore: number;
+  totalProductsAfter: number;
+  offersUpdatedCount: number;
+  unitPriceChangesCount: number;
+  categoryChangesCount: number;
+  productReassignmentsCount: number;
+  productsCreatedCount: number;
+  productsUpdatedCount: number;
+  productsMergedCount: number;
+  productsSplitCount: number;
+  orphanedProductsDeletedCount: number;
+  shoppingListEntriesUpdatedCount: number;
+  watchesUpdatedCount: number;
+  aliasRulesUpdatedCount: number;
+  hasChanges: boolean;
+}
+
+export interface BackfillAuditReport {
+  summary: BackfillAuditSummary;
+  unitPriceChanges: BackfillUnitPriceChangeExample[];
+  categoryChanges: BackfillCategoryChangeExample[];
+  productMerges: BackfillProductMergeExample[];
+  productSplits: BackfillProductSplitExample[];
+  anomalies: {
+    wideUnitPriceRangesCount: number;
+    wideUnitPriceRanges: BackfillWideUnitPriceAnomaly[];
+    missingUnitPricesCount: number;
+    missingUnitPrices: BackfillMissingUnitPriceAnomaly[];
+    fallbackCategoryOffersCount: number;
+    fallbackCategoryOffers: BackfillFallbackCategoryAnomaly[];
+    potentialNearDuplicateProductsCount: number;
+    potentialNearDuplicateProducts: BackfillNearDuplicateAnomaly[];
+  };
+}
+
+interface ExistingProductRow {
+  id: string;
+  name: string;
+  normalizedKey: string;
+  brand: string | null;
+  categoryId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface OfferRow {
+  id: string;
+  chainId: string;
+  circularId: string;
+  title: string;
+  description: string | null;
+  totalPrice: number;
+  isNonFood: boolean;
+  productId: string | null;
+  categoryId: string | null;
+  brand: string | null;
+  unitPriceMin: number | null;
+  unitPriceMax: number | null;
+  standardUnit: string | null;
+  minBuyQuantity: number;
+  packSizeDisplay: string | null;
+  rawQuantityJson: string | null;
+  firstSyncedAt: string;
+}
+
+interface ComputedOfferPlan {
+  offer: OfferRow;
+  circularIsNonFood: boolean;
+  unitPrice: BackfillUnitPriceSnapshot;
+  classification: OfferClassificationResult;
+  resolvedCategoryId: string;
+  resolvedIsNonFood: boolean;
+  resolvedBrand: string | null;
+  aliasTargetProductId: string | null;
+}
+
+interface ProductCluster {
+  normalizedKey: string;
+  offers: ComputedOfferPlan[];
+  survivingProductId: string;
+  isNewProduct: boolean;
+  targetName: string;
+  targetBrand: string | null;
+  targetCategoryId: string;
+}
+
+function parseRawQuantity(raw: string | null): ExternalQuantity | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as ExternalQuantity;
+  } catch {
+    return null;
+  }
+}
+
+function numbersEqual(a: number | null, b: number | null): boolean {
+  if (a === null && b === null) {
+    return true;
+  }
+  if (a === null || b === null) {
+    return false;
+  }
+  return Math.abs(a - b) < 1e-9;
+}
+
+function unitPricesEqual(
+  a: BackfillUnitPriceSnapshot,
+  b: BackfillUnitPriceSnapshot,
+): boolean {
+  return (
+    numbersEqual(a.unitPriceMin, b.unitPriceMin) &&
+    numbersEqual(a.unitPriceMax, b.unitPriceMax) &&
+    a.standardUnit === b.standardUnit &&
+    a.minBuyQuantity === b.minBuyQuantity &&
+    a.packSizeDisplay === b.packSizeDisplay
+  );
+}
+
+function tokenizeNormalizedKey(normalizedKey: string): string[] {
+  return normalizedKey
+    .split("-")
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+}
+
+function jaccardSimilarity(tokensA: readonly string[], tokensB: readonly string[]): number {
+  if (tokensA.length === 0 || tokensB.length === 0) {
+    return 0;
+  }
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+  let intersection = 0;
+  for (const token of setA) {
+    if (setB.has(token)) {
+      intersection += 1;
+    }
+  }
+  const union = new Set([...setA, ...setB]).size;
+  return union > 0 ? intersection / union : 0;
+}
+
+function pickMajority<T extends string>(values: readonly T[], fallback: T): T {
+  if (values.length === 0) {
+    return fallback;
+  }
+  const counts = new Map<T, number>();
+  for (const val of values) {
+    counts.set(val, (counts.get(val) ?? 0) + 1);
+  }
+  let best = values[0]!;
+  let bestCount = counts.get(best) ?? 0;
+  for (const [val, count] of counts.entries()) {
+    if (count > bestCount || (count === bestCount && val < best)) {
+      best = val;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/**
+ * Re-normalizes and re-classifies all persisted Offers and Products offline
+ * using stored raw snapshots and Alias Rules, reconciling merges/splits and
+ * foreign keys cleanly on both local SQLite and Cloudflare D1.
+ */
+export class BackfillService {
+  private readonly db: AppDatabase;
+  private readonly clock: Clock;
+  private readonly baseClassifier: OfferClassifier;
+  private readonly aliasRulesService: AliasRulesService;
+
+  constructor(options: {
+    db: AppDatabase;
+    clock?: Clock;
+    classifier?: OfferClassifier;
+  }) {
+    this.db = options.db;
+    this.clock = options.clock ?? (() => new Date());
+    this.baseClassifier =
+      options.classifier ?? new DeterministicOfferClassifier();
+    this.aliasRulesService = new AliasRulesService({
+      db: options.db,
+      clock: this.clock,
+    });
+  }
+
+  async run(options: BackfillRunOptions = {}): Promise<BackfillAuditReport> {
+    const dryRun = options.dryRun ?? true;
+    const maxExamples = options.maxExamples ?? DEFAULT_MAX_EXAMPLES;
+    const nowIso = this.clock().toISOString();
+
+    const [
+      allCategories,
+      allCircularRows,
+      existingProductRows,
+      allOfferRows,
+      persistedAliasRules,
+      existingShoppingListRows,
+      existingWatchRows,
+      existingAliasRuleRows,
+    ] = await Promise.all([
+      this.db.db
+        .select({ id: categories.id, name: categories.name })
+        .from(categories)
+        .orderBy(asc(categories.sortOrder))
+        .all(),
+      this.db.db
+        .select({ id: circulars.id, isNonFood: circulars.isNonFood })
+        .from(circulars)
+        .all(),
+      this.db.db
+        .select()
+        .from(products)
+        .orderBy(asc(products.createdAt), asc(products.id))
+        .all(),
+      this.db.db
+        .select({
+          id: offers.id,
+          chainId: offers.chainId,
+          circularId: offers.circularId,
+          title: offers.title,
+          description: offers.description,
+          totalPrice: offers.totalPrice,
+          isNonFood: offers.isNonFood,
+          productId: offers.productId,
+          categoryId: offers.categoryId,
+          brand: offers.brand,
+          unitPriceMin: offers.unitPriceMin,
+          unitPriceMax: offers.unitPriceMax,
+          standardUnit: offers.standardUnit,
+          minBuyQuantity: offers.minBuyQuantity,
+          packSizeDisplay: offers.packSizeDisplay,
+          rawQuantityJson: offers.rawQuantityJson,
+          firstSyncedAt: offers.firstSyncedAt,
+        })
+        .from(offers)
+        .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
+        .all(),
+      this.aliasRulesService.getPersistedRules(),
+      this.db.db
+        .select({
+          id: shoppingListEntries.id,
+          selectedOfferId: shoppingListEntries.selectedOfferId,
+          productId: shoppingListEntries.productId,
+          categoryId: shoppingListEntries.categoryId,
+        })
+        .from(shoppingListEntries)
+        .orderBy(asc(shoppingListEntries.id))
+        .all(),
+      this.db.db
+        .select({
+          id: watches.id,
+          targetProductId: watches.targetProductId,
+        })
+        .from(watches)
+        .orderBy(asc(watches.id))
+        .all(),
+      this.db.db
+        .select({
+          id: aliasRules.id,
+          ruleType: aliasRules.ruleType,
+          matchScope: aliasRules.matchScope,
+          matchKey: aliasRules.matchKey,
+          targetProductId: aliasRules.targetProductId,
+          targetCategoryId: aliasRules.targetCategoryId,
+        })
+        .from(aliasRules)
+        .orderBy(asc(aliasRules.id))
+        .all(),
+    ]);
+
+    const circularIsNonFoodById = new Map(
+      allCircularRows.map((c) => [c.id, c.isNonFood]),
+    );
+    const existingProductsById = new Map<string, ExistingProductRow>(
+      existingProductRows.map((p) => [p.id, p]),
+    );
+    const existingProductsByNormalizedKey = new Map<string, ExistingProductRow>(
+      existingProductRows.map((p) => [p.normalizedKey, p]),
+    );
+
+    // Pass 1: Run deterministic base classifier fresh (isolated from stale DB products)
+    // so we know each offer's uncorrupted deterministic normalizedKey/category/brand
+    // and can supply up-to-date metadata for AliasRule target products.
+    const pass1Products: ExistingProductCandidate[] = [];
+    const pass1ByOfferId = new Map<string, OfferClassificationResult>();
+    const pass1ByOldProductId = new Map<string, OfferClassificationResult[]>();
+
+    for (const offer of allOfferRows) {
+      const circularIsNonFood =
+        circularIsNonFoodById.get(offer.circularId) ?? offer.isNonFood;
+      const result = this.baseClassifier.classify({
+        title: offer.title,
+        description: offer.description,
+        isNonFood: circularIsNonFood,
+        chainId: offer.chainId,
+        existingProducts: pass1Products,
+        categories: allCategories,
+      });
+
+      const resolvedCategoryId = circularIsNonFood
+        ? NONFOOD_CATEGORY_ID
+        : result.categoryId;
+
+      if (!result.matchedExistingProduct) {
+        pass1Products.push({
+          id: result.productId,
+          name: result.productName,
+          normalizedKey: result.normalizedKey,
+          brand: result.brand,
+          categoryId: resolvedCategoryId,
+        });
+      } else if (circularIsNonFood) {
+        const matched = pass1Products.find((p) => p.id === result.productId);
+        if (matched && matched.categoryId !== NONFOOD_CATEGORY_ID) {
+          matched.categoryId = NONFOOD_CATEGORY_ID;
+        }
+      }
+
+      pass1ByOfferId.set(offer.id, {
+        ...result,
+        categoryId: resolvedCategoryId,
+      });
+
+      if (offer.productId) {
+        const list = pass1ByOldProductId.get(offer.productId) ?? [];
+        list.push({ ...result, categoryId: resolvedCategoryId });
+        pass1ByOldProductId.set(offer.productId, list);
+      }
+    }
+
+    const aliasTargetIds = new Set<string>(
+      persistedAliasRules
+        .map((r) => r.targetProductId)
+        .filter((id): id is string => id !== null),
+    );
+    const aliasTargetCandidates: ExistingProductCandidate[] = [];
+    for (const targetId of aliasTargetIds) {
+      const existing = existingProductsById.get(targetId);
+      if (!existing) {
+        continue;
+      }
+      const pass1Results = pass1ByOldProductId.get(targetId) ?? [];
+      if (pass1Results.length === 0) {
+        aliasTargetCandidates.push({
+          id: existing.id,
+          name: existing.name,
+          normalizedKey: existing.normalizedKey,
+          brand: existing.brand,
+          categoryId: existing.categoryId,
+        });
+      } else {
+        const chosenKey =
+          pass1Results.find((r) => r.normalizedKey === existing.normalizedKey)
+            ?.normalizedKey ??
+          pickMajority(
+            pass1Results.map((r) => r.normalizedKey),
+            pass1Results[0]!.normalizedKey,
+          );
+        const matchingResults = pass1Results.filter(
+          (r) => r.normalizedKey === chosenKey,
+        );
+        const anyNonFood = matchingResults.some((r) =>
+          isNonFoodCategory(r.categoryId),
+        );
+        const chosenCategory = anyNonFood
+          ? NONFOOD_CATEGORY_ID
+          : pickMajority(
+              matchingResults.map((r) => r.categoryId),
+              matchingResults[0]!.categoryId,
+            );
+        const chosenBrand =
+          matchingResults.find((r) => r.brand !== null)?.brand ?? null;
+        aliasTargetCandidates.push({
+          id: existing.id,
+          name: existing.name,
+          normalizedKey: chosenKey,
+          brand: chosenBrand,
+          categoryId: chosenCategory,
+        });
+      }
+    }
+
+    // Pass 2: Classify using AliasRuleOfferClassifier backed by an isolated
+    // fresh-products-only base classifier, so Alias Rules execute with full
+    // precedence without stale DB products polluting deterministic matching.
+    const pass2FreshProducts: ExistingProductCandidate[] = [];
+    const freshOnlyBaseClassifier: OfferClassifier = {
+      classify: (input) => {
+        const res = this.baseClassifier.classify({
+          ...input,
+          existingProducts: pass2FreshProducts,
+        });
+        if (!res.matchedExistingProduct) {
+          pass2FreshProducts.push({
+            id: res.productId,
+            name: res.productName,
+            normalizedKey: res.normalizedKey,
+            brand: res.brand,
+            categoryId: res.categoryId,
+          });
+        } else if (input.isNonFood) {
+          const matched = pass2FreshProducts.find((p) => p.id === res.productId);
+          if (matched && matched.categoryId !== NONFOOD_CATEGORY_ID) {
+            matched.categoryId = NONFOOD_CATEGORY_ID;
+          }
+        }
+        return res;
+      },
+    };
+    const effectiveClassifier = new AliasRuleOfferClassifier({
+      loadRules: () => persistedAliasRules,
+      baseClassifier: freshOnlyBaseClassifier,
+    });
+
+    const validCategoryIdSet = new Set(allCategories.map((c) => c.id));
+    const titleRuleKeys = new Set(
+      persistedAliasRules
+        .filter((r) => r.matchScope === "title")
+        .map((r) => r.matchKey),
+    );
+    const productKeyCategoryRuleByTargetId = new Map<
+      string,
+      PersistedAliasRuleRecord
+    >();
+    for (const rule of persistedAliasRules) {
+      if (
+        rule.ruleType === "category_reassignment" &&
+        rule.matchScope === "product_key" &&
+        rule.targetProductId &&
+        rule.targetCategoryId &&
+        validCategoryIdSet.has(rule.targetCategoryId)
+      ) {
+        productKeyCategoryRuleByTargetId.set(rule.targetProductId, rule);
+      }
+    }
+
+    const offerPlans: ComputedOfferPlan[] = [];
+    const clustersByNormalizedKey = new Map<string, ProductCluster>();
+
+    for (const offer of allOfferRows) {
+      const circularIsNonFood =
+        circularIsNonFoodById.get(offer.circularId) ?? offer.isNonFood;
+      const rawQuantity = parseRawQuantity(offer.rawQuantityJson);
+      const unitPrice = normalizeUnitPrice({
+        title: offer.title,
+        description: offer.description,
+        totalPrice: offer.totalPrice,
+        rawQuantity,
+      });
+
+      const classification = effectiveClassifier.classify({
+        title: offer.title,
+        description: offer.description,
+        isNonFood: circularIsNonFood,
+        chainId: offer.chainId,
+        existingProducts: aliasTargetCandidates,
+        categories: allCategories,
+      });
+
+      let resolvedCategoryId = circularIsNonFood
+        ? NONFOOD_CATEGORY_ID
+        : classification.categoryId;
+
+      // Preserve user-confirmed product_key Category reassignment even when
+      // deterministic normalizedKey normalization updated a Product's key.
+      const normalizedTitle = normalizeAliasTitle(offer.title);
+      if (
+        !circularIsNonFood &&
+        offer.productId &&
+        !titleRuleKeys.has(normalizedTitle)
+      ) {
+        const legacyKeyCategoryRule = productKeyCategoryRuleByTargetId.get(
+          offer.productId,
+        );
+        if (legacyKeyCategoryRule?.targetCategoryId) {
+          resolvedCategoryId = legacyKeyCategoryRule.targetCategoryId;
+        }
+      }
+      const resolvedIsNonFood =
+        circularIsNonFood || isNonFoodCategory(resolvedCategoryId);
+      const aliasTargetProductId =
+        classification.matchedExistingProduct &&
+        aliasTargetIds.has(classification.productId)
+          ? classification.productId
+          : null;
+
+      const plan: ComputedOfferPlan = {
+        offer,
+        circularIsNonFood,
+        unitPrice: {
+          unitPriceMin: unitPrice.unitPriceMin,
+          unitPriceMax: unitPrice.unitPriceMax,
+          standardUnit: unitPrice.standardUnit,
+          minBuyQuantity: unitPrice.minBuyQuantity,
+          packSizeDisplay: unitPrice.packSizeDisplay,
+        },
+        classification,
+        resolvedCategoryId,
+        resolvedIsNonFood,
+        resolvedBrand: classification.brand,
+        aliasTargetProductId,
+      };
+      offerPlans.push(plan);
+
+      let cluster = clustersByNormalizedKey.get(classification.normalizedKey);
+      if (!cluster) {
+        cluster = {
+          normalizedKey: classification.normalizedKey,
+          offers: [],
+          survivingProductId: "",
+          isNewProduct: false,
+          targetName: classification.productName,
+          targetBrand: classification.brand,
+          targetCategoryId: resolvedCategoryId,
+        };
+        clustersByNormalizedKey.set(classification.normalizedKey, cluster);
+      }
+      cluster.offers.push(plan);
+    }
+
+    // Apply cluster-wide isNonFood upgrade & resolve final cluster metadata
+    const clusters = [...clustersByNormalizedKey.values()];
+    for (const cluster of clusters) {
+      const hasNonFoodCircular = cluster.offers.some(
+        (p) => p.circularIsNonFood,
+      );
+      if (hasNonFoodCircular) {
+        cluster.targetCategoryId = NONFOOD_CATEGORY_ID;
+        for (const p of cluster.offers) {
+          p.resolvedCategoryId = NONFOOD_CATEGORY_ID;
+          p.resolvedIsNonFood = true;
+        }
+      } else {
+        cluster.targetCategoryId = pickMajority(
+          cluster.offers.map((p) => p.resolvedCategoryId),
+          cluster.offers[0]!.resolvedCategoryId,
+        );
+      }
+      cluster.targetBrand =
+        cluster.offers.find((p) => p.resolvedBrand !== null)?.resolvedBrand ??
+        null;
+    }
+
+    // Assign surviving DB Product IDs deterministically
+    const claimedExistingIds = new Set<string>();
+
+    // Pass S1: Exact canonical ID ("prod:" + normalizedKey) or exact existing normalizedKey
+    for (const cluster of clusters) {
+      const canonicalId = `prod:${cluster.normalizedKey}`;
+      if (
+        existingProductsById.has(canonicalId) &&
+        !claimedExistingIds.has(canonicalId)
+      ) {
+        cluster.survivingProductId = canonicalId;
+        claimedExistingIds.add(canonicalId);
+        continue;
+      }
+      const byKey = existingProductsByNormalizedKey.get(cluster.normalizedKey);
+      if (byKey && !claimedExistingIds.has(byKey.id)) {
+        cluster.survivingProductId = byKey.id;
+        claimedExistingIds.add(byKey.id);
+      }
+    }
+
+    // Pass S2: Claim an unclaimed existing Product from offer provenance or Alias Rule targets
+    for (const cluster of clusters) {
+      if (cluster.survivingProductId) {
+        continue;
+      }
+
+      const candidateCounts = new Map<string, number>();
+      for (const p of cluster.offers) {
+        if (
+          p.offer.productId &&
+          existingProductsById.has(p.offer.productId) &&
+          !claimedExistingIds.has(p.offer.productId)
+        ) {
+          candidateCounts.set(
+            p.offer.productId,
+            (candidateCounts.get(p.offer.productId) ?? 0) + 1,
+          );
+        }
+        if (
+          p.aliasTargetProductId &&
+          existingProductsById.has(p.aliasTargetProductId) &&
+          !claimedExistingIds.has(p.aliasTargetProductId)
+        ) {
+          candidateCounts.set(
+            p.aliasTargetProductId,
+            (candidateCounts.get(p.aliasTargetProductId) ?? 0) + 1,
+          );
+        }
+      }
+
+      if (candidateCounts.size > 0) {
+        const ranked = [...candidateCounts.entries()].sort((a, b) => {
+          if (b[1] !== a[1]) {
+            return b[1] - a[1];
+          }
+          const prodA = existingProductsById.get(a[0])!;
+          const prodB = existingProductsById.get(b[0])!;
+          if (prodA.createdAt !== prodB.createdAt) {
+            return prodA.createdAt.localeCompare(prodB.createdAt);
+          }
+          return prodA.id.localeCompare(prodB.id);
+        });
+        const chosenId = ranked[0]![0];
+        cluster.survivingProductId = chosenId;
+        claimedExistingIds.add(chosenId);
+      } else {
+        let newId = `prod:${cluster.normalizedKey}`;
+        let suffix = 2;
+        while (
+          existingProductsById.has(newId) ||
+          clusters.some((c) => c.survivingProductId === newId)
+        ) {
+          newId = `prod:${cluster.normalizedKey}-${suffix}`;
+          suffix += 1;
+        }
+        cluster.survivingProductId = newId;
+        cluster.isNewProduct = true;
+      }
+    }
+
+    // Ensure any product_key category_reassignment rule targeting a cluster's
+    // surviving product applies uniformly across all non-title-overridden offers
+    // in that cluster so Run 1 matches Run 2 idempotently.
+    for (const cluster of clusters) {
+      const rule = productKeyCategoryRuleByTargetId.get(
+        cluster.survivingProductId,
+      );
+      if (!rule?.targetCategoryId) {
+        continue;
+      }
+      if (cluster.offers.some((p) => p.circularIsNonFood)) {
+        continue;
+      }
+      cluster.targetCategoryId = rule.targetCategoryId;
+      for (const p of cluster.offers) {
+        if (!titleRuleKeys.has(normalizeAliasTitle(p.offer.title))) {
+          p.resolvedCategoryId = rule.targetCategoryId;
+          p.resolvedIsNonFood = isNonFoodCategory(rule.targetCategoryId);
+        }
+      }
+    }
+
+    // Build product provenance maps for merge/split tracking & FK remapping
+    const oldProductOffersCount = new Map<string, number>();
+    const oldToNewOfferCounts = new Map<string, Map<string, number>>();
+    const newToOldOfferCounts = new Map<string, Map<string, number>>();
+    const offerPlanByOfferId = new Map<string, ComputedOfferPlan>();
+    const newProductIdByOfferId = new Map<string, string>();
+
+    for (const cluster of clusters) {
+      for (const plan of cluster.offers) {
+        offerPlanByOfferId.set(plan.offer.id, plan);
+        newProductIdByOfferId.set(plan.offer.id, cluster.survivingProductId);
+        const oldProdId = plan.offer.productId;
+        if (oldProdId) {
+          oldProductOffersCount.set(
+            oldProdId,
+            (oldProductOffersCount.get(oldProdId) ?? 0) + 1,
+          );
+          const toNew = oldToNewOfferCounts.get(oldProdId) ?? new Map<string, number>();
+          toNew.set(
+            cluster.survivingProductId,
+            (toNew.get(cluster.survivingProductId) ?? 0) + 1,
+          );
+          oldToNewOfferCounts.set(oldProdId, toNew);
+
+          const fromOld =
+            newToOldOfferCounts.get(cluster.survivingProductId) ??
+            new Map<string, number>();
+          fromOld.set(oldProdId, (fromOld.get(oldProdId) ?? 0) + 1);
+          newToOldOfferCounts.set(cluster.survivingProductId, fromOld);
+        }
+      }
+    }
+
+    // Determine which unclaimed existing products are deleted vs kept
+    const referencedZeroOfferProductIds = new Set<string>();
+    for (const row of existingWatchRows) {
+      if (row.targetProductId) {
+        referencedZeroOfferProductIds.add(row.targetProductId);
+      }
+    }
+    for (const row of existingShoppingListRows) {
+      if (row.productId && !row.selectedOfferId) {
+        referencedZeroOfferProductIds.add(row.productId);
+      }
+    }
+    for (const row of existingAliasRuleRows) {
+      if (row.targetProductId) {
+        referencedZeroOfferProductIds.add(row.targetProductId);
+      }
+    }
+
+    const remapDeletedProductId = new Map<string, string>();
+    const productsToDelete: ExistingProductRow[] = [];
+
+    for (const oldProd of existingProductRows) {
+      if (claimedExistingIds.has(oldProd.id)) {
+        continue;
+      }
+      const hadOffers = (oldProductOffersCount.get(oldProd.id) ?? 0) > 0;
+      if (hadOffers) {
+        const targets = oldToNewOfferCounts.get(oldProd.id)!;
+        const rankedTargets = [...targets.entries()].sort((a, b) => {
+          if (b[1] !== a[1]) {
+            return b[1] - a[1];
+          }
+          return a[0].localeCompare(b[0]);
+        });
+        remapDeletedProductId.set(oldProd.id, rankedTargets[0]![0]);
+        productsToDelete.push(oldProd);
+      } else if (!referencedZeroOfferProductIds.has(oldProd.id)) {
+        productsToDelete.push(oldProd);
+      }
+    }
+
+    // Build final product metadata lookup
+    const finalProductById = new Map<
+      string,
+      { id: string; name: string; normalizedKey: string; brand: string | null; categoryId: string }
+    >();
+    for (const oldProd of existingProductRows) {
+      if (!productsToDelete.some((d) => d.id === oldProd.id)) {
+        finalProductById.set(oldProd.id, {
+          id: oldProd.id,
+          name: oldProd.name,
+          normalizedKey: oldProd.normalizedKey,
+          brand: oldProd.brand,
+          categoryId: oldProd.categoryId,
+        });
+      }
+    }
+
+    const productsToInsert: ProductCluster[] = [];
+    const productsToUpdate: Array<{
+      cluster: ProductCluster;
+      existing: ExistingProductRow;
+    }> = [];
+
+    for (const cluster of clusters) {
+      if (cluster.isNewProduct) {
+        productsToInsert.push(cluster);
+        finalProductById.set(cluster.survivingProductId, {
+          id: cluster.survivingProductId,
+          name: cluster.targetName,
+          normalizedKey: cluster.normalizedKey,
+          brand: cluster.targetBrand,
+          categoryId: cluster.targetCategoryId,
+        });
+      } else {
+        const existing = existingProductsById.get(cluster.survivingProductId)!;
+        const metadataChanged =
+          existing.normalizedKey !== cluster.normalizedKey ||
+          existing.brand !== cluster.targetBrand ||
+          existing.categoryId !== cluster.targetCategoryId;
+        if (metadataChanged) {
+          productsToUpdate.push({ cluster, existing });
+        }
+        finalProductById.set(cluster.survivingProductId, {
+          id: existing.id,
+          name: existing.name,
+          normalizedKey: cluster.normalizedKey,
+          brand: cluster.targetBrand,
+          categoryId: cluster.targetCategoryId,
+        });
+      }
+    }
+
+    // Compute Offer updates & audit diffs
+    const unitPriceChanges: BackfillUnitPriceChangeExample[] = [];
+    let unitPriceChangesCount = 0;
+    const categoryChanges: BackfillCategoryChangeExample[] = [];
+    let categoryChangesCount = 0;
+    let productReassignmentsCount = 0;
+    const offerUpdates: Array<{
+      offerId: string;
+      set: {
+        productId: string;
+        categoryId: string;
+        isNonFood: boolean;
+        brand: string | null;
+        unitPriceMin: number | null;
+        unitPriceMax: number | null;
+        standardUnit: StandardUnit | null;
+        minBuyQuantity: number;
+        packSizeDisplay: string | null;
+      };
+    }> = [];
+
+    for (const plan of offerPlans) {
+      const newProductId = newProductIdByOfferId.get(plan.offer.id)!;
+      const beforeUnitPrice: BackfillUnitPriceSnapshot = {
+        unitPriceMin: plan.offer.unitPriceMin,
+        unitPriceMax: plan.offer.unitPriceMax,
+        standardUnit: (plan.offer.standardUnit as StandardUnit | null) ?? null,
+        minBuyQuantity: plan.offer.minBuyQuantity,
+        packSizeDisplay: plan.offer.packSizeDisplay,
+      };
+
+      const unitChanged = !unitPricesEqual(beforeUnitPrice, plan.unitPrice);
+      const categoryChanged = plan.offer.categoryId !== plan.resolvedCategoryId;
+      const productChanged = plan.offer.productId !== newProductId;
+      const brandChanged = plan.offer.brand !== plan.resolvedBrand;
+      const nonFoodChanged = plan.offer.isNonFood !== plan.resolvedIsNonFood;
+
+      if (unitChanged) {
+        unitPriceChangesCount += 1;
+        if (unitPriceChanges.length < maxExamples) {
+          unitPriceChanges.push({
+            offerId: plan.offer.id,
+            title: plan.offer.title,
+            chainId: plan.offer.chainId,
+            totalPrice: plan.offer.totalPrice,
+            before: beforeUnitPrice,
+            after: plan.unitPrice,
+          });
+        }
+      }
+
+      if (categoryChanged) {
+        categoryChangesCount += 1;
+        if (categoryChanges.length < maxExamples) {
+          categoryChanges.push({
+            offerId: plan.offer.id,
+            title: plan.offer.title,
+            chainId: plan.offer.chainId,
+            beforeCategoryId: plan.offer.categoryId,
+            afterCategoryId: plan.resolvedCategoryId,
+          });
+        }
+      }
+
+      if (productChanged) {
+        productReassignmentsCount += 1;
+      }
+
+      if (
+        unitChanged ||
+        categoryChanged ||
+        productChanged ||
+        brandChanged ||
+        nonFoodChanged
+      ) {
+        offerUpdates.push({
+          offerId: plan.offer.id,
+          set: {
+            productId: newProductId,
+            categoryId: plan.resolvedCategoryId,
+            isNonFood: plan.resolvedIsNonFood,
+            brand: plan.resolvedBrand,
+            unitPriceMin: plan.unitPrice.unitPriceMin,
+            unitPriceMax: plan.unitPrice.unitPriceMax,
+            standardUnit: plan.unitPrice.standardUnit,
+            minBuyQuantity: plan.unitPrice.minBuyQuantity,
+            packSizeDisplay: plan.unitPrice.packSizeDisplay,
+          },
+        });
+      }
+    }
+
+    // Compute Merge & Split audit entries
+    const productMerges: BackfillProductMergeExample[] = [];
+    let productsMergedCount = 0;
+    for (const cluster of clusters) {
+      const sourceCounts = newToOldOfferCounts.get(cluster.survivingProductId);
+      if (!sourceCounts) {
+        continue;
+      }
+      const absorbed = [...sourceCounts.entries()]
+        .filter(([oldId]) => oldId !== cluster.survivingProductId)
+        .filter(([oldId]) => remapDeletedProductId.get(oldId) === cluster.survivingProductId);
+
+      if (absorbed.length > 0) {
+        productsMergedCount += absorbed.length;
+        if (productMerges.length < maxExamples) {
+          const surviving = finalProductById.get(cluster.survivingProductId)!;
+          productMerges.push({
+            survivingProductId: surviving.id,
+            survivingProductName: surviving.name,
+            survivingNormalizedKey: surviving.normalizedKey,
+            absorbedProducts: absorbed.map(([oldId, movedOfferCount]) => ({
+              productId: oldId,
+              productName: existingProductsById.get(oldId)?.name ?? oldId,
+              movedOfferCount,
+            })),
+          });
+        }
+      }
+    }
+
+    const productSplits: BackfillProductSplitExample[] = [];
+    let productsSplitCount = 0;
+    for (const [oldProdId, targetCounts] of oldToNewOfferCounts.entries()) {
+      if (targetCounts.size >= 2) {
+        productsSplitCount += 1;
+        if (productSplits.length < maxExamples) {
+          const oldProd = existingProductsById.get(oldProdId);
+          productSplits.push({
+            sourceProductId: oldProdId,
+            sourceProductName: oldProd?.name ?? oldProdId,
+            resultingProducts: [...targetCounts.entries()].map(
+              ([newProdId, offerCount]) => {
+                const surviving = finalProductById.get(newProdId)!;
+                const sampleOfferTitles = offerPlans
+                  .filter(
+                    (p) =>
+                      p.offer.productId === oldProdId &&
+                      newProductIdByOfferId.get(p.offer.id) === newProdId,
+                  )
+                  .slice(0, 3)
+                  .map((p) => p.offer.title);
+                return {
+                  productId: newProdId,
+                  productName: surviving.name,
+                  normalizedKey: surviving.normalizedKey,
+                  offerCount,
+                  sampleOfferTitles,
+                };
+              },
+            ),
+          });
+        }
+      }
+    }
+
+    // Compute FK updates for shopping_list_entries, watches, alias_rules
+    const shoppingListUpdates: Array<{
+      id: number;
+      productId: string | null;
+      categoryId: string | null;
+    }> = [];
+    for (const entry of existingShoppingListRows) {
+      let nextProductId = entry.productId;
+      let nextCategoryId = entry.categoryId;
+
+      if (entry.selectedOfferId && offerPlanByOfferId.has(entry.selectedOfferId)) {
+        const plan = offerPlanByOfferId.get(entry.selectedOfferId)!;
+        nextProductId = newProductIdByOfferId.get(entry.selectedOfferId)!;
+        nextCategoryId = plan.resolvedCategoryId;
+      } else if (entry.productId) {
+        const mapped =
+          remapDeletedProductId.get(entry.productId) ?? entry.productId;
+        nextProductId = mapped;
+        nextCategoryId =
+          finalProductById.get(mapped)?.categoryId ?? entry.categoryId;
+      }
+
+      if (
+        nextProductId !== entry.productId ||
+        nextCategoryId !== entry.categoryId
+      ) {
+        shoppingListUpdates.push({
+          id: entry.id,
+          productId: nextProductId,
+          categoryId: nextCategoryId,
+        });
+      }
+    }
+
+    const watchUpdates: Array<{ id: number; targetProductId: string }> = [];
+    for (const watch of existingWatchRows) {
+      if (watch.targetProductId) {
+        const remapped = remapDeletedProductId.get(watch.targetProductId);
+        if (remapped && remapped !== watch.targetProductId) {
+          watchUpdates.push({ id: watch.id, targetProductId: remapped });
+        }
+      }
+    }
+
+    const aliasRuleUpdates: Array<{
+      id: number;
+      targetProductId: string | null;
+      matchKey: string;
+    }> = [];
+    const claimedRuleScopeKeys = new Set(
+      existingAliasRuleRows.map((r) => `${r.matchScope}\0${r.matchKey}`),
+    );
+    for (const rule of existingAliasRuleRows) {
+      const nextTargetProductId = rule.targetProductId
+        ? (remapDeletedProductId.get(rule.targetProductId) ??
+          rule.targetProductId)
+        : null;
+      let nextMatchKey = rule.matchKey;
+
+      if (
+        rule.ruleType === "category_reassignment" &&
+        rule.matchScope === "product_key" &&
+        nextTargetProductId
+      ) {
+        const finalProd = finalProductById.get(nextTargetProductId);
+        if (finalProd && finalProd.normalizedKey !== rule.matchKey) {
+          const candidateScopeKey = `${rule.matchScope}\0${finalProd.normalizedKey}`;
+          if (!claimedRuleScopeKeys.has(candidateScopeKey)) {
+            claimedRuleScopeKeys.delete(`${rule.matchScope}\0${rule.matchKey}`);
+            claimedRuleScopeKeys.add(candidateScopeKey);
+            nextMatchKey = finalProd.normalizedKey;
+          }
+        }
+      }
+
+      if (
+        nextTargetProductId !== rule.targetProductId ||
+        nextMatchKey !== rule.matchKey
+      ) {
+        aliasRuleUpdates.push({
+          id: rule.id,
+          targetProductId: nextTargetProductId,
+          matchKey: nextMatchKey,
+        });
+      }
+    }
+
+    // Apply writes in FK-safe and UNIQUE(normalized_key)-safe order
+    if (!dryRun) {
+      const statements: BatchItem<"sqlite">[] = [];
+      const deletedIdSet = new Set(productsToDelete.map((p) => p.id));
+      const desiredKeys = new Set<string>([
+        ...productsToInsert.map((c) => c.normalizedKey),
+        ...productsToUpdate.map((u) => u.cluster.normalizedKey),
+      ]);
+
+      // W1: Park any existing product row whose old normalizedKey collides with a
+      // new/updated normalizedKey so UNIQUE(normalized_key) never trips mid-batch.
+      for (const existing of existingProductRows) {
+        if (!desiredKeys.has(existing.normalizedKey)) {
+          continue;
+        }
+        const isBeingDeleted = deletedIdSet.has(existing.id);
+        const isBeingUpdatedToDifferentKey = productsToUpdate.some(
+          (u) =>
+            u.existing.id === existing.id &&
+            u.cluster.normalizedKey !== existing.normalizedKey,
+        );
+        if (isBeingDeleted || isBeingUpdatedToDifferentKey) {
+          statements.push(
+            this.db.db
+              .update(products)
+              .set({
+                normalizedKey: `__backfill_tmp__${existing.id}`,
+                updatedAt: nowIso,
+              })
+              .where(eq(products.id, existing.id)),
+          );
+        }
+      }
+
+      // W2: Insert newly split/created Products
+      for (const cluster of productsToInsert) {
+        statements.push(
+          this.db.db.insert(products).values({
+            id: cluster.survivingProductId,
+            name: cluster.targetName,
+            normalizedKey: cluster.normalizedKey,
+            brand: cluster.targetBrand,
+            categoryId: cluster.targetCategoryId,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }),
+        );
+      }
+
+      // W3: Update Offers & FK references (shopping_list_entries, watches, alias_rules)
+      for (const update of offerUpdates) {
+        statements.push(
+          this.db.db
+            .update(offers)
+            .set(update.set)
+            .where(eq(offers.id, update.offerId)),
+        );
+      }
+      for (const update of shoppingListUpdates) {
+        statements.push(
+          this.db.db
+            .update(shoppingListEntries)
+            .set({
+              productId: update.productId,
+              categoryId: update.categoryId,
+              updatedAt: nowIso,
+            })
+            .where(eq(shoppingListEntries.id, update.id)),
+        );
+      }
+      for (const update of watchUpdates) {
+        statements.push(
+          this.db.db
+            .update(watches)
+            .set({
+              targetProductId: update.targetProductId,
+              updatedAt: nowIso,
+            })
+            .where(eq(watches.id, update.id)),
+        );
+      }
+      for (const update of aliasRuleUpdates) {
+        statements.push(
+          this.db.db
+            .update(aliasRules)
+            .set({
+              targetProductId: update.targetProductId,
+              matchKey: update.matchKey,
+              updatedAt: nowIso,
+            })
+            .where(eq(aliasRules.id, update.id)),
+        );
+      }
+
+      // W4: Delete orphaned/absorbed Products (all FKs now moved away)
+      for (const oldProd of productsToDelete) {
+        statements.push(
+          this.db.db.delete(products).where(eq(products.id, oldProd.id)),
+        );
+      }
+
+      // W5: Update surviving Products metadata
+      for (const { cluster, existing } of productsToUpdate) {
+        statements.push(
+          this.db.db
+            .update(products)
+            .set({
+              normalizedKey: cluster.normalizedKey,
+              brand: cluster.targetBrand,
+              categoryId: cluster.targetCategoryId,
+              updatedAt: nowIso,
+            })
+            .where(eq(products.id, existing.id)),
+        );
+      }
+
+      await batchInChunks(this.db.db, statements);
+    }
+
+    // Compute remaining anomalies on the post-backfill state
+    const anomalies = this.computeRemainingAnomalies(
+      offerPlans,
+      [...finalProductById.values()],
+      maxExamples,
+    );
+
+    const hasChanges =
+      offerUpdates.length > 0 ||
+      productsToInsert.length > 0 ||
+      productsToUpdate.length > 0 ||
+      productsToDelete.length > 0 ||
+      shoppingListUpdates.length > 0 ||
+      watchUpdates.length > 0 ||
+      aliasRuleUpdates.length > 0;
+
+    return {
+      summary: {
+        dryRun,
+        executedAt: nowIso,
+        totalOffersScanned: allOfferRows.length,
+        totalProductsBefore: existingProductRows.length,
+        totalProductsAfter: finalProductById.size,
+        offersUpdatedCount: offerUpdates.length,
+        unitPriceChangesCount,
+        categoryChangesCount,
+        productReassignmentsCount,
+        productsCreatedCount: productsToInsert.length,
+        productsUpdatedCount: productsToUpdate.length,
+        productsMergedCount,
+        productsSplitCount,
+        orphanedProductsDeletedCount: productsToDelete.length,
+        shoppingListEntriesUpdatedCount: shoppingListUpdates.length,
+        watchesUpdatedCount: watchUpdates.length,
+        aliasRulesUpdatedCount: aliasRuleUpdates.length,
+        hasChanges,
+      },
+      unitPriceChanges,
+      categoryChanges,
+      productMerges,
+      productSplits,
+      anomalies,
+    };
+  }
+
+  private computeRemainingAnomalies(
+    offerPlans: readonly ComputedOfferPlan[],
+    finalProducts: ReadonlyArray<{
+      id: string;
+      name: string;
+      normalizedKey: string;
+      brand: string | null;
+      categoryId: string;
+    }>,
+    maxExamples: number,
+  ): BackfillAuditReport["anomalies"] {
+    const wideUnitPriceRangesAll: BackfillWideUnitPriceAnomaly[] = [];
+    const missingUnitPricesAll: BackfillMissingUnitPriceAnomaly[] = [];
+    const fallbackCategoryOffersAll: BackfillFallbackCategoryAnomaly[] = [];
+
+    for (const plan of offerPlans) {
+      const { unitPriceMin, unitPriceMax, standardUnit, packSizeDisplay } =
+        plan.unitPrice;
+      if (
+        unitPriceMin !== null &&
+        unitPriceMax !== null &&
+        unitPriceMin > 0 &&
+        standardUnit !== null
+      ) {
+        const ratio = Math.round((unitPriceMax / unitPriceMin) * 100) / 100;
+        if (ratio >= WIDE_UNIT_PRICE_RATIO_THRESHOLD) {
+          wideUnitPriceRangesAll.push({
+            offerId: plan.offer.id,
+            title: plan.offer.title,
+            chainId: plan.offer.chainId,
+            unitPriceMin,
+            unitPriceMax,
+            ratio,
+            standardUnit,
+            packSizeDisplay,
+          });
+        }
+      }
+
+      if (unitPriceMin === null || standardUnit === null) {
+        missingUnitPricesAll.push({
+          offerId: plan.offer.id,
+          title: plan.offer.title,
+          chainId: plan.offer.chainId,
+          totalPrice: plan.offer.totalPrice,
+          description: plan.offer.description,
+        });
+      }
+
+      if (
+        !plan.circularIsNonFood &&
+        plan.resolvedCategoryId === FALLBACK_FOOD_CATEGORY_ID
+      ) {
+        fallbackCategoryOffersAll.push({
+          offerId: plan.offer.id,
+          title: plan.offer.title,
+          chainId: plan.offer.chainId,
+        });
+      }
+    }
+
+    const nearDuplicatesAll: BackfillNearDuplicateAnomaly[] = [];
+    const productsByCategory = new Map<
+      string,
+      Array<{
+        id: string;
+        name: string;
+        normalizedKey: string;
+        brand: string | null;
+        categoryId: string;
+        tokens: string[];
+      }>
+    >();
+
+    for (const prod of finalProducts) {
+      const list = productsByCategory.get(prod.categoryId) ?? [];
+      list.push({
+        ...prod,
+        tokens: tokenizeNormalizedKey(prod.normalizedKey),
+      });
+      productsByCategory.set(prod.categoryId, list);
+    }
+
+    for (const [categoryId, categoryProducts] of productsByCategory.entries()) {
+      for (let i = 0; i < categoryProducts.length; i += 1) {
+        const a = categoryProducts[i]!;
+        for (let j = i + 1; j < categoryProducts.length; j += 1) {
+          const b = categoryProducts[j]!;
+          if (
+            a.brand &&
+            b.brand &&
+            a.brand.toLowerCase() !== b.brand.toLowerCase()
+          ) {
+            continue;
+          }
+          const similarity = jaccardSimilarity(a.tokens, b.tokens);
+          if (similarity >= NEAR_DUPLICATE_JACCARD_THRESHOLD) {
+            nearDuplicatesAll.push({
+              categoryId,
+              similarity: Math.round(similarity * 100) / 100,
+              productA: {
+                id: a.id,
+                name: a.name,
+                brand: a.brand,
+                normalizedKey: a.normalizedKey,
+              },
+              productB: {
+                id: b.id,
+                name: b.name,
+                brand: b.brand,
+                normalizedKey: b.normalizedKey,
+              },
+            });
+          }
+        }
+      }
+    }
+
+    nearDuplicatesAll.sort((a, b) => b.similarity - a.similarity);
+
+    return {
+      wideUnitPriceRangesCount: wideUnitPriceRangesAll.length,
+      wideUnitPriceRanges: wideUnitPriceRangesAll.slice(0, maxExamples),
+      missingUnitPricesCount: missingUnitPricesAll.length,
+      missingUnitPrices: missingUnitPricesAll.slice(0, maxExamples),
+      fallbackCategoryOffersCount: fallbackCategoryOffersAll.length,
+      fallbackCategoryOffers: fallbackCategoryOffersAll.slice(0, maxExamples),
+      potentialNearDuplicateProductsCount: nearDuplicatesAll.length,
+      potentialNearDuplicateProducts: nearDuplicatesAll.slice(0, maxExamples),
+    };
+  }
+}
+
+function formatPriceRange(snap: BackfillUnitPriceSnapshot): string {
+  if (snap.unitPriceMin === null || snap.standardUnit === null) {
+    return "ingen";
+  }
+  const range =
+    snap.unitPriceMax !== null && snap.unitPriceMax !== snap.unitPriceMin
+      ? `${snap.unitPriceMin.toFixed(2)}-${snap.unitPriceMax.toFixed(2)}`
+      : snap.unitPriceMin.toFixed(2);
+  return `${range} kr/${snap.standardUnit} (minBuy=${snap.minBuyQuantity})`;
+}
+
+/** Formats a BackfillAuditReport into a concise human-readable before/after report. */
+export function formatBackfillReportText(report: BackfillAuditReport): string {
+  const { summary } = report;
+  const modeLabel = summary.dryRun ? "DRY-RUN (ingen ændringer skrevet)" : "APPLY (ændringer gemt)";
+  const lines: string[] = [
+    `=== NemTilbud Backfill Audit [${modeLabel}] ===`,
+    `Tidspunkt: ${summary.executedAt}`,
+    `Tilbud scannet: ${summary.totalOffersScanned}`,
+    `Produkter før -> efter: ${summary.totalProductsBefore} -> ${summary.totalProductsAfter}`,
+    `Opdaterede tilbud: ${summary.offersUpdatedCount} (priser: ${summary.unitPriceChangesCount}, kategorier: ${summary.categoryChangesCount}, produkt-flyt: ${summary.productReassignmentsCount})`,
+    `Produkter: +${summary.productsCreatedCount} oprettet, ${summary.productsUpdatedCount} opdateret, ${summary.productsMergedCount} flettet, ${summary.productsSplitCount} splittet, -${summary.orphanedProductsDeletedCount} forældreløse slettet`,
+    `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, overvågninger=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
+  ];
+
+  if (report.unitPriceChanges.length > 0) {
+    lines.push("", `Ændrede sammenligningspriser (${report.unitPriceChanges.length} af ${summary.unitPriceChangesCount}):`);
+    for (const item of report.unitPriceChanges) {
+      lines.push(
+        `  - [${item.chainId}] ${item.title} (${item.totalPrice} kr): ${formatPriceRange(item.before)} -> ${formatPriceRange(item.after)}`,
+      );
+    }
+  }
+
+  if (report.categoryChanges.length > 0) {
+    lines.push("", `Ændrede kategorier (${report.categoryChanges.length} af ${summary.categoryChangesCount}):`);
+    for (const item of report.categoryChanges) {
+      lines.push(
+        `  - [${item.chainId}] ${item.title}: ${item.beforeCategoryId ?? "null"} -> ${item.afterCategoryId}`,
+      );
+    }
+  }
+
+  if (report.productMerges.length > 0) {
+    lines.push("", `Flettede produkter (${report.productMerges.length} grupper):`);
+    for (const merge of report.productMerges) {
+      const absorbedText = merge.absorbedProducts
+        .map((a) => `${a.productName} (${a.movedOfferCount})`)
+        .join(", ");
+      lines.push(
+        `  - ${merge.survivingProductName} [${merge.survivingNormalizedKey}] <- ${absorbedText}`,
+      );
+    }
+  }
+
+  if (report.productSplits.length > 0) {
+    lines.push("", `Splittede produkter (${report.productSplits.length}):`);
+    for (const split of report.productSplits) {
+      const parts = split.resultingProducts
+        .map((r) => `${r.normalizedKey} (${r.offerCount})`)
+        .join(" | ");
+      lines.push(`  - ${split.sourceProductName} [${split.sourceProductId}] -> ${parts}`);
+    }
+  }
+
+  lines.push(
+    "",
+    `Resterende anomalier:`,
+    `  - Brede prisintervaller (>=${WIDE_UNIT_PRICE_RATIO_THRESHOLD}x): ${report.anomalies.wideUnitPriceRangesCount}`,
+    `  - Manglende sammenligningspris: ${report.anomalies.missingUnitPricesCount}`,
+    `  - Fallback (kolonial-og-konserves): ${report.anomalies.fallbackCategoryOffersCount}`,
+    `  - Mulige dublet-produkter: ${report.anomalies.potentialNearDuplicateProductsCount}`,
+  );
+
+  return `${lines.join("\n")}\n`;
+}

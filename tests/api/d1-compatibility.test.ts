@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
+import { BackfillService } from "../../src/server/backfill/backfill-service.js";
 import {
   createDatabase,
   createD1Database,
@@ -8,6 +9,7 @@ import {
   type D1PreparedStatementLike,
   type D1ResultLike,
 } from "../../src/server/db/client.js";
+import * as schema from "../../src/server/db/schema.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -1027,5 +1029,92 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       affectedOfferCount: number;
     };
     expect(mergeBody.affectedOfferCount).toBe(OFFER_COUNT);
+  });
+
+  it("runs BackfillService across >40 batches over strict Drizzle D1 adapter without BEGIN/COMMIT or db.sqlite", async () => {
+    const seedDb = createDatabase(":memory:");
+    closables.push(seedDb);
+
+    await seedDb.db.insert(schema.circulars).values({
+      id: "fake:rema-w49",
+      chainId: "rema-1000",
+      source: "fake",
+      externalId: "rema-w49",
+      label: "Uge 49",
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T10:00:00.000Z",
+      isNonFood: false,
+      offerCount: 50,
+      rawSnapshot: "{}",
+      firstSyncedAt: "2026-11-29T08:00:00.000Z",
+      lastSyncedAt: "2026-11-29T08:00:00.000Z",
+    });
+
+    const productValues = Array.from({ length: 50 }, (_, idx) => ({
+      id: `prod:skiveost-${idx + 1}`,
+      name: `Skiveost Variant ${idx + 1}`,
+      normalizedKey: `skiveost-variant-${idx + 1}`,
+      brand: null,
+      categoryId: "kolonial-og-konserves",
+      createdAt: "2026-11-29T08:00:00.000Z",
+      updatedAt: "2026-11-29T08:00:00.000Z",
+    }));
+    await seedDb.db.insert(schema.products).values(productValues);
+
+    const offerValues = Array.from({ length: 50 }, (_, idx) => ({
+      id: `rema-1000:fake:rema-w49:o-${idx + 1}`,
+      chainId: "rema-1000",
+      circularId: "fake:rema-w49",
+      source: "fake",
+      externalId: `o-${idx + 1}`,
+      title: `Skiveost Variant ${idx + 1}`,
+      description: "500 g",
+      totalPrice: 25,
+      prePrice: null,
+      currency: "DKK",
+      imageUrl: null,
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T10:00:00.000Z",
+      circularPage: 1,
+      isNonFood: false,
+      productId: `prod:skiveost-${idx + 1}`,
+      categoryId: "kolonial-og-konserves",
+      brand: null,
+      unitPriceMin: 10,
+      unitPriceMax: 50,
+      standardUnit: "kg",
+      minBuyQuantity: 1,
+      packSizeDisplay: "500 g",
+      rawQuantityJson: null,
+      rawSnapshot: "{}",
+      firstSyncedAt: `2026-11-29T08:${String(idx).padStart(2, "0")}:00.000Z`,
+      lastSyncedAt: "2026-11-29T08:00:00.000Z",
+    }));
+    await seedDb.db.insert(schema.offers).values(offerValues);
+
+    const fakeD1 = createStrictFakeD1(seedDb.sqlite);
+    const d1AppDb = createD1Database(fakeD1);
+    expect((d1AppDb as { sqlite?: unknown }).sqlite).toBeUndefined();
+
+    const backfill = new BackfillService({
+      db: d1AppDb,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const dryReport = await backfill.run({ dryRun: true });
+    expect(dryReport.summary.hasChanges).toBe(true);
+    expect(dryReport.summary.offersUpdatedCount).toBe(50);
+
+    const applyReport = await backfill.run({ dryRun: false });
+    expect(applyReport.summary.offersUpdatedCount).toBe(50);
+    expect(applyReport.summary.categoryChangesCount).toBe(50);
+    expect(applyReport.summary.unitPriceChangesCount).toBe(50);
+    expect(seedDb.sqlite.pragma("foreign_key_check")).toEqual([]);
+
+    const secondReport = await backfill.run({ dryRun: false });
+    expect(secondReport.summary.hasChanges).toBe(false);
+    expect(secondReport.summary.offersUpdatedCount).toBe(0);
   });
 });
