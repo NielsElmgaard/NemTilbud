@@ -4,6 +4,14 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".agents/**"
+      - ".githooks/**"
+      - "skills-lock.json"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/sync.yml"
   workflow_dispatch:
 
 concurrency:
