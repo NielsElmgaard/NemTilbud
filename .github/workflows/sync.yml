@@ -1,0 +1,46 @@
+name: Sync Circulars
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      sync_run_id:
+        description: "Queued sync_runs ID from Worker"
+        required: false
+        type: string
+      trigger:
+        description: "Sync trigger (manual, auto, cli, scheduled)"
+        required: false
+        type: string
+
+concurrency:
+  group: sync-d1
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Circulars to D1
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run D1 sync
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          SYNC_RUN_ID: ${{ github.event.inputs.sync_run_id }}
+          SYNC_TRIGGER: ${{ github.event.inputs.trigger || (github.event_name == 'schedule' && 'scheduled' || 'cli') }}
+        run: npm run sync:d1

@@ -30,6 +30,7 @@ import {
   createConfiguredSyncService,
   type SyncTrigger,
 } from "./ingestion/sync-service.js";
+import type { SyncDispatcher } from "./ingestion/sync-dispatcher.js";
 import { PriceHistoryService } from "./history/price-history-service.js";
 import type { OfferClassifier } from "./matching/offer-classifier.js";
 import { OffersService, type QueryOffersParams } from "./offers/offers-service.js";
@@ -137,6 +138,7 @@ export interface CreateAppOptions {
   onWatchMatched?: WatchMatchedListener;
   appPassword?: string;
   sessionSecret?: string;
+  syncDispatcher?: SyncDispatcher;
 }
 
 export function createApp(options: CreateAppOptions): Hono {
@@ -250,12 +252,27 @@ export function createApp(options: CreateAppOptions): Hono {
       if (
         body?.trigger === "manual" ||
         body?.trigger === "auto" ||
-        body?.trigger === "cli"
+        body?.trigger === "cli" ||
+        body?.trigger === "scheduled"
       ) {
         trigger = body.trigger;
       }
     } catch {
       // Optional JSON body
+    }
+
+    if (options.syncDispatcher) {
+      const dispatched = await syncService.dispatchCloudSync(
+        trigger,
+        options.syncDispatcher,
+      );
+      if (dispatched.httpStatus === 502) {
+        return c.json(
+          { error: dispatched.error, syncRunId: dispatched.syncRunId },
+          502,
+        );
+      }
+      return c.json(dispatched.body, 202);
     }
 
     const result = await syncService.runSync(trigger);

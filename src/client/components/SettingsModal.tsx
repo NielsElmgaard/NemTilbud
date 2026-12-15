@@ -263,6 +263,20 @@ function SettingsSyncStatusTab({
         </button>
       </div>
 
+      {isSyncing ? (
+        <div className="settings-sync-running">
+          <span className="sync-spinner" aria-hidden="true" />
+          <span>Opdaterer tilbud i baggrunden...</span>
+        </div>
+      ) : syncStatus?.latestRun?.status === "failed" ? (
+        <div className="settings-sync-error">
+          Seneste opdatering fejlede
+          {syncStatus.latestRun.errorMessage
+            ? `: ${syncStatus.latestRun.errorMessage}`
+            : "."}
+        </div>
+      ) : null}
+
       {syncChains.length === 0 ? (
         <div className="alias-rules-empty">
           Ingen kædestatus tilgængelig endnu.

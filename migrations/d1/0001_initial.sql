@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   status TEXT NOT NULL,
   trigger TEXT NOT NULL,
   total_circulars_ingested INTEGER NOT NULL DEFAULT 0,
-  total_offers_ingested INTEGER NOT NULL DEFAULT 0
+  total_offers_ingested INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sync_chain_results (
