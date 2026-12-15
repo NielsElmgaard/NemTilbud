@@ -12,7 +12,7 @@ import type {
   WatchMatchesResponse,
   WatchTargetType,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import { type AppDatabase, getAffectedRows } from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
   categories,
@@ -81,8 +81,8 @@ export class WatchService {
     this.clock = options.clock;
   }
 
-  listWatches(): WatchesResponse {
-    const rows = this.db.db
+  async listWatches(): Promise<WatchesResponse> {
+    const rows = await this.db.db
       .select({
         watch: watches,
         productName: products.name,
@@ -99,8 +99,8 @@ export class WatchService {
     };
   }
 
-  getWatchById(id: number): WatchDto | null {
-    const row = this.db.db
+  async getWatchById(id: number): Promise<WatchDto | null> {
+    const row = await this.db.db
       .select({
         watch: watches,
         productName: products.name,
@@ -119,12 +119,12 @@ export class WatchService {
     return this.mapWatchRow(row);
   }
 
-  createWatch(input: CreateWatchRequest): WatchDto {
+  async createWatch(input: CreateWatchRequest): Promise<WatchDto> {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new WatchValidationError("Ugyldig forespørgsel");
     }
 
-    const validated = this.validateWatchFields({
+    const validated = await this.validateWatchFields({
       name: input.name,
       targetType: input.targetType,
       targetProductId: input.targetProductId ?? null,
@@ -139,7 +139,7 @@ export class WatchService {
 
     const nowIso = this.clock().toISOString();
 
-    const inserted = this.db.db
+    const inserted = await this.db.db
       .insert(watches)
       .values({
         name: validated.name,
@@ -161,15 +161,19 @@ export class WatchService {
       .returning({ id: watches.id })
       .get();
 
-    const created = this.getWatchById(inserted.id);
+    if (!inserted) {
+      throw new Error("Kunne ikke oprette overvågning.");
+    }
+
+    const created = await this.getWatchById(inserted.id);
     if (!created) {
       throw new WatchNotFoundError(`Watch not found: ${inserted.id}`);
     }
     return created;
   }
 
-  updateWatch(id: number, patch: UpdateWatchRequest): WatchDto {
-    const existing = this.db.db
+  async updateWatch(id: number, patch: UpdateWatchRequest): Promise<WatchDto> {
+    const existing = await this.db.db
       .select()
       .from(watches)
       .where(eq(watches.id, id))
@@ -241,7 +245,7 @@ export class WatchService {
 
     const nextName = patch.name !== undefined ? patch.name : existing.name;
 
-    const validated = this.validateWatchFields({
+    const validated = await this.validateWatchFields({
       name: nextName,
       targetType: nextTargetType,
       targetProductId: nextTargetProductId,
@@ -256,7 +260,7 @@ export class WatchService {
 
     const nowIso = this.clock().toISOString();
 
-    this.db.db
+    await this.db.db
       .update(watches)
       .set({
         name: validated.name,
@@ -277,31 +281,31 @@ export class WatchService {
       .where(eq(watches.id, id))
       .run();
 
-    const updated = this.getWatchById(id);
+    const updated = await this.getWatchById(id);
     if (!updated) {
       throw new WatchNotFoundError(`Watch not found: ${id}`);
     }
     return updated;
   }
 
-  deleteWatch(id: number): DeleteWatchResponse {
-    const result = this.db.db
+  async deleteWatch(id: number): Promise<DeleteWatchResponse> {
+    const result = await this.db.db
       .delete(watches)
       .where(eq(watches.id, id))
       .run();
 
-    if (result.changes === 0) {
+    if (getAffectedRows(result) === 0) {
       throw new WatchNotFoundError(`Watch not found: ${id}`);
     }
 
     return { deleted: true, id };
   }
 
-  listWatchMatches(options?: {
+  async listWatchMatches(options?: {
     unreadOnly?: boolean;
     watchId?: number;
-  }): WatchMatchesResponse {
-    const allRows = this.db.db
+  }): Promise<WatchMatchesResponse> {
+    const allRows = await this.db.db
       .select({
         match: watchMatches,
         watch: watches,
@@ -337,7 +341,7 @@ export class WatchService {
       return true;
     });
 
-    const matches = this.hydrateWatchMatchRows(filteredRows);
+    const matches = await this.hydrateWatchMatchRows(filteredRows);
 
     return {
       matches,
@@ -346,8 +350,8 @@ export class WatchService {
     };
   }
 
-  getWatchMatchById(id: number): WatchMatchDto | null {
-    const row = this.db.db
+  async getWatchMatchById(id: number): Promise<WatchMatchDto | null> {
+    const row = await this.db.db
       .select({
         match: watchMatches,
         watch: watches,
@@ -365,15 +369,16 @@ export class WatchService {
       return null;
     }
 
-    return this.hydrateWatchMatchRows([row])[0] ?? null;
+    const hydrated = await this.hydrateWatchMatchRows([row]);
+    return hydrated[0] ?? null;
   }
 
-  markWatchMatchSeen(id: number, seen = true): WatchMatchDto {
+  async markWatchMatchSeen(id: number, seen = true): Promise<WatchMatchDto> {
     if (typeof seen !== "boolean") {
       throw new WatchValidationError("seen skal være en boolean");
     }
 
-    const existing = this.db.db
+    const existing = await this.db.db
       .select({ id: watchMatches.id })
       .from(watchMatches)
       .where(eq(watchMatches.id, id))
@@ -385,7 +390,7 @@ export class WatchService {
 
     const nowIso = this.clock().toISOString();
 
-    this.db.db
+    await this.db.db
       .update(watchMatches)
       .set({
         isSeen: seen,
@@ -394,17 +399,17 @@ export class WatchService {
       .where(eq(watchMatches.id, id))
       .run();
 
-    const updated = this.getWatchMatchById(id);
+    const updated = await this.getWatchMatchById(id);
     if (!updated) {
       throw new WatchNotFoundError(`Fund ikke fundet: ${id}`);
     }
     return updated;
   }
 
-  markAllWatchMatchesSeen(): MarkAllWatchMatchesSeenResponse {
+  async markAllWatchMatchesSeen(): Promise<MarkAllWatchMatchesSeenResponse> {
     const nowIso = this.clock().toISOString();
 
-    const result = this.db.db
+    const result = await this.db.db
       .update(watchMatches)
       .set({
         isSeen: true,
@@ -414,19 +419,19 @@ export class WatchService {
       .run();
 
     return {
-      updatedCount: result.changes,
+      updatedCount: getAffectedRows(result),
       unreadCount: 0,
     };
   }
 
-  private hydrateWatchMatchRows(
+  private async hydrateWatchMatchRows(
     rows: ReadonlyArray<{
       match: typeof watchMatches.$inferSelect;
       watch: typeof watches.$inferSelect;
       offer: typeof offers.$inferSelect;
       chain: typeof chains.$inferSelect;
     }>,
-  ): WatchMatchDto[] {
+  ): Promise<WatchMatchDto[]> {
     if (rows.length === 0) {
       return [];
     }
@@ -444,7 +449,7 @@ export class WatchService {
       }
     }
 
-    const { productsById, categoriesById } = hydrateProductsAndCategories(
+    const { productsById, categoriesById } = await hydrateProductsAndCategories(
       this.db,
       productIds,
       categoryIds,
@@ -501,7 +506,7 @@ export class WatchService {
     });
   }
 
-  private validateWatchFields(input: {
+  private async validateWatchFields(input: {
     name: string | undefined;
     targetType: WatchTargetType;
     targetProductId: string | null;
@@ -512,7 +517,7 @@ export class WatchService {
     thresholdUnit: StandardUnit | null;
     chainIds: string[] | null;
     isActive: boolean;
-  }): {
+  }): Promise<{
     name: string;
     targetType: WatchTargetType;
     targetProductId: string | null;
@@ -523,7 +528,7 @@ export class WatchService {
     thresholdUnit: StandardUnit | null;
     chainIds: string[] | null;
     isActive: boolean;
-  } {
+  }> {
     if (
       typeof input.targetType !== "string" ||
       !VALID_TARGET_TYPES.has(input.targetType)
@@ -559,7 +564,7 @@ export class WatchService {
       if (!rawId) {
         throw new WatchValidationError("targetProductId skal angives");
       }
-      const product = this.db.db
+      const product = await this.db.db
         .select({ id: products.id, name: products.name })
         .from(products)
         .where(eq(products.id, rawId))
@@ -577,7 +582,7 @@ export class WatchService {
       if (!rawId) {
         throw new WatchValidationError("targetCategoryId skal angives");
       }
-      const category = this.db.db
+      const category = await this.db.db
         .select({ id: categories.id, name: categories.name })
         .from(categories)
         .where(eq(categories.id, rawId))
@@ -641,13 +646,11 @@ export class WatchService {
 
     let validatedChainIds: string[] | null = null;
     if (input.chainIds !== null) {
-      const knownChains = new Set(
-        this.db.db
-          .select({ id: chains.id })
-          .from(chains)
-          .all()
-          .map((c) => c.id),
-      );
+      const chainRows = await this.db.db
+        .select({ id: chains.id })
+        .from(chains)
+        .all();
+      const knownChains = new Set(chainRows.map((c) => c.id));
       validatedChainIds = validateChainIdList(input.chainIds, knownChains, {
         fieldName: "chainIds",
         emptyMessage:

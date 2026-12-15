@@ -23,16 +23,16 @@ export interface HydratedProductsAndCategories {
  * Batch-hydrates canonical Products and Categories (including each Product's
  * fallback categoryId) in at most two SQLite queries.
  */
-export function hydrateProductsAndCategories(
+export async function hydrateProductsAndCategories(
   db: AppDatabase,
   productIds: ReadonlySet<string>,
   initialCategoryIds: ReadonlySet<string>,
-): HydratedProductsAndCategories {
+): Promise<HydratedProductsAndCategories> {
   const categoryIds = new Set<string>(initialCategoryIds);
   const productsById = new Map<string, HydratedProductRecord>();
 
   if (productIds.size > 0) {
-    const productRows = db.db
+    const productRows = await db.db
       .select({
         id: products.id,
         name: products.name,
@@ -51,7 +51,7 @@ export function hydrateProductsAndCategories(
 
   const categoriesById = new Map<string, HydratedCategoryRecord>();
   if (categoryIds.size > 0) {
-    const categoryRows = db.db
+    const categoryRows = await db.db
       .select({ id: categories.id, name: categories.name })
       .from(categories)
       .where(inArray(categories.id, [...categoryIds]))

@@ -1,4 +1,5 @@
 import { asc, desc, eq } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import type {
   ChainSyncStatusDto,
   SyncChainResultDto,
@@ -82,7 +83,8 @@ export class SyncService {
   private readonly db: AppDatabase;
   private readonly dataSource: CircularDataSource;
   private readonly clock: Clock;
-  private readonly classifier: OfferClassifier;
+  private readonly baseClassifier: OfferClassifier;
+  private readonly aliasRulesService: AliasRulesService;
   private readonly watchEvaluator: WatchEvaluator;
 
   constructor(options: {
@@ -95,14 +97,12 @@ export class SyncService {
     this.db = options.db;
     this.dataSource = options.dataSource;
     this.clock = options.clock;
-    const aliasRulesService = new AliasRulesService({
+    this.aliasRulesService = new AliasRulesService({
       db: options.db,
       clock: options.clock,
     });
-    this.classifier = new AliasRuleOfferClassifier({
-      loadRules: () => aliasRulesService.getPersistedRules(),
-      baseClassifier: options.classifier ?? new DeterministicOfferClassifier(),
-    });
+    this.baseClassifier =
+      options.classifier ?? new DeterministicOfferClassifier();
     this.watchEvaluator =
       options.watchEvaluator ??
       new WatchEvaluator({
@@ -114,7 +114,7 @@ export class SyncService {
   async runSync(trigger: SyncTrigger = "manual"): Promise<SyncRunResponse> {
     const startedAt = this.clock().toISOString();
 
-    const runRecord = this.db.db
+    const runRecord = await this.db.db
       .insert(syncRuns)
       .values({
         startedAt,
@@ -127,19 +127,30 @@ export class SyncService {
       .returning()
       .get();
 
-    const allChains = this.db.db
+    if (!runRecord) {
+      throw new Error("Kunne ikke oprette synkroniseringskørsel.");
+    }
+
+    const persistedAliasRules =
+      await this.aliasRulesService.getPersistedRules();
+    const classifier = new AliasRuleOfferClassifier({
+      loadRules: () => persistedAliasRules,
+      baseClassifier: this.baseClassifier,
+    });
+
+    const allChains = await this.db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
       .all();
 
-    const allCategories = this.db.db
+    const allCategories = await this.db.db
       .select({ id: categories.id, name: categories.name })
       .from(categories)
       .orderBy(asc(categories.sortOrder))
       .all();
 
-    const existingProducts: ExistingProductCandidate[] = this.db.db
+    const existingProducts: ExistingProductCandidate[] = await this.db.db
       .select({
         id: products.id,
         name: products.name,
@@ -149,6 +160,11 @@ export class SyncService {
       })
       .from(products)
       .all();
+
+    const productsByNormalizedKey = new Map<string, ExistingProductCandidate>();
+    for (const product of existingProducts) {
+      productsByNormalizedKey.set(product.normalizedKey, product);
+    }
 
     let totalCircularsIngested = 0;
     let totalOffersIngested = 0;
@@ -174,8 +190,11 @@ export class SyncService {
 
           const newlyCreatedProducts: ExistingProductCandidate[] = [];
           const circularOfferIds: string[] = [];
-
-          this.db.sqlite.transaction(() => {
+          const txProducts = [...existingProducts];
+          const batchStatements: [
+            BatchItem<"sqlite">,
+            ...BatchItem<"sqlite">[],
+          ] = [
             this.db.db
               .insert(circulars)
               .values({
@@ -205,40 +224,37 @@ export class SyncService {
                   rawSnapshot: JSON.stringify(circular.rawSnapshot),
                   lastSyncedAt: chainSyncTime,
                 },
-              })
-              .run();
+              }),
+          ];
 
-            const txProducts = [...existingProducts];
+          for (const offer of fetchedOffers) {
+            const offerId = `${chain.id}:${circularId}:${offer.externalId}`;
+            const unitPrice = normalizeUnitPrice({
+              title: offer.title,
+              description: offer.description,
+              totalPrice: offer.totalPrice,
+              rawQuantity: offer.rawQuantity,
+            });
 
-            for (const offer of fetchedOffers) {
-              const offerId = `${chain.id}:${circularId}:${offer.externalId}`;
-              const unitPrice = normalizeUnitPrice({
-                title: offer.title,
-                description: offer.description,
-                totalPrice: offer.totalPrice,
-                rawQuantity: offer.rawQuantity,
-              });
+            const classification = classifier.classify({
+              title: offer.title,
+              description: offer.description,
+              isNonFood: circular.isNonFood,
+              chainId: chain.id,
+              existingProducts: txProducts,
+              categories: allCategories,
+            });
 
-              const classification = this.classifier.classify({
-                title: offer.title,
-                description: offer.description,
-                isNonFood: circular.isNonFood,
-                chainId: chain.id,
-                existingProducts: txProducts,
-                categories: allCategories,
-              });
+            let resolvedProductId = classification.productId;
+            if (!classification.matchedExistingProduct) {
+              const byKey = productsByNormalizedKey.get(
+                classification.normalizedKey,
+              );
 
-              let resolvedProductId = classification.productId;
-              if (!classification.matchedExistingProduct) {
-                const byKey = this.db.db
-                  .select({ id: products.id })
-                  .from(products)
-                  .where(eq(products.normalizedKey, classification.normalizedKey))
-                  .get();
-
-                if (byKey) {
-                  resolvedProductId = byKey.id;
-                } else {
+              if (byKey) {
+                resolvedProductId = byKey.id;
+              } else {
+                batchStatements.push(
                   this.db.db
                     .insert(products)
                     .values({
@@ -250,21 +266,23 @@ export class SyncService {
                       createdAt: chainSyncTime,
                       updatedAt: chainSyncTime,
                     })
-                    .onConflictDoNothing()
-                    .run();
+                    .onConflictDoNothing(),
+                );
 
-                  const created: ExistingProductCandidate = {
-                    id: classification.productId,
-                    name: classification.productName,
-                    normalizedKey: classification.normalizedKey,
-                    brand: classification.brand,
-                    categoryId: classification.categoryId,
-                  };
-                  txProducts.push(created);
-                  newlyCreatedProducts.push(created);
-                }
+                const created: ExistingProductCandidate = {
+                  id: classification.productId,
+                  name: classification.productName,
+                  normalizedKey: classification.normalizedKey,
+                  brand: classification.brand,
+                  categoryId: classification.categoryId,
+                };
+                productsByNormalizedKey.set(created.normalizedKey, created);
+                txProducts.push(created);
+                newlyCreatedProducts.push(created);
               }
+            }
 
+            batchStatements.push(
               this.db.db
                 .insert(offers)
                 .values({
@@ -331,12 +349,13 @@ export class SyncService {
                     rawSnapshot: JSON.stringify(offer.rawSnapshot),
                     lastSyncedAt: chainSyncTime,
                   },
-                })
-                .run();
+                }),
+            );
 
-              circularOfferIds.push(offerId);
-            }
-          })();
+            circularOfferIds.push(offerId);
+          }
+
+          await this.db.db.batch(batchStatements);
 
           existingProducts.push(...newlyCreatedProducts);
           for (const id of circularOfferIds) {
@@ -350,7 +369,7 @@ export class SyncService {
         totalOffersIngested += chainOffersCount;
         successCount += 1;
 
-        this.db.db
+        await this.db.db
           .insert(syncChainResults)
           .values({
             syncRunId: runRecord.id,
@@ -377,7 +396,7 @@ export class SyncService {
         const message =
           error instanceof Error ? error.message : "Ukendt fejl under synkronisering";
 
-        this.db.db
+        await this.db.db
           .insert(syncChainResults)
           .values({
             syncRunId: runRecord.id,
@@ -403,7 +422,7 @@ export class SyncService {
     }
 
     if (ingestedOfferIds.size > 0) {
-      this.watchEvaluator.evaluateOffers([...ingestedOfferIds]);
+      await this.watchEvaluator.evaluateOffers([...ingestedOfferIds]);
     }
 
     const finishedAt = this.clock().toISOString();
@@ -414,7 +433,7 @@ export class SyncService {
           ? "partial_failure"
           : "failed";
 
-    this.db.db
+    await this.db.db
       .update(syncRuns)
       .set({
         finishedAt,
@@ -437,15 +456,15 @@ export class SyncService {
     };
   }
 
-  getSyncStatus(): SyncStatusResponse {
+  async getSyncStatus(): Promise<SyncStatusResponse> {
     const nowMs = this.clock().getTime();
-    const allChains = this.db.db
+    const allChains = await this.db.db
       .select()
       .from(chains)
       .orderBy(asc(chains.sortOrder))
       .all();
 
-    const allResults = this.db.db
+    const allResults = await this.db.db
       .select()
       .from(syncChainResults)
       .orderBy(desc(syncChainResults.id))
