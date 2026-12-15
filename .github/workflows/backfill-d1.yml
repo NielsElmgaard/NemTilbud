@@ -1,0 +1,91 @@
+name: Backfill D1
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Backfill mode (dry-run or apply)"
+        required: true
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - apply
+      backup:
+        description: "Export and upload encrypted D1 SQL backup before applying"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: sync-d1
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    name: Backfill Cloudflare D1
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure D1 database ID from secret
+        if: inputs.mode == 'apply' && inputs.backup == true
+        env:
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: node scripts/configure-d1-id.mjs
+
+      - name: Export and encrypt pre-backfill D1 SQL backup
+        if: inputs.mode == 'apply' && inputs.backup == true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BACKUP_PASSPHRASE:-}" ]; then
+            echo "::error::BACKUP_PASSPHRASE secret mangler eller er tom. Afbryder backup for at undgå ukrypterede data." >&2
+            exit 1
+          fi
+          mkdir -p backups
+          trap 'rm -f backups/nemtilbud-backup.sql' EXIT
+          npx --yes wrangler@4 d1 export nemtilbud --remote --output=backups/nemtilbud-backup.sql
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+            -in backups/nemtilbud-backup.sql \
+            -out backups/nemtilbud-backup.sql.enc \
+            -pass env:BACKUP_PASSPHRASE
+          rm -f backups/nemtilbud-backup.sql
+
+      - name: Upload encrypted pre-backfill D1 backup artifact
+        if: inputs.mode == 'apply' && inputs.backup == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: nemtilbud-d1-pre-backfill-${{ github.run_id }}
+          path: backups/nemtilbud-backup.sql.enc
+          retention-days: 60
+          if-no-files-found: error
+
+      - name: Run D1 backfill
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.mode }}" = "apply" ]; then
+            npm run backfill:d1 -- --apply
+            echo "--- Verifying idempotency (post-apply dry-run) ---"
+            npm run backfill:d1 -- --dry-run
+          else
+            npm run backfill:d1 -- --dry-run
+          fi
