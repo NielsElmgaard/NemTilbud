@@ -11,7 +11,7 @@ import type {
 } from "../../shared/types.js";
 import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
 import { AliasRulesService } from "../alias-rules/alias-rules-service.js";
-import type { AppDatabase } from "../db/database.js";
+import { type AppDatabase, batchInChunks } from "../db/database.js";
 import {
   categories,
   chains,
@@ -45,6 +45,7 @@ export interface ConfiguredSyncServiceOptions {
   settingsService?: SettingsService;
   watchEventBus?: WatchEventBus;
   onWatchMatched?: WatchMatchedListener;
+  syncDispatcher?: SyncDispatcher;
 }
 
 /**
@@ -75,6 +76,7 @@ export function createConfiguredSyncService(
     clock,
     classifier: options.classifier,
     watchEvaluator,
+    syncDispatcher: options.syncDispatcher,
   });
 }
 
@@ -102,6 +104,7 @@ export class SyncService {
   private readonly baseClassifier: OfferClassifier;
   private readonly aliasRulesService: AliasRulesService;
   private readonly watchEvaluator: WatchEvaluator;
+  private readonly syncDispatcher?: SyncDispatcher;
 
   constructor(options: {
     db: AppDatabase;
@@ -109,6 +112,7 @@ export class SyncService {
     clock: Clock;
     classifier?: OfferClassifier;
     watchEvaluator?: WatchEvaluator;
+    syncDispatcher?: SyncDispatcher;
   }) {
     this.db = options.db;
     this.dataSource = options.dataSource;
@@ -125,6 +129,7 @@ export class SyncService {
         db: options.db,
         clock: options.clock,
       });
+    this.syncDispatcher = options.syncDispatcher;
   }
 
   private isRunningRowStale(startedAt: string, nowMs: number): boolean {
@@ -539,7 +544,7 @@ export class SyncService {
               circularOfferIds.push(offerId);
             }
 
-            await this.db.db.batch(batchStatements);
+            await batchInChunks(this.db.db, batchStatements);
 
             existingProducts.push(...newlyCreatedProducts);
             for (const id of circularOfferIds) {
@@ -741,6 +746,7 @@ export class SyncService {
       chains: chainStatuses,
       isRunning,
       latestRun,
+      autoSyncOnStale: !this.syncDispatcher,
     };
   }
 }

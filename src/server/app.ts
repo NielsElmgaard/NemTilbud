@@ -153,6 +153,7 @@ export function createApp(options: CreateAppOptions): Hono {
     settingsService,
     watchEventBus: options.watchEventBus,
     onWatchMatched: options.onWatchMatched,
+    syncDispatcher: options.syncDispatcher,
   });
   const nextWeekWarningService = new NextWeekWarningService({ db, clock });
   const priceHistoryService = new PriceHistoryService({ db, clock });

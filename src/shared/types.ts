@@ -239,6 +239,7 @@ export interface SyncStatusResponse {
   chains: ChainSyncStatusDto[];
   isRunning?: boolean;
   latestRun?: SyncRunSummaryDto | null;
+  autoSyncOnStale?: boolean;
 }
 
 export interface SyncChainResultDto {

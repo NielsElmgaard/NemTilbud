@@ -290,4 +290,71 @@ describe("NemTilbud Password Auth React UI seam (#47)", () => {
     expect(logoutCalls).toBe(1);
     expect(screen.queryByRole("dialog", { name: "Indstillinger" })).not.toBeInTheDocument();
   });
+
+  it("does not flash .app-shell or LoginView while /api/auth/session is pending, and uses Glossary-compliant copy in LoginView", async () => {
+    let resolveSession!: (res: Response) => void;
+    const pendingSessionPromise = new Promise<Response>((resolve) => {
+      resolveSession = resolve;
+    });
+
+    const stubFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/auth/session") {
+        return pendingSessionPromise;
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    const { container } = render(<App fetchImpl={stubFetch} />);
+
+    // While session check is pending: neither .app-shell nor password login form is mounted
+    expect(container.querySelector(".app-shell")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /tilbud/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/adgangskode/i)).not.toBeInTheDocument();
+
+    // Resolve as unauthenticated -> LoginView mounts with Glossary-compliant Danish copy
+    resolveSession(jsonResponse({ authenticated: false, authEnabled: true }));
+
+    expect(await screen.findByLabelText(/adgangskode/i)).toBeInTheDocument();
+    expect(container.querySelector(".app-shell")).not.toBeInTheDocument();
+    expect(screen.queryByText(/overvågninger/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/nye fund/i)).toBeInTheDocument();
+  });
+
+  it("fails closed on non-404 /api/auth/session 500 or network errors without mounting .app-shell and supports retry", async () => {
+    const user = userEvent.setup();
+    let sessionCallCount = 0;
+    const protectedCalls: string[] = [];
+
+    const stubFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/auth/session") {
+        sessionCallCount += 1;
+        if (sessionCallCount === 1) {
+          return jsonResponse({ error: "Intern serverfejl" }, 500);
+        }
+        return jsonResponse({ authenticated: false, authEnabled: true });
+      }
+
+      protectedCalls.push(`${method} ${url}`);
+      return jsonResponse({ error: "Ikke logget ind" }, 401);
+    };
+
+    const { container } = render(<App fetchImpl={stubFetch} />);
+
+    // Fails closed: shows Danish error alert and retry button, never mounts .app-shell or calls protected routes
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/intern serverfejl/i);
+    expect(container.querySelector(".app-shell")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /tilbud/i })).not.toBeInTheDocument();
+    expect(protectedCalls).toHaveLength(0);
+
+    // Retry resolves session check and shows LoginView
+    await user.click(screen.getByRole("button", { name: /prøv igen/i }));
+    expect(await screen.findByLabelText(/adgangskode/i)).toBeInTheDocument();
+    expect(sessionCallCount).toBe(2);
+    expect(protectedCalls).toHaveLength(0);
+  });
 });

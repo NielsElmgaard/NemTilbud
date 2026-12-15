@@ -6,7 +6,7 @@ import type {
   ProductPriceHistoryResponse,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/database.js";
+import { type AppDatabase, queryInChunks } from "../db/database.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
@@ -192,27 +192,29 @@ export class PriceHistoryService {
     const historyByProductAndUnit = new Map<string, number[]>();
 
     if (productIds.length > 0) {
-      const historicalRows = await this.db.db
-        .select({
-          chainId: offers.chainId,
-          circularId: offers.circularId,
-          externalId: offers.externalId,
-          productId: offers.productId,
-          unitPriceMin: offers.unitPriceMin,
-          unitPriceMax: offers.unitPriceMax,
-          standardUnit: offers.standardUnit,
-        })
-        .from(offers)
-        .where(
-          and(
-            inArray(offers.productId, productIds),
-            isNotNull(offers.unitPriceMin),
-            isNotNull(offers.standardUnit),
-            lte(offers.validFrom, windowEndIso),
-            gte(offers.validTo, windowStartIso),
-          ),
-        )
-        .all();
+      const historicalRows = await queryInChunks(productIds, (chunk) =>
+        this.db.db
+          .select({
+            chainId: offers.chainId,
+            circularId: offers.circularId,
+            externalId: offers.externalId,
+            productId: offers.productId,
+            unitPriceMin: offers.unitPriceMin,
+            unitPriceMax: offers.unitPriceMax,
+            standardUnit: offers.standardUnit,
+          })
+          .from(offers)
+          .where(
+            and(
+              inArray(offers.productId, chunk),
+              isNotNull(offers.unitPriceMin),
+              isNotNull(offers.standardUnit),
+              lte(offers.validFrom, windowEndIso),
+              gte(offers.validTo, windowStartIso),
+            ),
+          )
+          .all(),
+      );
 
       const seenOfferKeys = new Set<string>();
       for (const row of historicalRows) {

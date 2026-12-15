@@ -215,11 +215,13 @@ function AppContent({
   const logoutMutation = useLogoutMutation(fetcher);
 
   const isAuthSessionChecking = authSessionQuery.isPending;
+  const isAuthSessionError = authSessionQuery.isError;
   const authEnabled = authSessionQuery.data?.authEnabled ?? false;
   const isAuthenticated =
     !isAuthSessionChecking &&
+    !isAuthSessionError &&
     !forcedUnauthenticated &&
-    (authSessionQuery.data?.authenticated ?? true);
+    authSessionQuery.data?.authenticated === true;
 
   // Reference & sync status queries (run once authenticated)
   const syncStatusQuery = useSyncStatusQuery(
@@ -291,6 +293,7 @@ function AppContent({
       if (!hasAutoCheckedRef.current) {
         hasAutoCheckedRef.current = true;
         if (
+          (syncStatusQuery.data?.autoSyncOnStale ?? true) &&
           syncStatusQuery.data?.isStale &&
           !syncStatusQuery.data?.isRunning
         ) {
@@ -325,6 +328,7 @@ function AppContent({
     isReferenceReady,
     runAutoSync,
     settingsData,
+    syncStatusQuery.data?.autoSyncOnStale,
     syncStatusQuery.data?.isRunning,
     syncStatusQuery.data?.isStale,
     syncStatusQuery.isError,
@@ -823,8 +827,44 @@ function AppContent({
   const bannerMessage =
     displayedError ?? syncRunFailureMessage ?? syncBannerMessage;
 
-  const showLoginView =
-    forcedUnauthenticated || (!isAuthSessionChecking && !isAuthenticated);
+  if (isAuthSessionChecking && !forcedUnauthenticated) {
+    return (
+      <div className="login-shell" role="status" aria-live="polite">
+        <main className="login-card">
+          <h1 className="login-title">NemTilbud</h1>
+          <p className="login-subtitle">Kontrollerer adgang...</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (isAuthSessionError && !forcedUnauthenticated) {
+    return (
+      <div className="login-shell">
+        <main className="login-card">
+          <h1 className="login-title">NemTilbud</h1>
+          <div className="login-form">
+            <div role="alert" className="alert-banner">
+              {extractErrorMessage(
+                authSessionQuery.error,
+                "Kunne ikke kontrollere login-status.",
+              )}
+            </div>
+            <button
+              type="button"
+              className="refresh-button login-submit-button"
+              onClick={() => void authSessionQuery.refetch()}
+              disabled={authSessionQuery.isFetching}
+            >
+              {authSessionQuery.isFetching ? "Prøver igen..." : "Prøv igen"}
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const showLoginView = forcedUnauthenticated || !isAuthenticated;
 
   if (showLoginView) {
     return (

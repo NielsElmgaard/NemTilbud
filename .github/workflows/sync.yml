@@ -54,14 +54,7 @@ jobs:
         if: github.event_name == 'schedule' || inputs.backup == true
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const id = (process.env.CLOUDFLARE_D1_DATABASE_ID || "").trim();
-            if (!id) process.exit(0);
-            const raw = fs.readFileSync("wrangler.jsonc", "utf8");
-            fs.writeFileSync("wrangler.jsonc", raw.replace("REPLACE_WITH_D1_DATABASE_ID", id));
-          '
+        run: node scripts/configure-d1-id.mjs
 
       - name: Export and encrypt D1 SQL backup
         if: github.event_name == 'schedule' || inputs.backup == true
