@@ -10,7 +10,7 @@ import type {
   OfferWindow,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import { PriceHistoryService } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";

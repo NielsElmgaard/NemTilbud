@@ -6,7 +6,7 @@ import type {
   ProductPriceHistoryResponse,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 

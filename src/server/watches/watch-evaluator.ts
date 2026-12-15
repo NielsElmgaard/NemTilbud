@@ -4,7 +4,7 @@ import type {
   WatchConditionType,
   WatchTargetType,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import {
   categories,
   offers,

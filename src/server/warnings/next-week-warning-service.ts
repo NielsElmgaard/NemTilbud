@@ -4,7 +4,7 @@ import type {
   NextWeekWarningKind,
   StandardUnit,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { chains, offers, products } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 

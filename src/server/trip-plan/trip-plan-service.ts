@@ -6,7 +6,7 @@ import type {
   TripPlanFreeTextEntryDto,
   TripPlanPriorityMode,
 } from "../../shared/types.js";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase } from "../db/database.js";
 import { chains, offers } from "../db/schema.js";
 import {
   VALID_TRIP_PLAN_PRIORITY_MODES,
