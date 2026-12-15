@@ -11,6 +11,7 @@ on:
       - ".githooks/**"
       - "skills-lock.json"
       - ".github/workflows/sync.yml"
+      - ".github/workflows/backfill-d1.yml"
   pull_request:
     branches:
       - main
