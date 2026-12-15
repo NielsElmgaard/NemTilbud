@@ -495,4 +495,404 @@ describe("Ticket #55 Unit Price normalization quality (HTTP API + SQLite seam)",
       packSizeDisplay: "1,5–1,98 l",
     });
   });
+
+  it("ignores decimal price suffixes before Stk., treats bag liter sizes as capacity rather than liquid volume, and parses Danish rl. roll counts (#59)", async () => {
+    const byExtId = await syncAndFetchOffers([
+      makeOffer({
+        externalId: "banana-decimal-stk",
+        title: "Rainforestbanan",
+        description: "Klasse 1. Pr. stk. 2,00 Stk.",
+        totalPrice: 2,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "trash-bags-capacity",
+        title: "Skrald-let affaldsposer",
+        description: "15 eller 20 liter. Pr. stk. max. 0,34 Normalpris 10,25",
+        totalPrice: 5.12,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "freezer-bags-capacity",
+        title: "Fryseposer eller bagepapir",
+        description: "2, 4 eller 8 liter fryseposer eller 12 ark bagepapir.\nPr. stk. max. 0,42",
+        totalPrice: 5,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "lambi-rl-rolls",
+        title: "Lambi everyday toiletpapir eller classic køkkenrulle",
+        description: "8 rl. toiletpapir eller 4 rl. køkkenrulle.\nPr. kg max. 37,19",
+        totalPrice: 18,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+    ]);
+
+    expect(byExtId.get("banana-decimal-stk")).toMatchObject({
+      unitPriceMin: 2,
+      unitPriceMax: 2,
+      standardUnit: "stk",
+      packSizeDisplay: "1 stk.",
+    });
+
+    expect(byExtId.get("trash-bags-capacity")).toMatchObject({
+      unitPriceMin: 0.34,
+      unitPriceMax: 0.34,
+      standardUnit: "stk",
+    });
+
+    expect(byExtId.get("freezer-bags-capacity")).toMatchObject({
+      unitPriceMin: 0.42,
+      unitPriceMax: 0.42,
+      standardUnit: "stk",
+    });
+
+    expect(byExtId.get("lambi-rl-rolls")).toMatchObject({
+      unitPriceMin: 2.25,
+      unitPriceMax: 4.5,
+      standardUnit: "stk",
+      packSizeDisplay: "4–8 ruller",
+    });
+  });
+
+  it("keeps non-food capacity and weight specs (1,5 l espresso tank, 30 l backpack, Vægt 300 g) as kr/stk while still computing multi-pack counts (#59)", async () => {
+    const byExtId = await syncAndFetchOffers([
+      makeOffer({
+        externalId: "nonfood-espresso-capacity",
+        title: "SILVERCREST Espressomaskine",
+        description: "Aftagelig vandtank: 1,5 l. 15 bar.",
+        totalPrice: 499,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "nonfood-backpack-volume",
+        title: "CRIVIT Vandrerygsæk",
+        description: "Volumen: ca. 30 l.",
+        totalPrice: 99,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "nonfood-hairdryer-weight",
+        title: "CIEN Mini-hårtørrer",
+        description: "Vægt 300 g. Effekt: 800 W",
+        totalPrice: 199,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "nonfood-candles-4pak",
+        title: "Laklys, lysestager eller vase",
+        description: "4-pak H15 cm",
+        totalPrice: 29,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+    ]);
+
+    expect(byExtId.get("nonfood-espresso-capacity")).toMatchObject({
+      unitPriceMin: 499,
+      unitPriceMax: 499,
+      standardUnit: "stk",
+      packSizeDisplay: "1 stk.",
+    });
+
+    expect(byExtId.get("nonfood-backpack-volume")).toMatchObject({
+      unitPriceMin: 99,
+      unitPriceMax: 99,
+      standardUnit: "stk",
+      packSizeDisplay: "1 stk.",
+    });
+
+    expect(byExtId.get("nonfood-hairdryer-weight")).toMatchObject({
+      unitPriceMin: 199,
+      unitPriceMax: 199,
+      standardUnit: "stk",
+      packSizeDisplay: "1 stk.",
+    });
+
+    expect(byExtId.get("nonfood-candles-4pak")).toMatchObject({
+      unitPriceMin: 7.25,
+      unitPriceMax: 7.25,
+      standardUnit: "stk",
+      packSizeDisplay: "4-pak",
+    });
+  });
+
+  it("handles rawQuantity piecesFrom when size is total pack weight, applies v/N multi-buy packs to text ranges, trusts Stk. pris on 1 pcs defaults, and keeps pr.-person menu prices unsplit (#59)", async () => {
+    const byExtId = await syncAndFetchOffers([
+      makeOffer({
+        externalId: "entrecote-total-weight",
+        title: "ARGENTINSK ENTRECOTE",
+        description: "SKARP PRIS\nKg pris 349,88.",
+        totalPrice: 139.95,
+        rawQuantity: {
+          unitSymbol: "g",
+          siUnitSymbol: "kg",
+          siFactor: 0.001,
+          sizeFrom: 400,
+          sizeTo: 400,
+          piecesFrom: 2,
+          piecesTo: 2,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "vaniljebudding-2pak-total",
+        title: "DR. OETKER Vaniljebudding",
+        description: "2-pak. 160 g. Pr. kg 93,44",
+        totalPrice: 14.95,
+        rawQuantity: {
+          unitSymbol: "g",
+          siUnitSymbol: "kg",
+          siFactor: 0.001,
+          sizeFrom: 160,
+          sizeTo: 160,
+          piecesFrom: 2,
+          piecesTo: 2,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "tulip-bacon-500g",
+        title: "TULIP Bacon i tern eller skiver",
+        description: "500 g. Pr. kg 78,00",
+        totalPrice: 39,
+        rawQuantity: {
+          unitSymbol: "g",
+          siUnitSymbol: "kg",
+          siFactor: 0.001,
+          sizeFrom: 100,
+          sizeTo: 250,
+          piecesFrom: 2,
+          piecesTo: 5,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "tena-v3-stk",
+        title: "TENA ELLER LIBRESSE",
+        description: "Bind eller Trusseindlæg. Flere varianter. 6-60 stk. Max. stk. pris v/3 stk. 5,55.",
+        totalPrice: 99.95,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 3,
+          piecesTo: 3,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "stagelys-explicit-stk",
+        title: "STAGELYS",
+        description: "Rillede i Hvid, Grøn eller Aubergine.2,2x17,5 cm. Brændetid 5 timer. Stk. pris 6,25.",
+        totalPrice: 25,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "nytaarsmenu-per-person",
+        title: "NYTÅRSMENU",
+        description: "PR. PERSON MINIMUM 2 KUVERTER",
+        totalPrice: 350,
+        rawQuantity: {
+          unitSymbol: "pcs",
+          siUnitSymbol: "pcs",
+          siFactor: 1,
+          sizeFrom: 1,
+          sizeTo: 1,
+          piecesFrom: 1,
+          piecesTo: 1,
+          piecesMin: 2,
+          piecesMax: null,
+        },
+      }),
+    ]);
+
+    expect(byExtId.get("entrecote-total-weight")).toMatchObject({
+      unitPriceMin: 349.88,
+      unitPriceMax: 349.88,
+      standardUnit: "kg",
+      packSizeDisplay: "400 g",
+    });
+
+    expect(byExtId.get("vaniljebudding-2pak-total")).toMatchObject({
+      unitPriceMin: 93.44,
+      unitPriceMax: 93.44,
+      standardUnit: "kg",
+      packSizeDisplay: "160 g",
+    });
+
+    expect(byExtId.get("tulip-bacon-500g")).toMatchObject({
+      unitPriceMin: 78,
+      unitPriceMax: 78,
+      standardUnit: "kg",
+      packSizeDisplay: "500 g",
+    });
+
+    expect(byExtId.get("tena-v3-stk")).toMatchObject({
+      unitPriceMin: 0.56,
+      unitPriceMax: 5.55,
+      standardUnit: "stk",
+    });
+
+    expect(byExtId.get("stagelys-explicit-stk")).toMatchObject({
+      unitPriceMin: 6.25,
+      unitPriceMax: 6.25,
+      standardUnit: "stk",
+    });
+
+    expect(byExtId.get("nytaarsmenu-per-person")).toMatchObject({
+      unitPriceMin: 350,
+      unitPriceMax: 350,
+      standardUnit: "stk",
+      minBuyQuantity: 2,
+    });
+  });
+
+  it("preserves unit price ranges for multipack count ranges (15-18 x 33 cl) and multi-size multipacks (12 x 33 cl eller 12 x 25 cl) (#59)", async () => {
+    const byExtId = await syncAndFetchOffers([
+      makeOffer({
+        externalId: "multipack-piece-range",
+        title: "TUBORG/CARLSBERG Øl",
+        description: "15-18 x 33 cl. Pr. l maks. 13,94",
+        totalPrice: 69,
+        rawQuantity: {
+          unitSymbol: "cl",
+          siUnitSymbol: "l",
+          siFactor: 0.01,
+          sizeFrom: 33,
+          sizeTo: 33,
+          piecesFrom: 15,
+          piecesTo: 18,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+      makeOffer({
+        externalId: "multipack-two-sizes",
+        title: "GRIMBERGEN ELLER 1664",
+        description: "1664 Blanc 12 x 33 cl eller Grimbergen 12 x 25 cl. Max. literpris 23,00.",
+        totalPrice: 69,
+        rawQuantity: {
+          unitSymbol: "cl",
+          siUnitSymbol: "l",
+          siFactor: 0.01,
+          sizeFrom: 25,
+          sizeTo: 33,
+          piecesFrom: 12,
+          piecesTo: 12,
+          piecesMin: null,
+          piecesMax: null,
+        },
+      }),
+    ]);
+
+    expect(byExtId.get("multipack-piece-range")).toMatchObject({
+      unitPriceMin: 11.62,
+      unitPriceMax: 13.94,
+      standardUnit: "l",
+      packSizeDisplay: "15–18 x 33 cl",
+    });
+
+    expect(byExtId.get("multipack-two-sizes")).toMatchObject({
+      unitPriceMin: 17.42,
+      unitPriceMax: 23,
+      standardUnit: "l",
+      packSizeDisplay: "12 x 25–33 cl",
+    });
+  });
 });

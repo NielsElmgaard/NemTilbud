@@ -684,4 +684,95 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
       expect(history.points).toHaveLength(1);
     }
   });
+
+  it("guards Royal brand against fish titles (Royal Skagenfood), strips Lidl catalog bracket numbers ([ 5 ]), and matches compound-spaced Chef Select variants (#59)", async () => {
+    const app = await syncFixture(
+      {
+        "rema-1000": [makeCircular("rema-1000", "rema-w49")],
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        netto: [makeCircular("netto", "netto-w49")],
+      },
+      {
+        "rema-w49": [
+          makeOffer({
+            externalId: "royal-skagenfood-laks",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Royal Skagenfood filet long sliced eller økologisk koldrøget laks",
+            totalPrice: 69,
+          }),
+        ],
+        "netto-w49": [
+          makeOffer({
+            externalId: "royal-oel",
+            circularExternalId: "netto-w49",
+            chainExternalId: "netto",
+            title: "Royal Øl",
+            totalPrice: 69,
+          }),
+        ],
+        "lidl-w49": [
+          makeOffer({
+            externalId: "crivit-bracketed-5",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CRIVIT [ 5 ] Skistrømper",
+            totalPrice: 30,
+          }),
+          makeOffer({
+            externalId: "crivit-plain",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CRIVIT Skistrømper",
+            totalPrice: 30,
+          }),
+          makeOffer({
+            externalId: "chef-select-hyphen",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CHEF SELECT Chili-cheese-nuggets, gouda-ringe eller mozzarellasticks",
+            totalPrice: 18,
+          }),
+          makeOffer({
+            externalId: "chef-select-compound",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "CHEF SELECT Chili-cheese-nuggets, goudaringe eller mozzarellasticks",
+            totalPrice: 18,
+          }),
+        ],
+      },
+    );
+
+    const offersRes = await app.request("/api/offers?window=current&includeNonFood=true");
+    expect(offersRes.status).toBe(200);
+    const body = (await offersRes.json()) as OffersResponse;
+
+    const royalSalmon = body.groups.find((g) =>
+      g.bestOffer.externalId === "royal-skagenfood-laks",
+    );
+    expect(royalSalmon).toBeDefined();
+    expect(royalSalmon?.brand).toBeNull();
+    expect(royalSalmon?.categoryId).toBe("fisk-og-skaldyr");
+
+    const royalBeer = body.groups.find((g) =>
+      g.bestOffer.externalId === "royal-oel",
+    );
+    expect(royalBeer?.brand).toBe("Royal");
+
+    const crivitGroup = body.groups.find((g) =>
+      g.bestOffer.externalId === "crivit-bracketed-5" ||
+      g.bestOffer.externalId === "crivit-plain",
+    );
+    expect(crivitGroup).toBeDefined();
+    expect(crivitGroup?.productName).toBe("CRIVIT Skistrømper");
+    expect(crivitGroup?.offerCount).toBe(2);
+
+    const chefSelectGroup = body.groups.find((g) =>
+      g.bestOffer.externalId === "chef-select-hyphen" ||
+      g.bestOffer.externalId === "chef-select-compound",
+    );
+    expect(chefSelectGroup).toBeDefined();
+    expect(chefSelectGroup?.offerCount).toBe(2);
+  });
 });
