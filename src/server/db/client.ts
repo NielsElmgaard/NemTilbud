@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS offers (
   member_requirement_label TEXT,
   member_min_basket_spend REAL,
   member_price_unparsed INTEGER NOT NULL DEFAULT 0,
+  listed_in_non_food_circular INTEGER NOT NULL DEFAULT 0,
   raw_quantity_json TEXT,
   raw_snapshot TEXT NOT NULL,
   first_synced_at TEXT NOT NULL,
@@ -245,6 +246,10 @@ const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   { name: "member_min_basket_spend", definition: "REAL" },
   {
     name: "member_price_unparsed",
+    definition: "INTEGER NOT NULL DEFAULT 0",
+  },
+  {
+    name: "listed_in_non_food_circular",
     definition: "INTEGER NOT NULL DEFAULT 0",
   },
 ];

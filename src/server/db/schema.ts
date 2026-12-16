@@ -106,6 +106,11 @@ export const offers = sqliteTable(
     memberPriceUnparsed: integer("member_price_unparsed", { mode: "boolean" })
       .notNull()
       .default(false),
+    listedInNonFoodCircular: integer("listed_in_non_food_circular", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(false),
     rawQuantityJson: text("raw_quantity_json"),
     rawSnapshot: text("raw_snapshot").notNull(),
     firstSyncedAt: text("first_synced_at").notNull(),

@@ -28,8 +28,11 @@ import {
   syncRuns,
 } from "../db/schema.js";
 import {
+  makesProductNonFood,
+  resolveOfferNonFood,
+} from "../matching/non-food-resolution.js";
+import {
   DeterministicOfferClassifier,
-  NONFOOD_CATEGORY_ID,
   isNonFoodCategory,
   shouldRepairNonFoodCategory,
   type ExistingProductCandidate,
@@ -55,6 +58,7 @@ import {
   buildOfferDeduplicationKey,
   clusterOverlappingOffers,
   compareOfferPriority,
+  findOffersListedThroughDuplicates,
   maxValidityTimestamp,
   minValidityTimestamp,
   offersOverlap,
@@ -134,7 +138,7 @@ export type CloudSyncDispatchResult =
 interface OfferMergeBounds {
   validFrom: string;
   validTo: string;
-  isNonFood: boolean;
+  listedInNonFoodCircular: boolean;
 }
 
 interface CoalescedOfferUpdate {
@@ -143,7 +147,7 @@ interface CoalescedOfferUpdate {
   fallbackSource: DeduplicationOfferCandidate | ExistingOfferRow;
   validFrom: string;
   validTo: string;
-  isNonFood: boolean;
+  listedInNonFoodCircular: boolean;
 }
 
 interface CanonicalOfferCluster {
@@ -170,6 +174,8 @@ interface CollectedChainIngestionData {
   repairedCategoryByProductId: Map<string, string>;
 }
 
+type FetchedOffer = Awaited<ReturnType<CircularDataSource["fetchOffers"]>>[number];
+
 function externalTupleKey(circularId: string, externalId: string): string {
   return `${circularId}\0${externalId}`;
 }
@@ -179,6 +185,14 @@ function shouldUseIncomingOfferMetadata(
   incomingOffer: DeduplicationOfferCandidate,
   sameExternalTuple: boolean,
 ): boolean {
+  // The incoming Offer was resolved with the merged Non-food Circular signal;
+  // a stored copy that never saw it cannot supply Category or Unit Price (#75).
+  if (
+    incomingOffer.listedInNonFoodCircular &&
+    !currentMetadataSource.listedInNonFoodCircular
+  ) {
+    return true;
+  }
   const sameNonFoodClass =
     Boolean(currentMetadataSource.isNonFood) === Boolean(incomingOffer.isNonFood);
   return (
@@ -204,7 +218,8 @@ function buildOfferUpdateSet(
     validTo: bounds.validTo,
     publishedAt: source.publishedAt ?? fallback.publishedAt,
     circularPage: source.circularPage ?? fallback.circularPage,
-    isNonFood: bounds.isNonFood,
+    isNonFood: source.isNonFood,
+    listedInNonFoodCircular: bounds.listedInNonFoodCircular,
     productId: source.productId,
     categoryId: source.categoryId,
     brand: source.brand,
@@ -528,8 +543,7 @@ export class SyncService {
   private classifyAndBuildCandidateOffer(params: {
     chainId: string;
     circularId: string;
-    circular: ExternalCircular;
-    offer: Awaited<ReturnType<CircularDataSource["fetchOffers"]>>[number];
+    offer: FetchedOffer;
     chainSyncTime: string;
     context: ChainSyncContext;
     txProducts: ExistingProductCandidate[];
@@ -537,11 +551,11 @@ export class SyncService {
     newlyCreatedProducts: ExistingProductCandidate[];
     repairedCategoryByProductId: Map<string, string>;
     productStatements: BatchItem<"sqlite">[];
+    listedInNonFoodCircular: boolean;
   }): DeduplicationOfferCandidate {
     const {
       chainId,
       circularId,
-      circular,
       offer,
       chainSyncTime,
       context,
@@ -550,12 +564,13 @@ export class SyncService {
       newlyCreatedProducts,
       repairedCategoryByProductId,
       productStatements,
+      listedInNonFoodCircular,
     } = params;
 
     const classification = context.classifier.classify({
       title: offer.title,
       description: offer.description,
-      isNonFood: circular.isNonFood,
+      isNonFood: listedInNonFoodCircular,
       chainId,
       existingProducts: txProducts,
       categories: context.allCategories,
@@ -567,13 +582,15 @@ export class SyncService {
       classification.normalizedKey,
       context.validCategoryIds,
     );
-    const resolvedCategoryId =
-      circular.isNonFood && !hasCategoryOverride
-        ? NONFOOD_CATEGORY_ID
-        : classification.categoryId;
-    const resolvedIsNonFood =
-      (circular.isNonFood && !hasCategoryOverride) ||
-      isNonFoodCategory(resolvedCategoryId);
+    const { categoryId: resolvedCategoryId, isNonFood: resolvedIsNonFood } =
+      resolveOfferNonFood({
+        title: offer.title,
+        description: offer.description,
+        listedInNonFoodCircular,
+        classifiedCategoryId: classification.categoryId,
+        hasCategoryOverride,
+        validCategoryIds: context.validCategoryIds,
+      });
 
     const { memberPricing, unitPrice } = normalizeOfferPricing({
       chainId,
@@ -625,13 +642,22 @@ export class SyncService {
       }
     }
 
+    // The Product follows the non-food status this Offer resolved to: back to
+    // a food Category, or up to non-food when a Non-food Circular listing made
+    // the Offer non-food (matching backfill's Product Category).
     if (
       existingProductToRepair &&
-      shouldRepairNonFoodCategory(
-        circular.isNonFood,
+      existingProductToRepair.categoryId !== resolvedCategoryId &&
+      (shouldRepairNonFoodCategory(
+        resolvedIsNonFood,
         existingProductToRepair.categoryId,
         resolvedCategoryId,
-      )
+      ) ||
+        (makesProductNonFood({
+          listedInNonFoodCircular,
+          isNonFood: resolvedIsNonFood,
+        }) &&
+          !isNonFoodCategory(existingProductToRepair.categoryId)))
     ) {
       existingProductToRepair.categoryId = resolvedCategoryId;
       repairedCategoryByProductId.set(
@@ -666,6 +692,7 @@ export class SyncService {
       publishedAt: offer.publishedAt,
       circularPage: offer.circularPage,
       isNonFood: resolvedIsNonFood,
+      listedInNonFoodCircular,
       productId: resolvedProductId,
       categoryId: resolvedCategoryId,
       brand: classification.brand,
@@ -685,11 +712,15 @@ export class SyncService {
   /**
    * Fetches Circulars and Offers for one Chain, classifies Offers against a
    * shallow-copied Product list, and queues Circular/Product DB statements.
+   * Offers whose duplicate (fetched now, or a stored Offer of the Chain) is
+   * listed in a Non-food Circular are classified again with that signal, so
+   * every copy of a duplicate cluster resolves its non-food status alike (#75).
    */
   private async collectChainIngestionData(
     chainId: string,
     chainSyncTime: string,
     context: ChainSyncContext,
+    existingChainOffers: readonly ExistingOfferRow[],
   ): Promise<CollectedChainIngestionData> {
     const fetchedCirculars = sortCircularsForIngestion(
       await this.dataSource.fetchCirculars([chainId]),
@@ -704,6 +735,29 @@ export class SyncService {
       txProducts.map((p) => [p.normalizedKey, p]),
     );
     const candidateOffers: DeduplicationOfferCandidate[] = [];
+    const fetchedOffersByCandidateId = new Map<
+      string,
+      { circularId: string; offer: FetchedOffer }
+    >();
+
+    const classifyFetchedOffer = (
+      circularId: string,
+      offer: FetchedOffer,
+      listedInNonFoodCircular: boolean,
+    ) =>
+      this.classifyAndBuildCandidateOffer({
+        chainId,
+        circularId,
+        offer,
+        chainSyncTime,
+        context,
+        txProducts,
+        txProductsByNormalizedKey,
+        newlyCreatedProducts,
+        repairedCategoryByProductId,
+        productStatements,
+        listedInNonFoodCircular,
+      });
 
     for (const circular of fetchedCirculars) {
       const circularId = `${circular.source}:${circular.externalId}`;
@@ -721,20 +775,27 @@ export class SyncService {
       );
 
       for (const offer of fetchedOffers) {
-        candidateOffers.push(
-          this.classifyAndBuildCandidateOffer({
-            chainId,
-            circularId,
-            circular,
-            offer,
-            chainSyncTime,
-            context,
-            txProducts,
-            txProductsByNormalizedKey,
-            newlyCreatedProducts,
-            repairedCategoryByProductId,
-            productStatements,
-          }),
+        const candidate = classifyFetchedOffer(
+          circularId,
+          offer,
+          circular.isNonFood,
+        );
+        candidateOffers.push(candidate);
+        fetchedOffersByCandidateId.set(candidate.id, { circularId, offer });
+      }
+    }
+
+    const listedThroughDuplicates = findOffersListedThroughDuplicates([
+      ...candidateOffers,
+      ...existingChainOffers.filter((row) => row.listedInNonFoodCircular),
+    ]);
+    for (let i = 0; i < candidateOffers.length; i += 1) {
+      const fetched = fetchedOffersByCandidateId.get(candidateOffers[i]!.id);
+      if (fetched && listedThroughDuplicates.has(candidateOffers[i]!.id)) {
+        candidateOffers[i] = classifyFetchedOffer(
+          fetched.circularId,
+          fetched.offer,
+          true,
         );
       }
     }
@@ -766,7 +827,7 @@ export class SyncService {
           fallbackSource: incomingOffer,
           validFrom: incomingOffer.validFrom,
           validTo: incomingOffer.validTo,
-          isNonFood: incomingOffer.isNonFood,
+          listedInNonFoodCircular: incomingOffer.listedInNonFoodCircular,
         });
         return;
       }
@@ -792,8 +853,9 @@ export class SyncService {
           existingRow.validTo,
           incomingOffer.validTo,
         ),
-        isNonFood:
-          Boolean(existingRow.isNonFood) && Boolean(incomingOffer.isNonFood),
+        listedInNonFoodCircular:
+          Boolean(existingRow.listedInNonFoodCircular) ||
+          incomingOffer.listedInNonFoodCircular,
       });
       return;
     }
@@ -817,8 +879,8 @@ export class SyncService {
       existingUpdate.validTo,
       incomingOffer.validTo,
     );
-    existingUpdate.isNonFood =
-      existingUpdate.isNonFood && Boolean(incomingOffer.isNonFood);
+    existingUpdate.listedInNonFoodCircular ||=
+      incomingOffer.listedInNonFoodCircular;
   }
 
   /**
@@ -889,7 +951,7 @@ export class SyncService {
               {
                 validFrom: update.validFrom,
                 validTo: update.validTo,
-                isNonFood: update.isNonFood,
+                listedInNonFoodCircular: update.listedInNonFoodCircular,
               },
               chainSyncTime,
             ),
@@ -915,7 +977,7 @@ export class SyncService {
               {
                 validFrom: offer.validFrom,
                 validTo: offer.validTo,
-                isNonFood: offer.isNonFood,
+                listedInNonFoodCircular: offer.listedInNonFoodCircular,
               },
               chainSyncTime,
             ),
@@ -944,7 +1006,7 @@ export class SyncService {
         ...summary.winner,
         validFrom: summary.validFrom,
         validTo: summary.validTo,
-        isNonFood: summary.isNonFood,
+        listedInNonFoodCircular: summary.listedInNonFoodCircular,
       };
       return {
         canonicalOffer,
@@ -1024,7 +1086,9 @@ export class SyncService {
           winner: winnerExisting,
           validFrom: winnerExisting.validFrom,
           validTo: winnerExisting.validTo,
-          isNonFood: Boolean(winnerExisting.isNonFood),
+          listedInNonFoodCircular: sortedMatches.some((row) =>
+            Boolean(row.listedInNonFoodCircular),
+          ),
           redundant,
         });
       }
@@ -1043,6 +1107,11 @@ export class SyncService {
         sameExternalTuple,
         isSameKeyOverlap,
       );
+      if (
+        sortedMatches.some((row) => row.listedInNonFoodCircular)
+      ) {
+        coalescedUpdates.get(winnerExisting.id)!.listedInNonFoodCircular = true;
+      }
     }
 
     if (collisionMerges.length > 0) {
@@ -1145,6 +1214,7 @@ export class SyncService {
         chain.id,
         chainSyncTime,
         context,
+        existingChainOffers,
       );
       const persistedOfferIds = await this.persistCanonicalChainOffers(
         existingChainOffers,

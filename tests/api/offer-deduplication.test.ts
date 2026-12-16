@@ -357,7 +357,7 @@ describe("Canonical Offer deduplication at ingestion (#66)", () => {
     expect(milk?.id).toBe("netto:fake:circ-a:milk-a");
   });
 
-  it("sorts non-food Circulars after food Circulars so Product categories are not polluted, prefers isNonFood=false, and computes mergedIsNonFood=all(isNonFood)", async () => {
+  it("sorts non-food Circulars after food Circulars so Product categories are not polluted, and resolves each merged Offer with the Non-food Circular signal (#75)", async () => {
     const db = createDatabase(":memory:");
     openDbs.push(db);
 
@@ -479,7 +479,9 @@ describe("Canonical Offer deduplication at ingestion (#66)", () => {
       ...g.alternativeOffers,
     ]);
     const lurpakOffer = allOffers.find((o) => o.title.includes("Lurpak"));
-    expect(lurpakOffer?.id).toBe("rema-1000:fake:rema-food-short:food-lurpak");
+    // Its own text places Lurpak in a food Category, so the Non-food Circular
+    // copy is food too and the longer validity window wins (ADR-0008).
+    expect(lurpakOffer?.id).toBe("rema-1000:fake:rema-nonfood-long:nf-lurpak");
     expect(lurpakOffer?.isNonFood).toBe(false);
     expect(lurpakOffer?.categoryId).toBe("smoer-og-blandingsprodukter");
     expect(lurpakOffer?.validFrom).toBe(longFrom);
@@ -1587,7 +1589,7 @@ describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", 
     );
   });
 
-  it("preserves food metadata and categoryId (isNonFood=false) when a non-food Circular is re-synced alone after a previous food overlap", async () => {
+  it("preserves the canonical ID and food categoryId (isNonFood=false) when a non-food Circular is re-synced alone after a previous food overlap", async () => {
     const db = createDatabase(":memory:");
     openDbs.push(db);
 
@@ -1704,8 +1706,10 @@ describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", 
     expect(persisted.id).toBe(originalId);
     expect(persisted.isNonFood).toBe(false);
     expect(persisted.categoryId).toBe("smoer-og-blandingsprodukter");
-    expect(persisted.title).toBe("Arla Lurpak Smør 200 g");
-    expect(persisted.description).toBe("200 g - Dansk smør");
+    // Lurpak's own text is food (#75), so the re-synced copy is food as well
+    // and, being the same external tuple, supplies the metadata.
+    expect(persisted.title).toBe("Lurpak Smør 200 g");
+    expect(persisted.description).toBe("200 g nonfood");
 
     const row = db.sqlite
       .prepare(

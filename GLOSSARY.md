@@ -12,6 +12,10 @@ _Avoid_: Store, supermarket, shop, retailer, branch
 A **Chain**'s periodic promotional flyer covering a defined validity window (current or upcoming week), containing a set of **Offers**.
 _Avoid_: Flyer, catalog, pamphlet, newspaper
 
+**Non-food Circular**:
+A **Circular** the **Chain** publishes for non-food goods. Being listed in one makes an **Offer** non-food unless its **Product** belongs in a food **Category** or an **Alias Rule** says otherwise; the signal survives deduplication with an **Offer** from a regular **Circular**.
+_Avoid_: Nonfood flyer, specialty catalog
+
 **Offer**:
 A single canonical promotional price for a **Product** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price**, **Category**, and an optional **Member Requirement** (with a non-member promotional fallback price when both exist).
 _Avoid_: Deal, discount, promo, item
