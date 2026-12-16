@@ -44,6 +44,7 @@ import {
   type OfferClassifier,
   promoteProductCandidateToNonFood,
   shouldUpgradeFallbackCategory,
+  slugifyDanish,
 } from "../matching/offer-classifier.js";
 import {
   type MemberPricingColumns,
@@ -317,6 +318,28 @@ function tokenizeNormalizedKey(normalizedKey: string): string[] {
     .split("-")
     .map((t) => t.trim())
     .filter((t) => t.length >= 2);
+}
+
+/**
+ * Two same-Brand Products whose item tokens (everything beyond the Brand) are
+ * disjoint are different items, not near-duplicates. A Brand-only Product has
+ * no item tokens and is never excluded here.
+ */
+function haveDisjointItemTokens(
+  a: { tokens: readonly string[]; brand: string | null },
+  b: { tokens: readonly string[]; brand: string | null },
+): boolean {
+  const brandTokens = new Set(
+    [a.brand, b.brand].flatMap((brand) =>
+      brand ? tokenizeNormalizedKey(slugifyDanish(brand)) : [],
+    ),
+  );
+  const itemTokensA = a.tokens.filter((t) => !brandTokens.has(t));
+  const itemTokensB = new Set(b.tokens.filter((t) => !brandTokens.has(t)));
+  if (itemTokensA.length === 0 || itemTokensB.size === 0) {
+    return false;
+  }
+  return !itemTokensA.some((t) => itemTokensB.has(t));
 }
 
 function trackFreshClassification(
@@ -1779,6 +1802,9 @@ export class BackfillService {
             b.brand &&
             a.brand.toLowerCase() !== b.brand.toLowerCase()
           ) {
+            continue;
+          }
+          if (haveDisjointItemTokens(a, b)) {
             continue;
           }
           const similarity = jaccardSimilarity(a.tokens, b.tokens);
