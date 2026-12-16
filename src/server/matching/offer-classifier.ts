@@ -45,6 +45,13 @@ export function isNonFoodCategory(categoryId: string): boolean {
   return categoryId === NONFOOD_CATEGORY_ID;
 }
 
+/** True for a food Category other than the fallback food Category. */
+export function isConcreteFoodCategory(categoryId: string): boolean {
+  return (
+    categoryId !== FALLBACK_FOOD_CATEGORY_ID && !isNonFoodCategory(categoryId)
+  );
+}
+
 /**
  * Returns true when an existing non-food Product category should be repaired
  * using a grocery Category classified for a food Offer.
@@ -62,17 +69,17 @@ export function shouldRepairNonFoodCategory(
 }
 
 /**
- * Returns true when a Product still in the fallback food Category should take
- * the concrete food Category an Offer's own text gives it.
+ * Returns true when something in the fallback food Category should move to a
+ * concrete food Category: a fallback Product to the Category its Offer's text
+ * gives, or a fallback Offer to its Product's concrete Category (#78).
  */
 export function shouldUpgradeFallbackCategory(
-  existingCategoryId: string,
-  classifiedCategoryId: string,
+  currentCategoryId: string,
+  candidateCategoryId: string,
 ): boolean {
   return (
-    existingCategoryId === FALLBACK_FOOD_CATEGORY_ID &&
-    classifiedCategoryId !== FALLBACK_FOOD_CATEGORY_ID &&
-    !isNonFoodCategory(classifiedCategoryId)
+    currentCategoryId === FALLBACK_FOOD_CATEGORY_ID &&
+    isConcreteFoodCategory(candidateCategoryId)
   );
 }
 

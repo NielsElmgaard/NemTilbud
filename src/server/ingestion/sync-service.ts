@@ -658,10 +658,10 @@ export class SyncService {
           resolvedCategoryId,
         )) ||
         shouldRepairNonFoodCategory(
-        resolvedIsNonFood,
-        existingProductToRepair.categoryId,
-        resolvedCategoryId,
-      ) ||
+          resolvedIsNonFood,
+          existingProductToRepair.categoryId,
+          resolvedCategoryId,
+        ) ||
         (makesProductNonFood({
           listedInNonFoodCircular,
           isNonFood: resolvedIsNonFood,

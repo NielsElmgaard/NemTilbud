@@ -36,6 +36,7 @@ import {
   DeterministicOfferClassifier,
   type ExistingProductCandidate,
   FALLBACK_FOOD_CATEGORY_ID,
+  isConcreteFoodCategory,
   isNonFoodCategory,
   jaccardSimilarity,
   NONFOOD_CATEGORY_ID,
@@ -411,11 +412,15 @@ function pickMajority<T extends string>(values: readonly T[], fallback: T): T {
 /**
  * Picks a Product's food Category by majority over its Offers' Categories.
  * Offers in the fallback food Category do not vote when any Offer has a
- * concrete Category, so one concrete copy is enough to lift the Product (#78).
+ * concrete food Category, so one concrete copy is enough to lift the Product
+ * (#78). A non-food copy does not silence them: only a Non-food Circular
+ * listing makes a Product non-food.
  */
 function pickProductFoodCategory(categoryIds: readonly string[]): string {
-  const concrete = categoryIds.filter((id) => id !== FALLBACK_FOOD_CATEGORY_ID);
-  const voters = concrete.length > 0 ? concrete : categoryIds;
+  const hasConcreteFood = categoryIds.some(isConcreteFoodCategory);
+  const voters = hasConcreteFood
+    ? categoryIds.filter((id) => id !== FALLBACK_FOOD_CATEGORY_ID)
+    : categoryIds;
   return pickMajority(voters, voters[0]!);
 }
 

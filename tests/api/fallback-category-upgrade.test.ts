@@ -144,6 +144,7 @@ describe("Fallback Category upgrade on sync (#78)", () => {
 
     expect(products).toHaveLength(1);
     expect(products[0]?.categoryId).toBe("oel-vin-og-spiritus");
+    expect(categoryByChain.meny).toBe("oel-vin-og-spiritus");
     expect(categoryByChain.netto).toBe("oel-vin-og-spiritus");
     expect(categoryByChain.lidl).toBe("oel-vin-og-spiritus");
     // Backfill agrees with what sync did.
@@ -164,108 +165,137 @@ describe("Fallback Category upgrade on sync (#78)", () => {
     expect(products[0]?.categoryId).toBe("maelk-og-mejeri");
     expect(categoryByChain.netto).toBe("maelk-og-mejeri");
   });
+});
 
-  it("backfill gives a Product with one fallback copy and one concrete copy the concrete Category in one apply", async () => {
-    const db = createDatabase(":memory:");
-    try {
-      const syncedAt = "2026-11-29T08:00:00.000Z";
-      await db.db.insert(schema.circulars).values(
-        ["meny", "netto"].map((chain) => ({
-          id: `fake:${chain}-w49`,
-          chainId: chain,
-          source: "fake",
-          externalId: `${chain}-w49`,
-          label: "Uge 49",
-          ...VALID_WINDOW,
-          isNonFood: false,
-          offerCount: 1,
-          rawSnapshot: "{}",
-          firstSyncedAt: syncedAt,
-          lastSyncedAt: syncedAt,
-        })),
-      );
-      // The state sync left before #78: both copies on the fallback Product.
-      await db.db.insert(schema.products).values({
-        id: "prod:an-2",
-        name: "ÀN/2",
-        normalizedKey: "an-2",
-        brand: null,
+/**
+ * Seeds the state sync left before #78 (every copy on a fallback Product,
+ * one copy per chain), runs one backfill apply, and reads the result back.
+ */
+async function backfillFallbackProduct(
+  title: string,
+  copies: Array<{ chain: string; description: string }>,
+) {
+  const db = createDatabase(":memory:");
+  try {
+    const syncedAt = "2026-11-29T08:00:00.000Z";
+    const productId = `prod:${title}`;
+    await db.db.insert(schema.circulars).values(
+      copies.map(({ chain }) => ({
+        id: `fake:${chain}-w49`,
+        chainId: chain,
+        source: "fake",
+        externalId: `${chain}-w49`,
+        label: "Uge 49",
+        ...VALID_WINDOW,
+        isNonFood: false,
+        offerCount: 1,
+        rawSnapshot: "{}",
+        firstSyncedAt: syncedAt,
+        lastSyncedAt: syncedAt,
+      })),
+    );
+    await db.db.insert(schema.products).values({
+      id: productId,
+      name: title,
+      normalizedKey: title,
+      brand: null,
+      categoryId: "kolonial-og-konserves",
+      createdAt: syncedAt,
+      updatedAt: syncedAt,
+    });
+    await db.db.insert(schema.offers).values(
+      copies.map(({ chain, description }) => ({
+        id: `${chain}:fake:${chain}-w49:${title}`,
+        chainId: chain,
+        circularId: `fake:${chain}-w49`,
+        source: "fake",
+        externalId: title,
+        title,
+        description,
+        totalPrice: 99,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        ...VALID_WINDOW,
+        circularPage: 1,
+        isNonFood: false,
+        productId,
         categoryId: "kolonial-og-konserves",
-        createdAt: syncedAt,
-        updatedAt: syncedAt,
-      });
-      await db.db.insert(schema.offers).values(
-        [
-          { chain: "meny", description: "Spanien. Mallorca. 75 cl" },
-          {
-            chain: "netto",
-            description: "Nyd denne unikke vin fra Mallorca. 75 cl",
-          },
-        ].map(({ chain, description }) => ({
-          id: `${chain}:fake:${chain}-w49:an-2`,
-          chainId: chain,
-          circularId: `fake:${chain}-w49`,
-          source: "fake",
-          externalId: "an-2",
-          title: "ÀN/2",
-          description,
-          totalPrice: 99,
-          prePrice: null,
-          currency: "DKK",
-          imageUrl: null,
-          ...VALID_WINDOW,
-          circularPage: 1,
-          isNonFood: false,
-          productId: "prod:an-2",
-          categoryId: "kolonial-og-konserves",
-          brand: null,
-          unitPriceMin: 132,
-          unitPriceMax: 132,
-          standardUnit: "l",
-          minBuyQuantity: 1,
-          packSizeDisplay: "75 cl",
-          rawQuantityJson: null,
-          rawSnapshot: "{}",
-          firstSyncedAt: syncedAt,
-          lastSyncedAt: syncedAt,
-        })),
-      );
+        brand: null,
+        unitPriceMin: null,
+        unitPriceMax: null,
+        standardUnit: null,
+        minBuyQuantity: 1,
+        packSizeDisplay: null,
+        rawQuantityJson: null,
+        rawSnapshot: "{}",
+        firstSyncedAt: syncedAt,
+        lastSyncedAt: syncedAt,
+      })),
+    );
 
-      const service = new BackfillService({
-        db,
-        clock: () => new Date("2026-11-30T10:00:00.000Z"),
-      });
-      await service.run({ dryRun: false });
+    const service = new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+    await service.run({ dryRun: false });
 
-      const app = createApp({
-        db,
-        dataSource: createFakeDataSource({}, {}),
-        clock: () => new Date("2026-11-30T10:00:00.000Z"),
-      });
-      const productsBody = (await (
-        await app.request("/api/products")
-      ).json()) as ProductsResponse;
-      expect(productsBody.products.map((p) => p.categoryId)).toEqual([
-        "oel-vin-og-spiritus",
-      ]);
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource({}, {}),
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+    const productsBody = (await (
+      await app.request("/api/products")
+    ).json()) as ProductsResponse;
+    const offersBody = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    const offerCategoryByChain = Object.fromEntries(
+      offersBody.groups
+        .flatMap((group) => [group.bestOffer, ...group.alternativeOffers])
+        .map((offer) => [offer.chainId, offer.categoryId]),
+    );
+    const secondDryRun = await service.run({ dryRun: true });
+    return {
+      productCategories: productsBody.products.map((p) => p.categoryId),
+      offerCategoryByChain,
+      secondDryRunHasChanges: secondDryRun.summary.hasChanges,
+    };
+  } finally {
+    db.close();
+  }
+}
 
-      const offersBody = (await (
-        await app.request("/api/offers?window=current&includeNonFood=true")
-      ).json()) as OffersResponse;
-      const offerCategories = offersBody.groups.flatMap((group) =>
-        [group.bestOffer, ...group.alternativeOffers].map(
-          (offer) => offer.categoryId,
-        ),
-      );
-      expect(offerCategories).toEqual([
-        "oel-vin-og-spiritus",
-        "oel-vin-og-spiritus",
-      ]);
+describe("Fallback Category upgrade on backfill (#78)", () => {
+  it("gives a Product with one fallback copy and one concrete copy the concrete Category in one apply", async () => {
+    const result = await backfillFallbackProduct("ÀN/2", [
+      { chain: "meny", description: "Spanien. Mallorca. 75 cl" },
+      {
+        chain: "netto",
+        description: "Nyd denne unikke vin fra Mallorca. 75 cl",
+      },
+    ]);
 
-      const secondReport = await service.run({ dryRun: true });
-      expect(secondReport.summary.hasChanges).toBe(false);
-    } finally {
-      db.close();
-    }
+    expect(result.productCategories).toEqual(["oel-vin-og-spiritus"]);
+    expect(result.offerCategoryByChain).toEqual({
+      meny: "oel-vin-og-spiritus",
+      netto: "oel-vin-og-spiritus",
+    });
+    expect(result.secondDryRunHasChanges).toBe(false);
+  });
+
+  it("keeps the fallback Category when the only other copy's text is non-food and no Non-food Circular lists it", async () => {
+    const result = await backfillFallbackProduct("Hyggesæt", [
+      { chain: "meny", description: "Pakke med 3" },
+      { chain: "netto", description: "Duftende stearinlys" },
+    ]);
+
+    expect(result.productCategories).toEqual(["kolonial-og-konserves"]);
+    expect(result.offerCategoryByChain).toEqual({
+      meny: "kolonial-og-konserves",
+      netto: "nonfood-og-diverse",
+    });
+    expect(result.secondDryRunHasChanges).toBe(false);
   });
 });
