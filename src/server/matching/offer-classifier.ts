@@ -46,6 +46,22 @@ export function isNonFoodCategory(categoryId: string): boolean {
 }
 
 /**
+ * Returns true when an existing non-food Product category should be repaired
+ * using a grocery Category classified from a non-non-food Circular.
+ */
+export function shouldRepairNonFoodCategory(
+  isNonFoodCircular: boolean,
+  existingCategoryId: string,
+  classifiedCategoryId: string,
+): boolean {
+  return (
+    !isNonFoodCircular &&
+    isNonFoodCategory(existingCategoryId) &&
+    !isNonFoodCategory(classifiedCategoryId)
+  );
+}
+
+/**
  * Upgrades an existing food Product candidate in place to NONFOOD_CATEGORY_ID.
  * Returns true if the candidate's category changed.
  */
@@ -2467,7 +2483,13 @@ export class DeterministicOfferClassifier implements OfferClassifier {
     );
     if (exactMatch) {
       const resolvedCategoryId =
-        input.isNonFood || isNonFoodCategory(categoryId)
+        shouldRepairNonFoodCategory(
+          input.isNonFood,
+          exactMatch.categoryId,
+          categoryId,
+        ) ||
+        input.isNonFood ||
+        isNonFoodCategory(categoryId)
           ? categoryId
           : exactMatch.categoryId;
       return {

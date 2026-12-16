@@ -918,26 +918,40 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     const d1AppDb = createD1Database(createStrictFakeD1(seedDb.sqlite));
     const OFFER_COUNT = 115;
 
-    // Seed 115 circulars on rema-1000 each with the same-titled offer so matchingOfferIds > 100
+    // Seed 115 non-overlapping weekly circulars on rema-1000 each with the same-titled offer so matchingOfferIds > 100
+    const baseStartMs = Date.parse("2024-09-14T23:00:00.000Z");
+    const weekMs = 7 * 24 * 60 * 60 * 1000;
+    const weekWindow = (idx: number) => ({
+      validFrom: new Date(baseStartMs + idx * weekMs).toISOString(),
+      validTo: new Date(baseStartMs + (idx + 1) * weekMs - 1000).toISOString(),
+      publishedAt: new Date(
+        baseStartMs + idx * weekMs - 3 * 24 * 60 * 60 * 1000,
+      ).toISOString(),
+    });
+
     const circularsList: ExternalCircular[] = Array.from(
       { length: OFFER_COUNT },
-      (_, idx) => ({
-        source: "fake",
-        externalId: `hist-c-${idx + 1}`,
-        chainExternalId: "rema-1000",
-        label: `Uge ${idx + 1}`,
-        validFrom: "2026-11-28T23:00:00.000Z",
-        validTo: "2026-12-05T22:59:59.000Z",
-        publishedAt: "2026-11-25T10:00:00.000Z",
-        isNonFood: false,
-        offerCount: 1,
-        rawSnapshot: { id: `hist-c-${idx + 1}` },
-      }),
+      (_, idx) => {
+        const window = weekWindow(idx);
+        return {
+          source: "fake",
+          externalId: `hist-c-${idx + 1}`,
+          chainExternalId: "rema-1000",
+          label: `Uge ${idx + 1}`,
+          validFrom: window.validFrom,
+          validTo: window.validTo,
+          publishedAt: window.publishedAt,
+          isNonFood: false,
+          offerCount: 1,
+          rawSnapshot: { id: `hist-c-${idx + 1}` },
+        };
+      },
     );
 
     const offersByCircular: Record<string, ExternalOffer[]> = {};
     for (let idx = 0; idx < OFFER_COUNT; idx++) {
       const circId = `hist-c-${idx + 1}`;
+      const window = weekWindow(idx);
       offersByCircular[circId] = [
         {
           source: "fake",
@@ -950,9 +964,9 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
           prePrice: null,
           currency: "DKK",
           imageUrl: null,
-          validFrom: "2026-11-28T23:00:00.000Z",
-          validTo: "2026-12-05T22:59:59.000Z",
-          publishedAt: "2026-11-25T10:00:00.000Z",
+          validFrom: window.validFrom,
+          validTo: window.validTo,
+          publishedAt: window.publishedAt,
           circularPage: 1,
           rawQuantity: null,
           rawSnapshot: {},
@@ -960,6 +974,7 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       ];
     }
     // Add a second distinct product to merge into
+    const firstWindow = weekWindow(0);
     offersByCircular["hist-c-1"]!.push({
       source: "fake",
       externalId: "target-prod-offer",
@@ -971,9 +986,9 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       prePrice: null,
       currency: "DKK",
       imageUrl: null,
-      validFrom: "2026-11-28T23:00:00.000Z",
-      validTo: "2026-12-05T22:59:59.000Z",
-      publishedAt: "2026-11-25T10:00:00.000Z",
+      validFrom: firstWindow.validFrom,
+      validTo: firstWindow.validTo,
+      publishedAt: firstWindow.publishedAt,
       circularPage: 2,
       rawQuantity: null,
       rawSnapshot: {},
@@ -1029,6 +1044,332 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       affectedOfferCount: number;
     };
     expect(mergeBody.affectedOfferCount).toBe(OFFER_COUNT);
+  });
+
+  it("deduplicates overlapping Circular Offers per Chain cleanly under strict D1 compatibility", async () => {
+    const seedDb = createDatabase(":memory:");
+    closables.push(seedDb);
+
+    const d1AppDb = createD1Database(createStrictFakeD1(seedDb.sqlite));
+
+    const weeklyFrom = "2026-11-28T23:00:00.000Z";
+    const weeklyTo = "2026-12-05T22:59:59.000Z";
+    const weekendFrom = "2026-12-03T23:00:00.000Z";
+    const weekendTo = "2026-12-05T22:59:59.000Z";
+
+    const app = createApp({
+      db: d1AppDb,
+      clock: () => new Date("2026-12-04T10:00:00.000Z"),
+      dataSource: createTestDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-weekend",
+              chainExternalId: "rema-1000",
+              label: "Weekend",
+              validFrom: weekendFrom,
+              validTo: weekendTo,
+              publishedAt: "2026-12-01T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: { id: "rema-weekend" },
+            },
+            {
+              source: "fake",
+              externalId: "rema-weekly",
+              chainExternalId: "rema-1000",
+              label: "Ugeavis",
+              validFrom: weeklyFrom,
+              validTo: weeklyTo,
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: 1,
+              rawSnapshot: { id: "rema-weekly" },
+            },
+          ],
+        },
+        {
+          "rema-weekend": [
+            {
+              source: "fake",
+              externalId: "w-end",
+              circularExternalId: "rema-weekend",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør 200 g",
+              description: "200 g",
+              totalPrice: 14,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: weekendFrom,
+              validTo: weekendTo,
+              publishedAt: "2026-12-01T10:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: {},
+            },
+          ],
+          "rema-weekly": [
+            {
+              source: "fake",
+              externalId: "w-all",
+              circularExternalId: "rema-weekly",
+              chainExternalId: "rema-1000",
+              title: "Lurpak Smør 200 g",
+              description: "200 g",
+              totalPrice: 14,
+              prePrice: null,
+              currency: "DKK",
+              imageUrl: null,
+              validFrom: weeklyFrom,
+              validTo: weeklyTo,
+              publishedAt: "2026-11-25T10:00:00.000Z",
+              circularPage: 1,
+              rawQuantity: null,
+              rawSnapshot: {},
+            },
+          ],
+        },
+      ),
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+    const syncBody = (await syncRes.json()) as {
+      totalOffersIngested: number;
+      chains: Array<{ chainId: string; offersCount: number }>;
+    };
+    expect(syncBody.totalOffersIngested).toBe(1);
+    expect(
+      syncBody.chains.find((c) => c.chainId === "rema-1000")?.offersCount,
+    ).toBe(1);
+
+    const offersRes = await app.request("/api/offers?window=current");
+    expect(offersRes.status).toBe(200);
+    const offersBody = (await offersRes.json()) as {
+      meta: { totalOffers: number };
+      groups: Array<{ bestOffer: { id: string } }>;
+    };
+    expect(offersBody.meta.totalOffers).toBe(1);
+    expect(offersBody.groups[0]?.bestOffer.id).toBe(
+      "rema-1000:fake:rema-weekly:w-all",
+    );
+  });
+
+  it("reconciles >110 pre-existing duplicate Offers, Shopping List entries, and Watch Matches and preserves canonical IDs across syncs under strict D1 limits", async () => {
+    const seedDb = createDatabase(":memory:");
+    closables.push(seedDb);
+
+    const fakeD1 = createStrictFakeD1(seedDb.sqlite);
+    const batchSizes: number[] = [];
+    const trackedD1: D1DatabaseLike = {
+      prepare: (q) => fakeD1.prepare(q),
+      exec: fakeD1.exec ? (q) => fakeD1.exec!(q) : undefined,
+      async batch<T = unknown>(statements: readonly D1PreparedStatementLike[]) {
+        batchSizes.push(statements.length);
+        return fakeD1.batch<T>(statements);
+      },
+    };
+    const d1AppDb = createD1Database(trackedD1);
+
+    const PAIR_COUNT = 115;
+    const weeklyFrom = "2026-11-28T23:00:00.000Z";
+    const weeklyTo = "2026-12-05T22:59:59.000Z";
+    const weekendFrom = "2026-12-03T23:00:00.000Z";
+    const weekendTo = "2026-12-06T22:59:59.000Z";
+    const nowIso = "2026-11-25T10:00:00.000Z";
+
+    // Seed 2 circulars + 115 duplicate offer pairs (230 offer rows) directly in SQLite
+    seedDb.sqlite
+      .prepare(
+        `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from, valid_to, published_at, is_non_food, offer_count, raw_snapshot, first_synced_at, last_synced_at)
+         VALUES (?, 'rema-1000', 'fake', ?, ?, ?, ?, ?, 0, ?, '{}', ?, ?)`,
+      )
+      .run("fake:pre-weekly", "pre-weekly", "Ugeavis", weeklyFrom, weeklyTo, nowIso, PAIR_COUNT, nowIso, nowIso);
+    seedDb.sqlite
+      .prepare(
+        `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from, valid_to, published_at, is_non_food, offer_count, raw_snapshot, first_synced_at, last_synced_at)
+         VALUES (?, 'rema-1000', 'fake', ?, ?, ?, ?, ?, 0, ?, '{}', ?, ?)`,
+      )
+      .run("fake:pre-weekend", "pre-weekend", "Weekend", weekendFrom, weeklyTo, "2026-12-01T10:00:00.000Z", PAIR_COUNT, nowIso, nowIso);
+
+    const insertProduct = seedDb.sqlite.prepare(
+      `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+       VALUES (?, ?, ?, NULL, 'kolonial-og-konserves', ?, ?)`,
+    );
+    const insertOffer = seedDb.sqlite.prepare(
+      `INSERT INTO offers (
+        id, chain_id, circular_id, source, external_id, title, description,
+        total_price, pre_price, currency, image_url, valid_from, valid_to, published_at,
+        circular_page, is_non_food, product_id, category_id, brand,
+        unit_price_min, unit_price_max, standard_unit, min_buy_quantity, pack_size_display,
+        raw_quantity_json, raw_snapshot, first_synced_at, last_synced_at
+      ) VALUES (?, 'rema-1000', ?, 'fake', ?, ?, '500 g', ?, NULL, 'DKK', NULL, ?, ?, ?, 1, 0, ?, 'kolonial-og-konserves', NULL, ?, ?, 'kg', 1, '500 g', NULL, '{}', ?, ?)`,
+    );
+    const insertShoppingEntry = seedDb.sqlite.prepare(
+      `INSERT INTO shopping_list_entries (kind, label, quantity, checked, selected_offer_id, product_id, category_id, created_at, updated_at)
+       VALUES ('offer', ?, 1, 0, ?, ?, 'kolonial-og-konserves', ?, ?)`,
+    );
+
+    const insertWatch = seedDb.sqlite.prepare(
+      `INSERT INTO watches (name, target_type, target_category_id, condition_type, is_active, created_at, updated_at)
+       VALUES ('Kolonial Watch', 'category', 'kolonial-og-konserves', 'any', 1, ?, ?)`,
+    );
+    const watchId = Number(insertWatch.run(nowIso, nowIso).lastInsertRowid);
+    const insertWatchMatch = seedDb.sqlite.prepare(
+      `INSERT INTO watch_matches (watch_id, offer_id, is_seen, seen_at, matched_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+
+    const toAlphaCode = (n: number): string => {
+      const a = String.fromCharCode(97 + Math.floor(n / (26 * 26)));
+      const b = String.fromCharCode(97 + (Math.floor(n / 26) % 26));
+      const c = String.fromCharCode(97 + (n % 26));
+      return `${a}${b}${c}`;
+    };
+
+    const nextSyncOffers: ExternalOffer[] = [];
+    for (let idx = 0; idx < PAIR_COUNT; idx += 1) {
+      const code = toAlphaCode(idx);
+      const productId = `prod:bulk-dup-${code}`;
+      const title = `Bulk dup ${code} 500 g`;
+      const price = 10 + (idx % 25);
+      const unitPrice = price * 2;
+      const winnerId = `rema-1000:fake:pre-weekly:w-${idx + 1}`;
+      const redundantId = `rema-1000:fake:pre-weekend:d-${idx + 1}`;
+
+      insertProduct.run(productId, title, `bulk-dup-${code}`, nowIso, nowIso);
+      insertOffer.run(
+        winnerId,
+        "fake:pre-weekly",
+        `w-${idx + 1}`,
+        title,
+        price,
+        weeklyFrom,
+        weeklyTo,
+        "2026-11-25T10:00:00.000Z",
+        productId,
+        unitPrice,
+        unitPrice,
+        nowIso,
+        nowIso,
+      );
+      insertOffer.run(
+        redundantId,
+        "fake:pre-weekend",
+        `d-${idx + 1}`,
+        title,
+        price,
+        weekendFrom,
+        weeklyTo,
+        "2026-12-01T10:00:00.000Z",
+        productId,
+        unitPrice,
+        unitPrice,
+        nowIso,
+        nowIso,
+      );
+
+      insertShoppingEntry.run(title, redundantId, productId, nowIso, nowIso);
+      insertWatchMatch.run(watchId, winnerId, 0, null, "2026-11-26T10:00:00.000Z");
+      insertWatchMatch.run(
+        watchId,
+        redundantId,
+        1,
+        "2026-12-02T09:00:00.000Z",
+        "2026-12-01T10:00:00.000Z",
+      );
+
+      nextSyncOffers.push({
+        source: "fake",
+        externalId: `ext-next-${idx + 1}`,
+        circularExternalId: "rema-next-weekend",
+        chainExternalId: "rema-1000",
+        title,
+        description: "500 g",
+        totalPrice: price,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: weekendFrom,
+        validTo: weekendTo,
+        publishedAt: "2026-12-02T10:00:00.000Z",
+        circularPage: 1,
+        rawQuantity: null,
+        rawSnapshot: {},
+      });
+    }
+
+    const app = createApp({
+      db: d1AppDb,
+      clock: () => new Date("2026-12-04T10:00:00.000Z"),
+      dataSource: createTestDataSource(
+        {
+          "rema-1000": [
+            {
+              source: "fake",
+              externalId: "rema-next-weekend",
+              chainExternalId: "rema-1000",
+              label: "Weekend Ekstra",
+              validFrom: weekendFrom,
+              validTo: weekendTo,
+              publishedAt: "2026-12-02T10:00:00.000Z",
+              isNonFood: false,
+              offerCount: PAIR_COUNT,
+              rawSnapshot: { id: "rema-next-weekend" },
+            },
+          ],
+        },
+        { "rema-next-weekend": nextSyncOffers },
+      ),
+    });
+
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+    expect(batchSizes.length).toBeGreaterThan(1);
+    expect(Math.max(...batchSizes)).toBeLessThanOrEqual(40);
+
+    const offersRes = await app.request("/api/offers?window=all");
+    expect(offersRes.status).toBe(200);
+    const offersBody = (await offersRes.json()) as {
+      meta: { totalOffers: number };
+      groups: Array<{ bestOffer: { id: string; validTo: string } }>;
+    };
+    expect(offersBody.meta.totalOffers).toBe(PAIR_COUNT);
+    expect(
+      offersBody.groups.every(
+        (g) =>
+          g.bestOffer.id.startsWith("rema-1000:fake:pre-weekly:w-") &&
+          g.bestOffer.validTo === weekendTo,
+      ),
+    ).toBe(true);
+
+    const listRes = await app.request("/api/shopping-list");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as {
+      entries: Array<{ selectedOfferId: string | null }>;
+    };
+    expect(listBody.entries).toHaveLength(PAIR_COUNT);
+    expect(
+      listBody.entries.every((e) =>
+        e.selectedOfferId?.startsWith("rema-1000:fake:pre-weekly:w-"),
+      ),
+    ).toBe(true);
+
+    const matchesRes = await app.request("/api/watch-matches");
+    expect(matchesRes.status).toBe(200);
+    const matchesBody = (await matchesRes.json()) as {
+      matches: Array<{ offerId: string; isSeen: boolean }>;
+    };
+    expect(matchesBody.matches).toHaveLength(PAIR_COUNT);
+    expect(
+      matchesBody.matches.every(
+        (m) =>
+          m.offerId.startsWith("rema-1000:fake:pre-weekly:w-") &&
+          m.isSeen === true,
+      ),
+    ).toBe(true);
   });
 
   it("runs BackfillService across >40 batches over strict Drizzle D1 adapter without BEGIN/COMMIT or db.sqlite", async () => {

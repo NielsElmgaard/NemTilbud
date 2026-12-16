@@ -13,7 +13,7 @@ A **Chain**'s periodic promotional flyer covering a defined validity window (cur
 _Avoid_: Flyer, catalog, pamphlet, newspaper
 
 **Offer**:
-A single promotional price listing from a **Chain**'s **Circular**, with a total price, pack size, **Unit Price**, and validity period, linked to a **Product** and **Category**.
+A single canonical promotional price for a **Product** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price** and **Category**.
 _Avoid_: Deal, discount, promo, item
 
 **Product**:

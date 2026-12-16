@@ -420,7 +420,7 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     expect(foodOnlyBody.meta.totalOffers).toBe(wineTitles.length);
   });
 
-  it("enforces isNonFood precedence on Products and Offers regardless of food vs non-food Circular sync order", async () => {
+  it("deduplicates overlapping food + non-food Circular Offers in favor of isNonFood=false and keeps non-food-only Offers hidden from grocery default view", async () => {
     // 1. Food circular synced FIRST across two sequential syncs, then non-food circular synced SECOND
     const dbFoodFirst = createDatabase(":memory:");
     dbsToClose.push(dbFoodFirst);
@@ -459,6 +459,13 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
               title: "Opbevaringsboks 5 liter",
               totalPrice: 39,
             }),
+            makeOffer({
+              externalId: "nonfood-only-pan",
+              circularExternalId: "netto-nonfood-w49",
+              chainExternalId: "netto",
+              title: "Stegepande 28 cm",
+              totalPrice: 99,
+            }),
           ];
         }
         return [];
@@ -471,7 +478,7 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
       clock: () => new Date("2026-11-30T10:00:00.000Z"),
     });
 
-    // Sync 1: only food circular exists -> Offer initially lands in kolonial-og-konserves
+    // Sync 1: only food circular exists -> Offer lands in kolonial-og-konserves
     expect((await appFoodFirst.request("/api/sync", { method: "POST" })).status).toBe(200);
     const beforeNonFoodRes = await appFoodFirst.request(
       "/api/offers?window=current&includeNonFood=true",
@@ -479,39 +486,27 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     const beforeNonFood = (await beforeNonFoodRes.json()) as OffersResponse;
     expect(beforeNonFood.groups[0]?.categoryId).toBe("kolonial-og-konserves");
 
-    // Sync 2: non-food circular containing the same Product is now synced
+    // Sync 2: overlapping non-food circular adds a duplicate box + a non-food-only pan
     includeNonFoodCircular = true;
     expect((await appFoodFirst.request("/api/sync", { method: "POST" })).status).toBe(200);
 
-    const hiddenRes = await appFoodFirst.request(
+    const groceryRes = await appFoodFirst.request(
       "/api/offers?window=current&includeNonFood=false",
     );
-    const hiddenBody = (await hiddenRes.json()) as OffersResponse;
-    expect(hiddenBody.groups).toHaveLength(0);
+    const groceryBody = (await groceryRes.json()) as OffersResponse;
+    expect(groceryBody.groups).toHaveLength(1);
+    expect(groceryBody.groups[0]?.bestOffer.isNonFood).toBe(false);
 
     const visibleRes = await appFoodFirst.request(
       "/api/offers?window=current&includeNonFood=true",
     );
     const visibleBody = (await visibleRes.json()) as OffersResponse;
-    expect(visibleBody.groups).toHaveLength(1);
-    expect(visibleBody.groups[0]?.categoryId).toBe("nonfood-og-diverse");
-    const syncedOffers = visibleBody.groups.flatMap((g) => [
-      g.bestOffer,
-      ...g.alternativeOffers,
-    ]);
-    expect(syncedOffers).toHaveLength(2);
-    for (const offer of syncedOffers) {
-      expect(offer.categoryId).toBe("nonfood-og-diverse");
-      expect(offer.isNonFood).toBe(true);
-    }
+    expect(visibleBody.groups).toHaveLength(2);
+    const panGroup = visibleBody.groups.find((g) => g.bestOffer.externalId === "nonfood-only-pan");
+    expect(panGroup?.categoryId).toBe("nonfood-og-diverse");
+    expect(panGroup?.bestOffer.isNonFood).toBe(true);
 
-    const productsRes = await appFoodFirst.request("/api/products");
-    const productsBody = (await productsRes.json()) as {
-      products: Array<{ categoryId: string }>;
-    };
-    expect(productsBody.products[0]?.categoryId).toBe("nonfood-og-diverse");
-
-    // 2. Non-food circular synced FIRST, food circular synced SECOND in the same sync run
+    // 2. Non-food circular returned FIRST, food circular returned SECOND in the same sync run
     const dbNonFoodFirst = createDatabase(":memory:");
     dbsToClose.push(dbNonFoodFirst);
 
@@ -549,19 +544,15 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     });
 
     expect((await appNonFoodFirst.request("/api/sync", { method: "POST" })).status).toBe(200);
-    const reverseHiddenBody = (await (
+    const reverseGroceryBody = (await (
       await appNonFoodFirst.request("/api/offers?window=current&includeNonFood=false")
     ).json()) as OffersResponse;
-    expect(reverseHiddenBody.groups).toHaveLength(0);
-
-    const reverseVisibleBody = (await (
-      await appNonFoodFirst.request("/api/offers?window=current&includeNonFood=true")
-    ).json()) as OffersResponse;
-    expect(reverseVisibleBody.groups).toHaveLength(1);
-    expect(reverseVisibleBody.groups[0]?.categoryId).toBe("nonfood-og-diverse");
+    expect(reverseGroceryBody.groups).toHaveLength(1);
+    expect(reverseGroceryBody.groups[0]?.bestOffer.isNonFood).toBe(false);
+    expect(reverseGroceryBody.meta.totalOffers).toBe(1);
   });
 
-  it("upgrades an existing Product in a non-fallback food Category (e.g. kaffe-og-te) to nonfood-og-diverse when later synced from a non-food Circular, unless overridden by a category_reassignment Alias Rule", async () => {
+  it("classifies distinct Offers from a non-food Circular as nonfood-og-diverse (unless overridden by category_reassignment Alias Rule) without hiding food Circular Offers on the same Product", async () => {
     const db = createDatabase(":memory:");
     dbsToClose.push(db);
 
@@ -657,19 +648,21 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     const visibleOffers = (await (
       await app.request("/api/offers?window=current&includeNonFood=true")
     ).json()) as OffersResponse;
-    const upgradedCoffeeGroup = visibleOffers.groups.find(
+    const coffeeGroupAfter = visibleOffers.groups.find(
       (g) => g.productId === coffeeGroup!.productId,
     );
-    expect(upgradedCoffeeGroup?.categoryId).toBe("nonfood-og-diverse");
+    expect(coffeeGroupAfter?.categoryId).toBe("kaffe-og-te");
     const coffeeOffers = [
-      upgradedCoffeeGroup!.bestOffer,
-      ...upgradedCoffeeGroup!.alternativeOffers,
+      coffeeGroupAfter!.bestOffer,
+      ...coffeeGroupAfter!.alternativeOffers,
     ];
     expect(coffeeOffers).toHaveLength(2);
-    for (const offer of coffeeOffers) {
-      expect(offer.categoryId).toBe("nonfood-og-diverse");
-      expect(offer.isNonFood).toBe(true);
-    }
+    const foodCoffeeOffer = coffeeOffers.find((o) => o.externalId === "food-coffee-jar");
+    const nonFoodCoffeeOffer = coffeeOffers.find((o) => o.externalId === "nonfood-coffee-jar");
+    expect(foodCoffeeOffer?.categoryId).toBe("kaffe-og-te");
+    expect(foodCoffeeOffer?.isNonFood).toBe(false);
+    expect(nonFoodCoffeeOffer?.categoryId).toBe("nonfood-og-diverse");
+    expect(nonFoodCoffeeOffer?.isNonFood).toBe(true);
 
     const preservedBabyGroup = visibleOffers.groups.find(
       (g) => g.productId === babyGroup!.productId,
@@ -690,13 +683,13 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     };
     expect(
       productsBody.products.find((p) => p.id === coffeeGroup!.productId)?.categoryId,
-    ).toBe("nonfood-og-diverse");
+    ).toBe("kaffe-og-te");
     expect(
       productsBody.products.find((p) => p.id === babyGroup!.productId)?.categoryId,
     ).toBe("baby-og-smaaboern");
   });
 
-  it("allows isNonFood fuzzy matching against an existing slightly differently titled food Product and upgrades it to nonfood-og-diverse without creating a duplicate Product", async () => {
+  it("allows isNonFood fuzzy matching against an existing slightly differently titled food Product without creating a duplicate Product or hiding the food Offer", async () => {
     const db = createDatabase(":memory:");
     dbsToClose.push(db);
 
@@ -758,34 +751,37 @@ describe("Offer Category classification & isNonFood precedence (#56)", () => {
     includeNonFoodCircular = true;
     expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
 
-    const hiddenRes = await app.request(
+    const groceryRes = await app.request(
       "/api/offers?window=current&includeNonFood=false",
     );
-    const hiddenBody = (await hiddenRes.json()) as OffersResponse;
-    expect(hiddenBody.groups).toHaveLength(0);
+    const groceryBody = (await groceryRes.json()) as OffersResponse;
+    expect(groceryBody.groups).toHaveLength(1);
+    expect(groceryBody.groups[0]?.bestOffer.externalId).toBe("food-bki");
 
     const visibleRes = await app.request(
       "/api/offers?window=current&includeNonFood=true",
     );
     const visibleBody = (await visibleRes.json()) as OffersResponse;
     expect(visibleBody.groups).toHaveLength(1);
-    expect(visibleBody.groups[0]?.categoryId).toBe("nonfood-og-diverse");
+    expect(visibleBody.groups[0]?.categoryId).toBe("kaffe-og-te");
 
     const syncedOffers = [
       visibleBody.groups[0]!.bestOffer,
       ...visibleBody.groups[0]!.alternativeOffers,
     ];
     expect(syncedOffers).toHaveLength(2);
-    for (const offer of syncedOffers) {
-      expect(offer.categoryId).toBe("nonfood-og-diverse");
-      expect(offer.isNonFood).toBe(true);
-    }
+    const foodBki = syncedOffers.find((o) => o.externalId === "food-bki");
+    const nonFoodBki = syncedOffers.find((o) => o.externalId === "nonfood-bki");
+    expect(foodBki?.categoryId).toBe("kaffe-og-te");
+    expect(foodBki?.isNonFood).toBe(false);
+    expect(nonFoodBki?.categoryId).toBe("nonfood-og-diverse");
+    expect(nonFoodBki?.isNonFood).toBe(true);
 
     const productsBody = (await (await app.request("/api/products")).json()) as {
       products: Array<{ id: string; categoryId: string }>;
     };
     expect(productsBody.products).toHaveLength(1);
-    expect(productsBody.products[0]?.categoryId).toBe("nonfood-og-diverse");
+    expect(productsBody.products[0]?.categoryId).toBe("kaffe-og-te");
   });
 
   it("prevents false-positive category regressions on compound words, tea, porter, mysli, baguette, smoothies, Nemt & Grønt glaze, and cosmetics brushes (#59)", async () => {
