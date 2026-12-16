@@ -42,6 +42,7 @@ import {
   type OfferClassificationResult,
   type OfferClassifier,
   promoteProductCandidateToNonFood,
+  shouldUpgradeFallbackCategory,
 } from "../matching/offer-classifier.js";
 import {
   type MemberPricingColumns,
@@ -405,6 +406,17 @@ function pickMajority<T extends string>(values: readonly T[], fallback: T): T {
     }
   }
   return best;
+}
+
+/**
+ * Picks a Product's food Category by majority over its Offers' Categories.
+ * Offers in the fallback food Category do not vote when any Offer has a
+ * concrete Category, so one concrete copy is enough to lift the Product (#78).
+ */
+function pickProductFoodCategory(categoryIds: readonly string[]): string {
+  const concrete = categoryIds.filter((id) => id !== FALLBACK_FOOD_CATEGORY_ID);
+  const voters = concrete.length > 0 ? concrete : categoryIds;
+  return pickMajority(voters, voters[0]!);
 }
 
 /**
@@ -896,10 +908,7 @@ export class BackfillService {
       );
       const chosenCategory = anyNonFood
         ? NONFOOD_CATEGORY_ID
-        : pickMajority(
-            matchingResults.map((r) => r.categoryId),
-            matchingResults[0]!.categoryId,
-          );
+        : pickProductFoodCategory(matchingResults.map((r) => r.categoryId));
       const chosenBrand =
         matchingResults.find((r) => r.brand !== null)?.brand ?? null;
       candidates.push({
@@ -938,10 +947,22 @@ export class BackfillService {
       if (madeNonFoodByListing) {
         cluster.targetCategoryId = NONFOOD_CATEGORY_ID;
       } else {
-        cluster.targetCategoryId = pickMajority(
+        cluster.targetCategoryId = pickProductFoodCategory(
           cluster.offers.map((p) => p.resolvedCategoryId),
-          cluster.offers[0]!.resolvedCategoryId,
         );
+        // As on sync, Offers whose text gives no Category inherit the
+        // Product's concrete food Category (#78).
+        for (const p of cluster.offers) {
+          if (
+            !titleRuleKeys.has(normalizeAliasTitle(p.offer.title)) &&
+            shouldUpgradeFallbackCategory(
+              p.resolvedCategoryId,
+              cluster.targetCategoryId,
+            )
+          ) {
+            p.resolvedCategoryId = cluster.targetCategoryId;
+          }
+        }
       }
       cluster.targetBrand =
         cluster.offers.find((p) => p.resolvedBrand !== null)?.resolvedBrand ??
