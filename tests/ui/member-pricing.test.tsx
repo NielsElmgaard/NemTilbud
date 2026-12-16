@@ -275,3 +275,87 @@ describe("Ticket #70 Member Requirement on Offer cards and detail sheet", () => 
     expect(within(dialog).queryByText(/uden$/)).not.toBeInTheDocument();
   });
 });
+
+const lidlOlie = makeOffer({
+  id: "lidl-olie",
+  chainId: "lidl",
+  chainName: "Lidl",
+  chainColor: "#0050AA",
+  title: "VITA D'OR olie",
+  productId: "prod:olie",
+  productName: "VITA D'OR olie",
+  categoryId: "ost",
+  categoryName: "Ost",
+  totalPrice: 12,
+  nonMemberPrice: null,
+  memberRequirement: { label: "Lidl Plus", minBasketSpend: 200, priceUnparsed: false },
+  unitPriceMin: 12,
+  unitPriceMax: 12,
+  standardUnit: "l",
+  packSizeDisplay: "1 l",
+});
+
+const lidlMoppeklud = makeOffer({
+  id: "lidl-moppeklud",
+  chainId: "lidl",
+  chainName: "Lidl",
+  chainColor: "#0050AA",
+  title: "VILEDA Moppeklud",
+  productId: "prod:moppeklud",
+  productName: "VILEDA Moppeklud",
+  categoryId: "ost",
+  categoryName: "Ost",
+  description: "Pris uden Lidl Plus 69,00 pr. stk.\nMed Lidl Plus Ta’ 2 for 100.-",
+  totalPrice: 100,
+  nonMemberPrice: null,
+  memberRequirement: { label: "Lidl Plus", minBasketSpend: null, priceUnparsed: true },
+  unitPriceMin: null,
+  unitPriceMax: null,
+  standardUnit: null,
+  packSizeDisplay: null,
+});
+
+const UNPARSED_NOTE = /Medlemsprisen kunne ikke aflæses automatisk/;
+
+describe("Ticket #71 minimum-spend and unparsed Member Requirements", () => {
+  it("shows the minimum basket spend next to the Member Requirement on the card and in the detail sheet", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createStubFetch([makeGroup(lidlOlie)])} />);
+
+    const card = (await screen.findByRole("heading", { name: "VITA D'OR olie" })).closest("article")!;
+    const meta = card.querySelector(".offer-card-meta") as HTMLElement;
+    expect(within(meta).getByText("Lidl Plus · min. 200 kr.")).toBeInTheDocument();
+
+    await user.click(card);
+
+    const dialog = await screen.findByRole("dialog", { name: /VITA D'OR olie/i });
+    expect(within(dialog).getByText("Kræver Lidl Plus · min. 200 kr.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(UNPARSED_NOTE)).not.toBeInTheDocument();
+  });
+
+  it("shows a discreet unparsed-price note only in the detail sheet, never on the card", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createStubFetch([makeGroup(lidlMoppeklud), makeGroup(lidlAgurk)])} />);
+
+    const card = (await screen.findByRole("heading", { name: "VILEDA Moppeklud" })).closest("article")!;
+    expect(within(card).getByText("100 kr.")).toBeInTheDocument();
+    expect(within(card.querySelector(".offer-card-meta") as HTMLElement).getByText("Lidl Plus")).toBeInTheDocument();
+    expect(screen.queryByText(UNPARSED_NOTE)).not.toBeInTheDocument();
+
+    await user.click(card);
+
+    const dialog = await screen.findByRole("dialog", { name: /VILEDA Moppeklud/i });
+    expect(within(dialog).getByText(UNPARSED_NOTE)).toBeInTheDocument();
+    expect(within(dialog).getByText(/tilbudsteksten/)).toBeInTheDocument();
+  });
+
+  it("does not show the unparsed-price note for Offers whose member price was parsed", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createStubFetch([makeGroup(lidlAgurk)])} />);
+
+    await user.click((await screen.findByRole("heading", { name: "Agurk" })).closest("article")!);
+
+    const dialog = await screen.findByRole("dialog", { name: /Agurk/i });
+    expect(within(dialog).queryByText(UNPARSED_NOTE)).not.toBeInTheDocument();
+  });
+});

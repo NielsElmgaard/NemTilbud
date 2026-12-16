@@ -16,9 +16,29 @@ export function formatDanishPrice(price: number): string {
   return `${formatted} kr.`;
 }
 
-/** Short Member Requirement label for compact rows, e.g. `Lidl Plus`. */
+/**
+ * Short Member Requirement label for compact rows, e.g. `Lidl Plus`, or
+ * `Lidl Plus · min. 200 kr.` when a minimum basket spend applies.
+ */
 export function formatMemberRequirement(requirement: MemberRequirementDto): string {
+  if (requirement.minBasketSpend != null) {
+    return `${requirement.label} · min. ${formatDanishPrice(requirement.minBasketSpend)}`;
+  }
   return requirement.label;
+}
+
+/**
+ * Discreet detail-sheet note for a Member Requirement whose lower member
+ * price could not be parsed safely; null otherwise (never shown on cards).
+ */
+export function formatMemberPriceUnparsedNote(offer: {
+  memberRequirement?: MemberRequirementDto | null;
+}): string | null {
+  const requirement = offer.memberRequirement;
+  if (!requirement?.priceUnparsed) {
+    return null;
+  }
+  return `Medlemsprisen kunne ikke aflæses automatisk. Tjek tilbudsteksten for prisen med ${requirement.label}.`;
 }
 
 /**

@@ -6,6 +6,7 @@ import type {
 } from "../../shared/types.js";
 import {
   formatDanishPrice,
+  formatMemberPriceUnparsedNote,
   formatMemberPricingDetail,
   formatShortDate,
   formatUnitPrice,
@@ -274,6 +275,7 @@ export function ProductDetailSheet({
     focusedOffer.standardUnit,
   );
   const memberPricingDetail = formatMemberPricingDetail(focusedOffer);
+  const memberPriceUnparsedNote = formatMemberPriceUnparsedNote(focusedOffer);
   const showRawTitle =
     focusedOffer.title.trim().toLowerCase() !==
     group.productName.trim().toLowerCase();
@@ -478,6 +480,9 @@ export function ProductDetailSheet({
             </div>
             {memberPricingDetail ? (
               <p className="detail-sheet-member-pricing">{memberPricingDetail}</p>
+            ) : null}
+            {memberPriceUnparsedNote ? (
+              <p className="detail-sheet-member-note">{memberPriceUnparsedNote}</p>
             ) : null}
 
             {priceVerdict ? <PriceVerdictBadge verdict={priceVerdict} /> : null}
