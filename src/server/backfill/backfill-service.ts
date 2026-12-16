@@ -325,7 +325,7 @@ function tokenizeNormalizedKey(normalizedKey: string): string[] {
  * disjoint are different items, not near-duplicates. A Brand-only Product has
  * no item tokens and is never excluded here.
  */
-function shareOnlyBrandTokens(
+function haveDisjointItemTokens(
   a: { tokens: readonly string[]; brand: string | null },
   b: { tokens: readonly string[]; brand: string | null },
 ): boolean {
@@ -1804,7 +1804,7 @@ export class BackfillService {
           ) {
             continue;
           }
-          if (shareOnlyBrandTokens(a, b)) {
+          if (haveDisjointItemTokens(a, b)) {
             continue;
           }
           const similarity = jaccardSimilarity(a.tokens, b.tokens);
