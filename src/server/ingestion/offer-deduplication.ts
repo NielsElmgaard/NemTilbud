@@ -21,6 +21,8 @@ export interface OfferClusterCandidate extends MemberPricingColumns {
   publishedAt: string | null;
   circularPage: number | null;
   isNonFood: boolean;
+  /** Any copy merged into this Offer was listed in a Non-food Circular (#75). */
+  listedInNonFoodCircular: boolean;
   productId: string | null;
   categoryId: string | null;
   brand: string | null;
@@ -252,7 +254,8 @@ export interface OfferClusterSummary<T extends OfferClusterCandidate> {
   winner: T;
   validFrom: string;
   validTo: string;
-  isNonFood: boolean;
+  /** OR of every copy: the Non-food Circular signal survives merging (#75). */
+  listedInNonFoodCircular: boolean;
   redundant: T[];
 }
 
@@ -263,7 +266,7 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
   let winner = cluster[0]!;
   let minValidFrom = winner.validFrom;
   let maxValidTo = winner.validTo;
-  let allNonFood = winner.isNonFood;
+  let listedInNonFoodCircular = Boolean(winner.listedInNonFoodCircular);
 
   for (let i = 1; i < cluster.length; i += 1) {
     const candidate = cluster[i]!;
@@ -272,8 +275,8 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
     }
     minValidFrom = minValidityTimestamp(minValidFrom, candidate.validFrom);
     maxValidTo = maxValidityTimestamp(maxValidTo, candidate.validTo);
-    if (!candidate.isNonFood) {
-      allNonFood = false;
+    if (candidate.listedInNonFoodCircular) {
+      listedInNonFoodCircular = true;
     }
   }
 
@@ -281,7 +284,7 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
     winner,
     validFrom: minValidFrom,
     validTo: maxValidTo,
-    isNonFood: allNonFood,
+    listedInNonFoodCircular,
     redundant: cluster.filter((candidate) => candidate.id !== winner.id),
   };
 }
@@ -294,7 +297,7 @@ function mergeOverlapCluster<T extends OfferClusterCandidate>(
     ...summary.winner,
     validFrom: summary.validFrom,
     validTo: summary.validTo,
-    isNonFood: summary.isNonFood,
+    listedInNonFoodCircular: summary.listedInNonFoodCircular,
   };
 }
 
@@ -359,4 +362,27 @@ export function deduplicateChainOffers<T extends OfferClusterCandidate>(
   candidates: readonly T[],
 ): T[] {
   return clusterOverlappingOffers(candidates).map(mergeOverlapCluster);
+}
+
+/**
+ * Returns the IDs of Offers that are not listed in a Non-food Circular
+ * themselves but share an overlapping duplicate cluster with one that is, so
+ * Sync and backfill can resolve them with the merged Non-food Circular signal
+ * before the cluster collapses onto its canonical winner (#75).
+ */
+export function findOffersListedThroughDuplicates(
+  candidates: readonly OfferClusterCandidate[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const cluster of clusterOverlappingOffers(candidates)) {
+    if (!cluster.some((member) => member.listedInNonFoodCircular)) {
+      continue;
+    }
+    for (const member of cluster) {
+      if (!member.listedInNonFoodCircular) {
+        ids.add(member.id);
+      }
+    }
+  }
+  return ids;
 }

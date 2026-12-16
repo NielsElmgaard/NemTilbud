@@ -2150,7 +2150,7 @@ function scoreCategoryRule(
 
 function classifyCategoryFromText(
   lowerText: string,
-  validCategoryIds: Set<string>,
+  validCategoryIds: ReadonlySet<string>,
   nonFoodCategory: string,
 ): string | null {
   if (!lowerText) {
@@ -2198,23 +2198,29 @@ function classifyCategoryFromText(
   return null;
 }
 
-function classifyCategory(
-  title: string,
-  description: string | null,
-  isNonFood: boolean,
-  validCategoryIds: Set<string>,
-): string {
-  const fallbackFood = validCategoryIds.has(FALLBACK_FOOD_CATEGORY_ID)
+function fallbackFoodCategory(validCategoryIds: ReadonlySet<string>): string {
+  return validCategoryIds.has(FALLBACK_FOOD_CATEGORY_ID)
     ? FALLBACK_FOOD_CATEGORY_ID
     : [...validCategoryIds][0] ?? FALLBACK_FOOD_CATEGORY_ID;
-  const nonFoodCategory = validCategoryIds.has(NONFOOD_CATEGORY_ID)
+}
+
+function nonFoodCategoryOrFallback(validCategoryIds: ReadonlySet<string>): string {
+  return validCategoryIds.has(NONFOOD_CATEGORY_ID)
     ? NONFOOD_CATEGORY_ID
-    : fallbackFood;
+    : fallbackFoodCategory(validCategoryIds);
+}
 
-  if (isNonFood) {
-    return nonFoodCategory;
-  }
-
+/**
+ * Returns the Category an Offer's own title/description text places it in, or
+ * null when nothing matches (the classifier would fall back to the fallback
+ * food Category).
+ */
+export function classifyCategoryFromOfferText(
+  title: string,
+  description: string | null,
+  validCategoryIds: ReadonlySet<string>,
+): string | null {
+  const nonFoodCategory = nonFoodCategoryOrFallback(validCategoryIds);
   const fromTitle = classifyCategoryFromText(
     normalizeApostrophes(title).toLowerCase().trim(),
     validCategoryIds,
@@ -2242,7 +2248,22 @@ function classifyCategory(
     }
   }
 
-  return fallbackFood;
+  return null;
+}
+
+function classifyCategory(
+  title: string,
+  description: string | null,
+  isNonFood: boolean,
+  validCategoryIds: Set<string>,
+): string {
+  if (isNonFood) {
+    return nonFoodCategoryOrFallback(validCategoryIds);
+  }
+  return (
+    classifyCategoryFromOfferText(title, description, validCategoryIds) ??
+    fallbackFoodCategory(validCategoryIds)
+  );
 }
 
 /** Computes Jaccard token similarity between two normalized token arrays. */

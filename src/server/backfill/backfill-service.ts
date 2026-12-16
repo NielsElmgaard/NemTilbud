@@ -1,7 +1,10 @@
 import { asc, eq } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { StandardUnit } from "../../shared/types.js";
-import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
+import {
+  AliasRuleOfferClassifier,
+  hasCategoryReassignmentRule,
+} from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
   normalizeAliasTitle,
@@ -20,10 +23,12 @@ import {
 import type { Clock, ExternalQuantity } from "../ingestion/circular-data-source.js";
 import {
   clusterOverlappingOffers,
+  findOffersListedThroughDuplicates,
   type OfferClusterSummary,
   summarizeOfferCluster,
 } from "../ingestion/offer-deduplication.js";
 import { OfferDuplicateReconciler } from "../ingestion/offer-duplicate-reconciler.js";
+import { resolveOfferNonFood } from "../matching/non-food-resolution.js";
 import {
   DeterministicOfferClassifier,
   type ExistingProductCandidate,
@@ -194,7 +199,8 @@ interface OfferPricingPlan extends MemberPricingColumns {
 
 interface ComputedOfferPlan {
   offer: OfferRow;
-  circularIsNonFood: boolean;
+  /** Listed in a Non-food Circular, directly or through a merged duplicate (#75). */
+  listedInNonFoodCircular: boolean;
   rawQuantity: ExternalQuantity | null;
   pricing: OfferPricingPlan;
   unitPrice: BackfillUnitPriceSnapshot;
@@ -416,20 +422,9 @@ export class BackfillService {
     const nowIso = this.clock().toISOString();
 
     const inputs = await this.loadInputs();
-    const replay = this.replayClassification(inputs);
-    const { offerPlans, clusters, claimedExistingIds } =
-      this.reconcileClustersAndUnitPrices(inputs, replay);
-    const mutations = this.planDatabaseMutations(
+    const { offerPlans, mutations, duplicateMerges } = this.planRun(
       inputs,
-      offerPlans,
-      clusters,
-      claimedExistingIds,
       maxExamples,
-    );
-
-    const duplicateMerges = this.planDuplicateOfferMerges(
-      inputs.allOfferRows,
-      mutations.offerUpdates,
     );
     const mergedAwayOfferIds = new Set(
       duplicateMerges.flatMap((summary) => summary.redundant.map((r) => r.id)),
@@ -499,6 +494,59 @@ export class BackfillService {
       productSplits: mutations.productSplits,
       anomalies,
     };
+  }
+
+  /**
+   * Replays classification and plans every mutation. An Offer whose planned
+   * duplicate merge includes a copy listed in a Non-food Circular is replayed
+   * again with that signal, so the merged Offer resolves exactly as Sync does
+   * and a second run finds nothing to change (#75).
+   */
+  private planRun(
+    inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+    maxExamples: number,
+  ) {
+    const listedOfferIds = new Set(
+      inputs.allOfferRows
+        .filter(
+          (offer) =>
+            offer.listedInNonFoodCircular ||
+            (inputs.circularIsNonFoodById.get(offer.circularId) ??
+              offer.isNonFood),
+        )
+        .map((offer) => offer.id),
+    );
+
+    for (;;) {
+      const replay = this.replayClassification(inputs, listedOfferIds);
+      const { offerPlans, clusters, claimedExistingIds } =
+        this.reconcileClustersAndUnitPrices(inputs, replay);
+      const mutations = this.planDatabaseMutations(
+        inputs,
+        offerPlans,
+        clusters,
+        claimedExistingIds,
+        maxExamples,
+      );
+      const projectedRows = this.projectOfferRows(
+        inputs.allOfferRows,
+        mutations.offerUpdates,
+        listedOfferIds,
+      );
+
+      const listedThroughDuplicates =
+        findOffersListedThroughDuplicates(projectedRows);
+      if (listedThroughDuplicates.size === 0) {
+        return {
+          offerPlans,
+          mutations,
+          duplicateMerges: this.planDuplicateOfferMerges(projectedRows),
+        };
+      }
+      for (const offerId of listedThroughDuplicates) {
+        listedOfferIds.add(offerId);
+      }
+    }
   }
 
   private async loadInputs() {
@@ -586,14 +634,15 @@ export class BackfillService {
 
   private replayClassification(
     inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+    listedOfferIds: ReadonlySet<string>,
   ) {
     const {
       allCategories,
       allOfferRows,
       persistedAliasRules,
-      circularIsNonFoodById,
       existingProductsById,
     } = inputs;
+    const validCategoryIdSet = new Set(allCategories.map((c) => c.id));
 
     // Pass 1: Run deterministic base classifier fresh (isolated from stale DB products)
     // so we know each offer's uncorrupted deterministic normalizedKey/category/brand
@@ -602,22 +651,26 @@ export class BackfillService {
     const pass1ByOldProductId = new Map<string, OfferClassificationResult[]>();
 
     for (const offer of allOfferRows) {
-      const circularIsNonFood =
-        circularIsNonFoodById.get(offer.circularId) ?? offer.isNonFood;
+      const listedInNonFoodCircular = listedOfferIds.has(offer.id);
       const result = this.baseClassifier.classify({
         title: offer.title,
         description: offer.description,
-        isNonFood: circularIsNonFood,
+        isNonFood: listedInNonFoodCircular,
         chainId: offer.chainId,
         existingProducts: pass1Products,
         categories: allCategories,
       });
 
-      const resolvedCategoryId = circularIsNonFood
-        ? NONFOOD_CATEGORY_ID
-        : result.categoryId;
+      const { categoryId: resolvedCategoryId } = resolveOfferNonFood({
+        title: offer.title,
+        description: offer.description,
+        listedInNonFoodCircular,
+        classifiedCategoryId: result.categoryId,
+        hasCategoryOverride: false,
+        validCategoryIds: validCategoryIdSet,
+      });
 
-      trackFreshClassification(pass1Products, result, circularIsNonFood);
+      trackFreshClassification(pass1Products, result, listedInNonFoodCircular);
 
       if (offer.productId) {
         const list = pass1ByOldProductId.get(offer.productId) ?? [];
@@ -656,7 +709,6 @@ export class BackfillService {
       baseClassifier: freshOnlyBaseClassifier,
     });
 
-    const validCategoryIdSet = new Set(allCategories.map((c) => c.id));
     const titleRuleKeys = new Set(
       persistedAliasRules
         .filter((r) => r.matchScope === "title")
@@ -682,28 +734,38 @@ export class BackfillService {
     const clustersByNormalizedKey = new Map<string, ProductCluster>();
 
     for (const offer of allOfferRows) {
-      const circularIsNonFood =
-        circularIsNonFoodById.get(offer.circularId) ?? offer.isNonFood;
+      const listedInNonFoodCircular = listedOfferIds.has(offer.id);
       const rawQuantity = parseRawQuantity(offer.rawQuantityJson);
 
       const classification = effectiveClassifier.classify({
         title: offer.title,
         description: offer.description,
-        isNonFood: circularIsNonFood,
+        isNonFood: listedInNonFoodCircular,
         chainId: offer.chainId,
         existingProducts: aliasTargetCandidates,
         categories: allCategories,
       });
 
-      let resolvedCategoryId = circularIsNonFood
-        ? NONFOOD_CATEGORY_ID
-        : classification.categoryId;
+      const hasCategoryOverride = hasCategoryReassignmentRule(
+        persistedAliasRules,
+        offer.title,
+        classification.normalizedKey,
+        validCategoryIdSet,
+      );
+      let { categoryId: resolvedCategoryId } = resolveOfferNonFood({
+        title: offer.title,
+        description: offer.description,
+        listedInNonFoodCircular,
+        classifiedCategoryId: classification.categoryId,
+        hasCategoryOverride,
+        validCategoryIds: validCategoryIdSet,
+      });
 
       // Preserve user-confirmed product_key Category reassignment even when
       // deterministic normalizedKey normalization updated a Product's key.
       const normalizedTitle = normalizeAliasTitle(offer.title);
       if (
-        !circularIsNonFood &&
+        (!listedInNonFoodCircular || hasCategoryOverride) &&
         offer.productId &&
         !titleRuleKeys.has(normalizedTitle)
       ) {
@@ -714,8 +776,7 @@ export class BackfillService {
           resolvedCategoryId = legacyKeyCategoryRule.targetCategoryId;
         }
       }
-      const resolvedIsNonFood =
-        circularIsNonFood || isNonFoodCategory(resolvedCategoryId);
+      const resolvedIsNonFood = isNonFoodCategory(resolvedCategoryId);
       const aliasTargetProductId =
         classification.matchedExistingProduct &&
         aliasTargetIds.has(classification.productId)
@@ -724,7 +785,7 @@ export class BackfillService {
 
       const plan: ComputedOfferPlan = {
         offer,
-        circularIsNonFood,
+        listedInNonFoodCircular,
         rawQuantity,
         // Stored values until reconcileClustersAndUnitPrices re-derives them.
         pricing: {
@@ -837,17 +898,15 @@ export class BackfillService {
       productKeyCategoryRuleByTargetId,
     } = replay;
 
-    // Apply cluster-wide isNonFood upgrade & resolve final cluster metadata
+    // Resolve final cluster metadata. Each Offer keeps its own non-food status
+    // (resolveOfferNonFood); the Product becomes non-food when a Non-food
+    // Circular listing made one of its Offers non-food, as on sync.
     for (const cluster of clusters) {
-      const hasNonFoodCircular = cluster.offers.some(
-        (p) => p.circularIsNonFood,
+      const madeNonFoodByListing = cluster.offers.some(
+        (p) => p.listedInNonFoodCircular && p.resolvedIsNonFood,
       );
-      if (hasNonFoodCircular) {
+      if (madeNonFoodByListing) {
         cluster.targetCategoryId = NONFOOD_CATEGORY_ID;
-        for (const p of cluster.offers) {
-          p.resolvedCategoryId = NONFOOD_CATEGORY_ID;
-          p.resolvedIsNonFood = true;
-        }
       } else {
         cluster.targetCategoryId = pickMajority(
           cluster.offers.map((p) => p.resolvedCategoryId),
@@ -948,9 +1007,6 @@ export class BackfillService {
         cluster.survivingProductId,
       );
       if (!rule?.targetCategoryId) {
-        continue;
-      }
-      if (cluster.offers.some((p) => p.circularIsNonFood)) {
         continue;
       }
       cluster.targetCategoryId = rule.targetCategoryId;
@@ -1413,6 +1469,22 @@ export class BackfillService {
     };
   }
 
+  /** Stored Offer rows as they will read after the planned Offer updates. */
+  private projectOfferRows(
+    allOfferRows: readonly OfferRow[],
+    offerUpdates: ReturnType<
+      BackfillService["planDatabaseMutations"]
+    >["offerUpdates"],
+    listedOfferIds: ReadonlySet<string>,
+  ): OfferRow[] {
+    const setByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u.set]));
+    return allOfferRows.map((row) => ({
+      ...row,
+      ...setByOfferId.get(row.id),
+      listedInNonFoodCircular: listedOfferIds.has(row.id),
+    }));
+  }
+
   /**
    * Re-normalized primary prices can make overlapping Offers of one Chain
    * identical (e.g. a dual-priced listing and an app-only listing both at the
@@ -1420,17 +1492,12 @@ export class BackfillService {
    * backfill never leaves canonical duplicates behind.
    */
   private planDuplicateOfferMerges(
-    allOfferRows: readonly OfferRow[],
-    offerUpdates: ReturnType<
-      BackfillService["planDatabaseMutations"]
-    >["offerUpdates"],
+    projectedRows: readonly OfferRow[],
   ): OfferClusterSummary<OfferRow>[] {
-    const setByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u.set]));
     const rowsByChain = new Map<string, OfferRow[]>();
-    for (const row of allOfferRows) {
-      const projected = { ...row, ...setByOfferId.get(row.id) };
+    for (const row of projectedRows) {
       const bucket = rowsByChain.get(row.chainId) ?? [];
-      bucket.push(projected);
+      bucket.push(row);
       rowsByChain.set(row.chainId, bucket);
     }
 
@@ -1613,7 +1680,7 @@ export class BackfillService {
       }
 
       if (
-        !plan.circularIsNonFood &&
+        !plan.listedInNonFoodCircular &&
         plan.resolvedCategoryId === FALLBACK_FOOD_CATEGORY_ID
       ) {
         fallbackCategoryOffersAll.push({
