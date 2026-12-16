@@ -373,7 +373,7 @@ class ScopeKeyIndex {
  * listing differs from the cluster's, so it must see the stored listing, or a
  * merge that keeps the bounds never persists the listing (#77).
  */
-function withStoredWinnerListing(
+function withStoredNonFoodCircularListing(
   summaries: readonly OfferClusterSummary<OfferRow>[],
   storedRows: readonly OfferRow[],
 ): OfferClusterSummary<OfferRow>[] {
@@ -564,7 +564,7 @@ export class BackfillService {
         return {
           offerPlans,
           mutations,
-          duplicateMerges: withStoredWinnerListing(
+          duplicateMerges: withStoredNonFoodCircularListing(
             this.planDuplicateOfferMerges(projectedRows),
             inputs.allOfferRows,
           ),
