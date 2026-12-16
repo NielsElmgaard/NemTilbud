@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import {
   DeterministicOfferClassifier,
+  type OfferClassificationInput,
   type OfferClassifier,
 } from "../../src/server/matching/offer-classifier.js";
 import goldenSetJson from "../fixtures/golden-offer-pairs.json" with { type: "json" };
@@ -13,7 +14,8 @@ import goldenSetJson from "../fixtures/golden-offer-pairs.json" with { type: "js
  * review on 2026-12-16; `known-*` pairs are hand-written known Wrong Merges.
  */
 
-type Verdict = "same" | "different" | "undecided";
+const VERDICTS = ["same", "different", "undecided"] as const;
+type Verdict = (typeof VERDICTS)[number];
 
 interface GoldenOffer {
   title: string;
@@ -59,13 +61,17 @@ const categories = INITIAL_CATEGORIES.map((category) => ({
   name: category.name,
 }));
 
-function classifyAlone(classifier: OfferClassifier, offer: GoldenOffer) {
+function classifyOffer(
+  classifier: OfferClassifier,
+  offer: GoldenOffer,
+  existingProducts: OfferClassificationInput["existingProducts"],
+) {
   return classifier.classify({
     title: offer.title,
     description: offer.description,
     isNonFood: false,
     chainId: offer.chain,
-    existingProducts: [],
+    existingProducts,
     categories,
   });
 }
@@ -76,23 +82,16 @@ function landsOnSameProduct(
   first: GoldenOffer,
   second: GoldenOffer,
 ): boolean {
-  const firstResult = classifyAlone(classifier, first);
-  const secondResult = classifier.classify({
-    title: second.title,
-    description: second.description,
-    isNonFood: false,
-    chainId: second.chain,
-    existingProducts: [
-      {
-        id: firstResult.productId,
-        name: firstResult.productName,
-        normalizedKey: firstResult.normalizedKey,
-        brand: firstResult.brand,
-        categoryId: firstResult.categoryId,
-      },
-    ],
-    categories,
-  });
+  const firstResult = classifyOffer(classifier, first, []);
+  const secondResult = classifyOffer(classifier, second, [
+    {
+      id: firstResult.productId,
+      name: firstResult.productName,
+      normalizedKey: firstResult.normalizedKey,
+      brand: firstResult.brand,
+      categoryId: firstResult.categoryId,
+    },
+  ]);
   return secondResult.productId === firstResult.productId;
 }
 
@@ -145,7 +144,11 @@ function ratchetProblems(
 }
 
 describe("Golden set of Offer pairs (#87)", () => {
-  it("has unique ids and only known pair ids in the ratchet lists", () => {
+  it("has unique ids, valid verdicts and known ids in the ratchet lists", () => {
+    const invalidVerdicts = goldenSet.filter(
+      (pair) => !VERDICTS.includes(pair.verdict),
+    );
+    expect(invalidVerdicts).toEqual([]);
     const ids = goldenSet.map((pair) => pair.id);
     expect(new Set(ids).size).toBe(ids.length);
     const unknown = [...KNOWN_WRONG_MERGES, ...KNOWN_MISSED_MERGES].filter(
