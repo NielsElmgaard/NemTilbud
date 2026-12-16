@@ -1,4 +1,4 @@
-import { asc, desc, eq } from "drizzle-orm";
+import { asc, desc, eq, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type {
   ChainSyncStatusDto,
@@ -11,15 +11,23 @@ import type {
 } from "../../shared/types.js";
 import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
 import { AliasRulesService } from "../alias-rules/alias-rules-service.js";
-import { type AppDatabase, batchInChunks } from "../db/database.js";
+import {
+  type AppDatabase,
+  batchInChunks,
+  chunkArray,
+  D1_IN_CLAUSE_CHUNK_SIZE,
+  queryInChunks,
+} from "../db/database.js";
 import {
   categories,
   chains,
   circulars,
   offers,
   products,
+  shoppingListEntries,
   syncChainResults,
   syncRuns,
+  watchMatches,
 } from "../db/schema.js";
 import {
   DeterministicOfferClassifier,
@@ -36,8 +44,16 @@ import {
 } from "../watches/watch-events.js";
 import type { CircularDataSource, Clock } from "./circular-data-source.js";
 import {
+  buildOfferDeduplicationKey,
+  clusterOverlappingOffers,
+  compareOfferPriority,
+  compareTimestampAsc,
   deduplicateChainOffers,
+  maxValidityTimestamp,
+  minValidityTimestamp,
+  offersOverlap,
   sortCircularsForIngestion,
+  summarizeOfferCluster,
   type DeduplicationOfferCandidate,
 } from "./offer-deduplication.js";
 import type { SyncDispatcher } from "./sync-dispatcher.js";
@@ -101,6 +117,42 @@ export interface RunSyncOptions {
 export type CloudSyncDispatchResult =
   | { httpStatus: 202; body: SyncRunResponse }
   | { httpStatus: 502; error: string; syncRunId: number };
+
+type ExistingOfferRow = typeof offers.$inferSelect;
+
+function buildOfferUpdateSet(
+  source: DeduplicationOfferCandidate | ExistingOfferRow,
+  fallback: DeduplicationOfferCandidate | ExistingOfferRow,
+  validFrom: string,
+  validTo: string,
+  isNonFood: boolean,
+  lastSyncedAt: string,
+) {
+  return {
+    title: source.title,
+    description: source.description ?? fallback.description,
+    totalPrice: source.totalPrice,
+    prePrice: source.prePrice ?? fallback.prePrice,
+    currency: source.currency,
+    imageUrl: source.imageUrl ?? fallback.imageUrl,
+    validFrom,
+    validTo,
+    publishedAt: source.publishedAt ?? fallback.publishedAt,
+    circularPage: source.circularPage ?? fallback.circularPage,
+    isNonFood,
+    productId: source.productId,
+    categoryId: source.categoryId,
+    brand: source.brand,
+    unitPriceMin: source.unitPriceMin,
+    unitPriceMax: source.unitPriceMax,
+    standardUnit: source.standardUnit,
+    minBuyQuantity: source.minBuyQuantity,
+    packSizeDisplay: source.packSizeDisplay,
+    rawQuantityJson: source.rawQuantityJson,
+    rawSnapshot: source.rawSnapshot,
+    lastSyncedAt,
+  };
+}
 
 export class SyncService {
   private readonly db: AppDatabase;
@@ -312,6 +364,232 @@ export class SyncService {
     return created;
   }
 
+  private async reconcilePreExistingChainOffers(
+    chainId: string,
+  ): Promise<ExistingOfferRow[]> {
+    const existingChainOffers = await this.db.db
+      .select()
+      .from(offers)
+      .where(eq(offers.chainId, chainId))
+      .all();
+
+    if (existingChainOffers.length <= 1) {
+      return existingChainOffers;
+    }
+
+    const duplicateClusters = clusterOverlappingOffers(
+      existingChainOffers,
+    ).filter((cluster) => cluster.length > 1);
+
+    if (duplicateClusters.length === 0) {
+      return existingChainOffers;
+    }
+
+    const winnerByOfferId = new Map<string, string>();
+    const allClusterOfferIds: string[] = [];
+    const allRedundantOfferIds: string[] = [];
+    const redundantOfferIdSet = new Set<string>();
+    const prepareStatements: BatchItem<"sqlite">[] = [];
+
+    for (const cluster of duplicateClusters) {
+      const summary = summarizeOfferCluster(cluster);
+      for (const item of cluster) {
+        winnerByOfferId.set(item.id, summary.winner.id);
+        allClusterOfferIds.push(item.id);
+      }
+      for (const redundant of summary.redundant) {
+        allRedundantOfferIds.push(redundant.id);
+        redundantOfferIdSet.add(redundant.id);
+      }
+
+      if (
+        summary.winner.validFrom !== summary.validFrom ||
+        summary.winner.validTo !== summary.validTo ||
+        Boolean(summary.winner.isNonFood) !== summary.isNonFood
+      ) {
+        summary.winner.validFrom = summary.validFrom;
+        summary.winner.validTo = summary.validTo;
+        summary.winner.isNonFood = summary.isNonFood;
+        prepareStatements.push(
+          this.db.db
+            .update(offers)
+            .set({
+              validFrom: summary.validFrom,
+              validTo: summary.validTo,
+              isNonFood: summary.isNonFood,
+            })
+            .where(eq(offers.id, summary.winner.id)),
+        );
+      }
+    }
+
+    // 1. Repoint any shopping_list_entries referencing redundant Offers BEFORE deleting offers.
+    const referencedRedundantRows = await queryInChunks(
+      allRedundantOfferIds,
+      (chunk) =>
+        this.db.db
+          .select({ selectedOfferId: shoppingListEntries.selectedOfferId })
+          .from(shoppingListEntries)
+          .where(inArray(shoppingListEntries.selectedOfferId, chunk))
+          .all(),
+    );
+
+    const redundantIdsByWinner = new Map<string, Set<string>>();
+    for (const row of referencedRedundantRows) {
+      if (!row.selectedOfferId) {
+        continue;
+      }
+      const winnerId = winnerByOfferId.get(row.selectedOfferId);
+      if (!winnerId) {
+        continue;
+      }
+      let set = redundantIdsByWinner.get(winnerId);
+      if (!set) {
+        set = new Set<string>();
+        redundantIdsByWinner.set(winnerId, set);
+      }
+      set.add(row.selectedOfferId);
+    }
+
+    for (const [winnerId, redundantIds] of redundantIdsByWinner) {
+      for (const chunk of chunkArray([...redundantIds], D1_IN_CLAUSE_CHUNK_SIZE)) {
+        prepareStatements.push(
+          this.db.db
+            .update(shoppingListEntries)
+            .set({ selectedOfferId: winnerId })
+            .where(inArray(shoppingListEntries.selectedOfferId, chunk)),
+        );
+      }
+    }
+
+    // 2. Merge watch_matches per (winnerId, watchId), preserving isSeen/seenAt and earliest matchedAt.
+    const existingWatchMatches = await queryInChunks(
+      allClusterOfferIds,
+      (chunk) =>
+        this.db.db
+          .select()
+          .from(watchMatches)
+          .where(inArray(watchMatches.offerId, chunk))
+          .all(),
+    );
+
+    const matchesByClusterWatch = new Map<
+      string,
+      { winnerId: string; rows: (typeof existingWatchMatches)[number][] }
+    >();
+    for (const match of existingWatchMatches) {
+      const winnerId = winnerByOfferId.get(match.offerId);
+      if (!winnerId) {
+        continue;
+      }
+      const groupKey = `${winnerId}\0${match.watchId}`;
+      const existing = matchesByClusterWatch.get(groupKey);
+      if (existing) {
+        existing.rows.push(match);
+      } else {
+        matchesByClusterWatch.set(groupKey, { winnerId, rows: [match] });
+      }
+    }
+
+    const watchMatchIdsToDelete: number[] = [];
+    for (const { winnerId, rows } of matchesByClusterWatch.values()) {
+      const existingWinnerMatch = rows.find((r) => r.offerId === winnerId);
+      const redundantMatches = rows.filter((r) => r.offerId !== winnerId);
+      if (redundantMatches.length === 0) {
+        continue;
+      }
+
+      const mergedIsSeen = rows.some((r) => r.isSeen);
+      let mergedSeenAt: string | null = null;
+      if (mergedIsSeen) {
+        for (const r of rows) {
+          if (r.isSeen && r.seenAt !== null) {
+            if (
+              mergedSeenAt === null ||
+              compareTimestampAsc(r.seenAt, mergedSeenAt) < 0
+            ) {
+              mergedSeenAt = r.seenAt;
+            }
+          }
+        }
+      }
+      let mergedMatchedAt = rows[0]!.matchedAt;
+      for (let i = 1; i < rows.length; i += 1) {
+        if (compareTimestampAsc(rows[i]!.matchedAt, mergedMatchedAt) < 0) {
+          mergedMatchedAt = rows[i]!.matchedAt;
+        }
+      }
+
+      if (existingWinnerMatch) {
+        if (
+          existingWinnerMatch.isSeen !== mergedIsSeen ||
+          existingWinnerMatch.seenAt !== mergedSeenAt ||
+          existingWinnerMatch.matchedAt !== mergedMatchedAt
+        ) {
+          prepareStatements.push(
+            this.db.db
+              .update(watchMatches)
+              .set({
+                isSeen: mergedIsSeen,
+                seenAt: mergedSeenAt,
+                matchedAt: mergedMatchedAt,
+              })
+              .where(eq(watchMatches.id, existingWinnerMatch.id)),
+          );
+        }
+        for (const redundantMatch of redundantMatches) {
+          watchMatchIdsToDelete.push(redundantMatch.id);
+        }
+      } else {
+        const keeper = [...redundantMatches].sort((a, b) => a.id - b.id)[0]!;
+        prepareStatements.push(
+          this.db.db
+            .update(watchMatches)
+            .set({
+              offerId: winnerId,
+              isSeen: mergedIsSeen,
+              seenAt: mergedSeenAt,
+              matchedAt: mergedMatchedAt,
+            })
+            .where(eq(watchMatches.id, keeper.id)),
+        );
+        for (const redundantMatch of redundantMatches) {
+          if (redundantMatch.id !== keeper.id) {
+            watchMatchIdsToDelete.push(redundantMatch.id);
+          }
+        }
+      }
+    }
+
+    for (const chunk of chunkArray(
+      watchMatchIdsToDelete,
+      D1_IN_CLAUSE_CHUNK_SIZE,
+    )) {
+      prepareStatements.push(
+        this.db.db
+          .delete(watchMatches)
+          .where(inArray(watchMatches.id, chunk)),
+      );
+    }
+
+    if (prepareStatements.length > 0) {
+      await batchInChunks(this.db.db, prepareStatements);
+    }
+
+    // 3. Delete redundant offers only after all repoints & watch_matches merges have committed.
+    const deleteOfferStatements = chunkArray(
+      allRedundantOfferIds,
+      D1_IN_CLAUSE_CHUNK_SIZE,
+    ).map((chunk) => this.db.db.delete(offers).where(inArray(offers.id, chunk)));
+    if (deleteOfferStatements.length > 0) {
+      await batchInChunks(this.db.db, deleteOfferStatements);
+    }
+
+    return existingChainOffers.filter(
+      (offerRow) => !redundantOfferIdSet.has(offerRow.id),
+    );
+  }
+
   async runSync(
     trigger: SyncTrigger = "manual",
     options?: RunSyncOptions,
@@ -366,6 +644,9 @@ export class SyncService {
       for (const chain of allChains) {
         const chainSyncTime = this.clock().toISOString();
         try {
+          const existingChainOffers =
+            await this.reconcilePreExistingChainOffers(chain.id);
+
           const fetchedCirculars = sortCircularsForIngestion(
             await this.dataSource.fetchCirculars([chain.id]),
           );
@@ -434,13 +715,22 @@ export class SyncService {
               });
 
               let resolvedProductId = classification.productId;
-              if (!classification.matchedExistingProduct) {
+              let existingProductToRepair:
+                | ExistingProductCandidate
+                | undefined;
+
+              if (classification.matchedExistingProduct) {
+                existingProductToRepair = txProducts.find(
+                  (p) => p.id === classification.productId,
+                );
+              } else {
                 const byKey = productsByNormalizedKey.get(
                   classification.normalizedKey,
                 );
 
                 if (byKey) {
                   resolvedProductId = byKey.id;
+                  existingProductToRepair = byKey;
                 } else {
                   productStatements.push(
                     this.db.db
@@ -468,6 +758,24 @@ export class SyncService {
                   txProducts.push(created);
                   newlyCreatedProducts.push(created);
                 }
+              }
+
+              if (
+                existingProductToRepair &&
+                !circular.isNonFood &&
+                isNonFoodCategory(existingProductToRepair.categoryId) &&
+                !isNonFoodCategory(classification.categoryId)
+              ) {
+                existingProductToRepair.categoryId = classification.categoryId;
+                productStatements.push(
+                  this.db.db
+                    .update(products)
+                    .set({
+                      categoryId: classification.categoryId,
+                      updatedAt: chainSyncTime,
+                    })
+                    .where(eq(products.id, existingProductToRepair.id)),
+                );
               }
 
               candidateOffers.push({
@@ -505,48 +813,116 @@ export class SyncService {
             }
           }
 
+          const existingOffersByKey = new Map<string, ExistingOfferRow[]>();
+          const existingByExternalTuple = new Map<string, ExistingOfferRow>();
+          for (const existingRow of existingChainOffers) {
+            const dedupKey = buildOfferDeduplicationKey(existingRow);
+            const bucket = existingOffersByKey.get(dedupKey);
+            if (bucket) {
+              bucket.push(existingRow);
+            } else {
+              existingOffersByKey.set(dedupKey, [existingRow]);
+            }
+            existingByExternalTuple.set(
+              `${existingRow.circularId}\0${existingRow.externalId}`,
+              existingRow,
+            );
+          }
+
           const canonicalOffers = deduplicateChainOffers(candidateOffers);
-          const offerStatements: BatchItem<"sqlite">[] = canonicalOffers.map(
-            (offer) =>
-              this.db.db
-                .insert(offers)
-                .values({
-                  ...offer,
-                  firstSyncedAt: chainSyncTime,
-                  lastSyncedAt: chainSyncTime,
-                })
-                .onConflictDoUpdate({
-                  target: [
-                    offers.chainId,
-                    offers.circularId,
-                    offers.externalId,
-                  ],
-                  set: {
-                    title: offer.title,
-                    description: offer.description,
-                    totalPrice: offer.totalPrice,
-                    prePrice: offer.prePrice,
-                    currency: offer.currency,
-                    imageUrl: offer.imageUrl,
-                    validFrom: offer.validFrom,
-                    validTo: offer.validTo,
-                    publishedAt: offer.publishedAt,
-                    circularPage: offer.circularPage,
-                    isNonFood: offer.isNonFood,
-                    productId: offer.productId,
-                    categoryId: offer.categoryId,
-                    brand: offer.brand,
-                    unitPriceMin: offer.unitPriceMin,
-                    unitPriceMax: offer.unitPriceMax,
-                    standardUnit: offer.standardUnit,
-                    minBuyQuantity: offer.minBuyQuantity,
-                    packSizeDisplay: offer.packSizeDisplay,
-                    rawQuantityJson: offer.rawQuantityJson,
-                    rawSnapshot: offer.rawSnapshot,
+          const persistedOfferIds: string[] = [];
+          const offerStatements: BatchItem<"sqlite">[] = [];
+
+          for (const offer of canonicalOffers) {
+            const dedupKey = buildOfferDeduplicationKey(offer);
+            const keyMatches = (existingOffersByKey.get(dedupKey) ?? []).filter(
+              (existingRow) => offersOverlap(existingRow, offer),
+            );
+
+            let matchedExisting: (typeof existingChainOffers)[number] | undefined;
+            if (keyMatches.length > 0) {
+              matchedExisting = [...keyMatches].sort(compareOfferPriority)[0];
+            } else {
+              matchedExisting = existingByExternalTuple.get(
+                `${offer.circularId}\0${offer.externalId}`,
+              );
+            }
+
+            if (matchedExisting) {
+              const sameExternalTuple =
+                matchedExisting.circularId === offer.circularId &&
+                matchedExisting.externalId === offer.externalId;
+              const isOverlappingMatch = keyMatches.length > 0;
+              const mergedValidFrom = isOverlappingMatch
+                ? minValidityTimestamp(matchedExisting.validFrom, offer.validFrom)
+                : offer.validFrom;
+              const mergedValidTo = isOverlappingMatch
+                ? maxValidityTimestamp(matchedExisting.validTo, offer.validTo)
+                : offer.validTo;
+              const mergedIsNonFood = isOverlappingMatch
+                ? Boolean(matchedExisting.isNonFood) && Boolean(offer.isNonFood)
+                : offer.isNonFood;
+              const useIncomingMetadata =
+                sameExternalTuple ||
+                compareOfferPriority(offer, matchedExisting) < 0;
+              const metadataSource = useIncomingMetadata
+                ? offer
+                : matchedExisting;
+              const fallbackSource = sameExternalTuple
+                ? offer
+                : useIncomingMetadata
+                  ? matchedExisting
+                  : offer;
+
+              // Update in-memory copy so multiple non-overlapping incoming offers matching a single wide row accumulate the full union.
+              matchedExisting.validFrom = mergedValidFrom;
+              matchedExisting.validTo = mergedValidTo;
+              matchedExisting.isNonFood = mergedIsNonFood;
+
+              offerStatements.push(
+                this.db.db
+                  .update(offers)
+                  .set(
+                    buildOfferUpdateSet(
+                      metadataSource,
+                      fallbackSource,
+                      mergedValidFrom,
+                      mergedValidTo,
+                      mergedIsNonFood,
+                      chainSyncTime,
+                    ),
+                  )
+                  .where(eq(offers.id, matchedExisting.id)),
+              );
+              persistedOfferIds.push(matchedExisting.id);
+            } else {
+              offerStatements.push(
+                this.db.db
+                  .insert(offers)
+                  .values({
+                    ...offer,
+                    firstSyncedAt: chainSyncTime,
                     lastSyncedAt: chainSyncTime,
-                  },
-                }),
-          );
+                  })
+                  .onConflictDoUpdate({
+                    target: [
+                      offers.chainId,
+                      offers.circularId,
+                      offers.externalId,
+                    ],
+                    set: buildOfferUpdateSet(
+                      offer,
+                      offer,
+                      offer.validFrom,
+                      offer.validTo,
+                      offer.isNonFood,
+                      chainSyncTime,
+                    ),
+                  }),
+              );
+              persistedOfferIds.push(offer.id);
+            }
+          }
 
           const batchStatements = [
             ...circularStatements,
@@ -564,8 +940,8 @@ export class SyncService {
           }
 
           existingProducts.push(...newlyCreatedProducts);
-          for (const offer of canonicalOffers) {
-            ingestedOfferIds.add(offer.id);
+          for (const offerId of persistedOfferIds) {
+            ingestedOfferIds.add(offerId);
           }
 
           const chainOffersCount = canonicalOffers.length;

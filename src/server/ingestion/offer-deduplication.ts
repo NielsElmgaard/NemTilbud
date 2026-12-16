@@ -2,7 +2,7 @@ import type { StandardUnit } from "../../shared/types.js";
 import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
 import type { ExternalCircular } from "./circular-data-source.js";
 
-export interface DeduplicationOfferCandidate {
+export interface OfferClusterCandidate {
   id: string;
   chainId: string;
   circularId: string;
@@ -24,11 +24,16 @@ export interface DeduplicationOfferCandidate {
   brand: string | null;
   unitPriceMin: number | null;
   unitPriceMax: number | null;
-  standardUnit: StandardUnit | null;
+  standardUnit: string | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
   rawQuantityJson: string | null;
   rawSnapshot: string;
+  firstSyncedAt?: string | null;
+}
+
+export interface DeduplicationOfferCandidate extends OfferClusterCandidate {
+  standardUnit: StandardUnit | null;
 }
 
 function parseTimestampMs(value: string | null | undefined): number | null {
@@ -70,7 +75,7 @@ function compareLexicographically(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-function compareTimestampAsc(a: string, b: string): number {
+export function compareTimestampAsc(a: string, b: string): number {
   const aMs = parseTimestampMs(a);
   const bMs = parseTimestampMs(b);
   if (aMs !== null && bMs !== null) {
@@ -79,16 +84,17 @@ function compareTimestampAsc(a: string, b: string): number {
   return compareLexicographically(a, b);
 }
 
-interface IngestionPriorityFields {
+interface OfferPriorityFields {
   isNonFood: boolean;
   validFrom: string;
   validTo: string;
   publishedAt: string | null;
+  firstSyncedAt?: string | null;
 }
 
 function compareIngestionPriority(
-  a: IngestionPriorityFields,
-  b: IngestionPriorityFields,
+  a: OfferPriorityFields,
+  b: OfferPriorityFields,
   aTieBreaker: string,
   bTieBreaker: string,
 ): number {
@@ -105,6 +111,13 @@ function compareIngestionPriority(
   if (pubDiff !== 0) {
     return pubDiff;
   }
+  const firstSyncedDiff = comparePublishedAtAsc(
+    a.firstSyncedAt ?? null,
+    b.firstSyncedAt ?? null,
+  );
+  if (firstSyncedDiff !== 0) {
+    return firstSyncedDiff;
+  }
   return compareLexicographically(aTieBreaker, bTieBreaker);
 }
 
@@ -120,8 +133,8 @@ export function sortCircularsForIngestion(
   );
 }
 
-function buildOfferDeduplicationKey(
-  offer: DeduplicationOfferCandidate,
+export function buildOfferDeduplicationKey(
+  offer: OfferClusterCandidate,
 ): string {
   const productPart = offer.productId
     ? `product:${offer.productId}`
@@ -135,9 +148,42 @@ function buildOfferDeduplicationKey(
   return `${productPart}|${totalPriceOre}|${packSizePart}|${minBuyQuantity}`;
 }
 
-function mergeOverlapCluster<T extends DeduplicationOfferCandidate>(
+export function offersOverlap(
+  a: Pick<OfferClusterCandidate, "validFrom" | "validTo">,
+  b: Pick<OfferClusterCandidate, "validFrom" | "validTo">,
+): boolean {
+  return (
+    compareTimestampAsc(a.validFrom, b.validTo) <= 0 &&
+    compareTimestampAsc(b.validFrom, a.validTo) <= 0
+  );
+}
+
+export function minValidityTimestamp(a: string, b: string): string {
+  return compareTimestampAsc(a, b) <= 0 ? a : b;
+}
+
+export function maxValidityTimestamp(a: string, b: string): string {
+  return compareTimestampAsc(a, b) >= 0 ? a : b;
+}
+
+export function compareOfferPriority(
+  a: OfferPriorityFields & { id: string },
+  b: OfferPriorityFields & { id: string },
+): number {
+  return compareIngestionPriority(a, b, a.id, b.id);
+}
+
+export interface OfferClusterSummary<T extends OfferClusterCandidate> {
+  winner: T;
+  validFrom: string;
+  validTo: string;
+  isNonFood: boolean;
+  redundant: T[];
+}
+
+export function summarizeOfferCluster<T extends OfferClusterCandidate>(
   cluster: readonly T[],
-): T {
+): OfferClusterSummary<T> {
   let winner = cluster[0]!;
   let minValidFrom = winner.validFrom;
   let maxValidTo = winner.validTo;
@@ -145,38 +191,44 @@ function mergeOverlapCluster<T extends DeduplicationOfferCandidate>(
 
   for (let i = 1; i < cluster.length; i += 1) {
     const candidate = cluster[i]!;
-    if (
-      compareIngestionPriority(candidate, winner, candidate.id, winner.id) < 0
-    ) {
+    if (compareOfferPriority(candidate, winner) < 0) {
       winner = candidate;
     }
-    if (compareTimestampAsc(candidate.validFrom, minValidFrom) < 0) {
-      minValidFrom = candidate.validFrom;
-    }
-    if (compareTimestampAsc(candidate.validTo, maxValidTo) > 0) {
-      maxValidTo = candidate.validTo;
-    }
+    minValidFrom = minValidityTimestamp(minValidFrom, candidate.validFrom);
+    maxValidTo = maxValidityTimestamp(maxValidTo, candidate.validTo);
     if (!candidate.isNonFood) {
       allNonFood = false;
     }
   }
 
   return {
-    ...winner,
+    winner,
     validFrom: minValidFrom,
     validTo: maxValidTo,
     isNonFood: allNonFood,
+    redundant: cluster.filter((candidate) => candidate.id !== winner.id),
+  };
+}
+
+function mergeOverlapCluster<T extends OfferClusterCandidate>(
+  cluster: readonly T[],
+): T {
+  const summary = summarizeOfferCluster(cluster);
+  return {
+    ...summary.winner,
+    validFrom: summary.validFrom,
+    validTo: summary.validTo,
+    isNonFood: summary.isNonFood,
   };
 }
 
 /**
- * Deduplicates incoming Offers within a single Chain by clustering identical
- * deal signatures with overlapping (including transitively overlapping) validity
- * windows, selecting one canonical winner and expanding to the union window.
+ * Clusters Offers within a single Chain that share a deduplication key and have
+ * overlapping (including transitively overlapping) validity windows.
  */
-export function deduplicateChainOffers<T extends DeduplicationOfferCandidate>(
+export function clusterOverlappingOffers<T extends OfferClusterCandidate>(
   candidates: readonly T[],
-): T[] {
+): T[][] {
   const buckets = new Map<string, T[]>();
   for (const candidate of candidates) {
     const key = buildOfferDeduplicationKey(candidate);
@@ -188,7 +240,7 @@ export function deduplicateChainOffers<T extends DeduplicationOfferCandidate>(
     }
   }
 
-  const canonicalOffers: T[] = [];
+  const clusters: T[][] = [];
   for (const bucket of buckets.values()) {
     const sorted = [...bucket].sort((a, b) => {
       const fromDiff = compareTimestampAsc(a.validFrom, b.validFrom);
@@ -210,18 +262,30 @@ export function deduplicateChainOffers<T extends DeduplicationOfferCandidate>(
       // Bucket is sorted by validFrom asc, so next overlaps the current cluster iff next.validFrom <= clusterMaxValidTo.
       if (compareTimestampAsc(next.validFrom, clusterMaxValidTo) <= 0) {
         currentCluster.push(next);
-        if (compareTimestampAsc(next.validTo, clusterMaxValidTo) > 0) {
-          clusterMaxValidTo = next.validTo;
-        }
+        clusterMaxValidTo = maxValidityTimestamp(
+          clusterMaxValidTo,
+          next.validTo,
+        );
       } else {
-        canonicalOffers.push(mergeOverlapCluster(currentCluster));
+        clusters.push(currentCluster);
         currentCluster = [next];
         clusterMaxValidTo = next.validTo;
       }
     }
 
-    canonicalOffers.push(mergeOverlapCluster(currentCluster));
+    clusters.push(currentCluster);
   }
 
-  return canonicalOffers;
+  return clusters;
+}
+
+/**
+ * Deduplicates incoming Offers within a single Chain by clustering identical
+ * deal signatures with overlapping (including transitively overlapping) validity
+ * windows, selecting one canonical winner and expanding to the union window.
+ */
+export function deduplicateChainOffers<T extends OfferClusterCandidate>(
+  candidates: readonly T[],
+): T[] {
+  return clusterOverlappingOffers(candidates).map(mergeOverlapCluster);
 }

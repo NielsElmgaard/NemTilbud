@@ -1163,12 +1163,18 @@ export class DeterministicOfferClassifier implements OfferClassifier {
       (p) => p.normalizedKey === normalizedKey,
     );
     if (exactMatch) {
+      const resolvedCategoryId =
+        !input.isNonFood &&
+        isNonFoodCategory(exactMatch.categoryId) &&
+        !isNonFoodCategory(categoryId)
+          ? categoryId
+          : exactMatch.categoryId;
       return {
         productId: exactMatch.id,
         productName: exactMatch.name,
         normalizedKey: exactMatch.normalizedKey,
         brand: exactMatch.brand,
-        categoryId: exactMatch.categoryId,
+        categoryId: resolvedCategoryId,
         matchedExistingProduct: true,
       };
     }

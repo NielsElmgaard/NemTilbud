@@ -8,6 +8,7 @@ import type {
 } from "../../src/server/ingestion/circular-data-source.js";
 import type {
   OffersResponse,
+  ShoppingListResponse,
   SyncRunResponse,
   WatchMatchesResponse,
 } from "../../src/shared/types.js";
@@ -762,5 +763,515 @@ describe("Canonical Offer deduplication at ingestion (#66)", () => {
     expect(offersRes.status).toBe(200);
     const offersBody = (await offersRes.json()) as OffersResponse;
     expect(offersBody.meta.totalOffers).toBe(2);
+  });
+});
+
+describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", () => {
+  const openDbs: AppDatabase[] = [];
+
+  afterEach(() => {
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it("preserves canonical Offer ID, expands validity to union, and keeps Watch Match and Shopping List entry linked when a subsequent sync brings an overlapping Circular under a different upstream ID", async () => {
+    const db = createDatabase(":memory:");
+    openDbs.push(db);
+
+    const weeklyFrom = "2026-11-28T23:00:00.000Z";
+    const weeklyTo = "2026-12-05T22:59:59.000Z";
+    const weekendFrom = "2026-12-03T23:00:00.000Z";
+    const weekendTo = "2026-12-06T22:59:59.000Z";
+
+    let circularsByChain: Record<string, ExternalCircular[]> = {
+      "rema-1000": [
+        makeCircular({
+          externalId: "rema-weekly",
+          chainExternalId: "rema-1000",
+          label: "Ugeavis",
+          validFrom: weeklyFrom,
+          validTo: weeklyTo,
+          publishedAt: "2026-11-25T10:00:00.000Z",
+        }),
+      ],
+    };
+    let offersByCircular: Record<string, ExternalOffer[]> = {
+      "rema-weekly": [
+        makeOffer({
+          externalId: "weekly-lurpak",
+          circularExternalId: "rema-weekly",
+          chainExternalId: "rema-1000",
+          title: "Lurpak Smør 200 g",
+          description: "200 g",
+          totalPrice: 14,
+          validFrom: weeklyFrom,
+          validTo: weeklyTo,
+          publishedAt: "2026-11-25T10:00:00.000Z",
+        }),
+      ],
+    };
+
+    const mutableDataSource: CircularDataSource = {
+      sourceName: "fake",
+      async fetchCirculars(chainExternalIds: string[]) {
+        return chainExternalIds.flatMap((id) => circularsByChain[id] ?? []);
+      },
+      async fetchOffers(circularExternalId: string) {
+        return offersByCircular[circularExternalId] ?? [];
+      },
+    };
+
+    let currentClock = new Date("2026-11-30T10:00:00.000Z");
+    const app = createApp({
+      db,
+      dataSource: mutableDataSource,
+      clock: () => currentClock,
+    });
+
+    const watchRes = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        targetType: "keyword",
+        targetQuery: "Lurpak",
+        conditionType: "any",
+      }),
+    });
+    expect(watchRes.status).toBe(201);
+
+    // Sync 1: weekly Circular
+    const sync1Res = await app.request("/api/sync", { method: "POST" });
+    expect(sync1Res.status).toBe(200);
+    const canonicalOfferId = "rema-1000:fake:rema-weekly:weekly-lurpak";
+
+    // User adds Offer to Shopping List
+    const addRes = await app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "offer",
+        selectedOfferId: canonicalOfferId,
+        quantity: 1,
+      }),
+    });
+    expect(addRes.status).toBe(201);
+
+    // Sync 2: next day, feed drops weekly and delivers overlapping weekend Circular extending validTo
+    currentClock = new Date("2026-12-04T10:00:00.000Z");
+    circularsByChain = {
+      "rema-1000": [
+        makeCircular({
+          externalId: "rema-weekend",
+          chainExternalId: "rema-1000",
+          label: "Weekendavis",
+          validFrom: weekendFrom,
+          validTo: weekendTo,
+          publishedAt: "2026-12-01T10:00:00.000Z",
+        }),
+      ],
+    };
+    offersByCircular = {
+      "rema-weekend": [
+        makeOffer({
+          externalId: "weekend-lurpak",
+          circularExternalId: "rema-weekend",
+          chainExternalId: "rema-1000",
+          title: "Lurpak Smør 200 g",
+          description: "200 g",
+          totalPrice: 14,
+          validFrom: weekendFrom,
+          validTo: weekendTo,
+          publishedAt: "2026-12-01T10:00:00.000Z",
+        }),
+      ],
+    };
+
+    const sync2Res = await app.request("/api/sync", { method: "POST" });
+    expect(sync2Res.status).toBe(200);
+    const sync2Body = (await sync2Res.json()) as SyncRunResponse;
+    expect(sync2Body.totalOffersIngested).toBe(1);
+
+    const offersRes = await app.request("/api/offers?window=all");
+    expect(offersRes.status).toBe(200);
+    const offersBody = (await offersRes.json()) as OffersResponse;
+    expect(offersBody.meta.totalOffers).toBe(1);
+    expect(offersBody.groups).toHaveLength(1);
+    const persisted = offersBody.groups[0]!.bestOffer;
+    expect(persisted.id).toBe(canonicalOfferId);
+    expect(persisted.validFrom).toBe(weeklyFrom);
+    expect(persisted.validTo).toBe(weekendTo);
+    expect(persisted.isNonFood).toBe(false);
+
+    const matchesRes = await app.request("/api/watch-matches");
+    expect(matchesRes.status).toBe(200);
+    const matchesBody = (await matchesRes.json()) as WatchMatchesResponse;
+    expect(matchesBody.matches).toHaveLength(1);
+    expect(matchesBody.matches[0]?.offerId).toBe(canonicalOfferId);
+
+    const listRes = await app.request("/api/shopping-list");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as ShoppingListResponse;
+    expect(listBody.entries).toHaveLength(1);
+    expect(listBody.entries[0]?.selectedOfferId).toBe(canonicalOfferId);
+    expect(listBody.entries[0]?.selectedOffer?.validTo).toBe(weekendTo);
+  });
+
+  it("updates isNonFood to false, refreshes category/metadata, preserves canonical Offer ID and firstSyncedAt, and updates lastSyncedAt when a food Circular later overlaps a previously non-food Offer", async () => {
+    const db = createDatabase(":memory:");
+    openDbs.push(db);
+
+    const nfFrom = "2026-11-28T23:00:00.000Z";
+    const nfTo = "2026-12-05T22:59:59.000Z";
+    const foodFrom = "2026-11-26T23:00:00.000Z";
+    const foodTo = "2026-12-07T22:59:59.000Z";
+
+    let circularsByChain: Record<string, ExternalCircular[]> = {
+      "rema-1000": [
+        makeCircular({
+          externalId: "rema-nonfood",
+          chainExternalId: "rema-1000",
+          label: "Non-food",
+          validFrom: nfFrom,
+          validTo: nfTo,
+          isNonFood: true,
+          publishedAt: "2026-11-25T10:00:00.000Z",
+        }),
+      ],
+    };
+    let offersByCircular: Record<string, ExternalOffer[]> = {
+      "rema-nonfood": [
+        makeOffer({
+          externalId: "nf-lurpak",
+          circularExternalId: "rema-nonfood",
+          chainExternalId: "rema-1000",
+          title: "Lurpak Smør 200 g",
+          description: "200 g",
+          totalPrice: 14,
+          validFrom: nfFrom,
+          validTo: nfTo,
+          publishedAt: "2026-11-25T10:00:00.000Z",
+        }),
+      ],
+    };
+
+    const mutableDataSource: CircularDataSource = {
+      sourceName: "fake",
+      async fetchCirculars(chainExternalIds: string[]) {
+        return chainExternalIds.flatMap((id) => circularsByChain[id] ?? []);
+      },
+      async fetchOffers(circularExternalId: string) {
+        return offersByCircular[circularExternalId] ?? [];
+      },
+    };
+
+    const sync1Time = "2026-11-29T10:00:00.000Z";
+    const sync2Time = "2026-12-01T12:00:00.000Z";
+    let currentClock = new Date(sync1Time);
+    const app = createApp({
+      db,
+      dataSource: mutableDataSource,
+      clock: () => currentClock,
+    });
+
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(
+      200,
+    );
+    const originalId = "rema-1000:fake:rema-nonfood:nf-lurpak";
+
+    // Sync 2: food Circular arrives alongside non-food Circular
+    currentClock = new Date(sync2Time);
+    circularsByChain = {
+      "rema-1000": [
+        ...circularsByChain["rema-1000"]!,
+        makeCircular({
+          externalId: "rema-food",
+          chainExternalId: "rema-1000",
+          label: "Dagligvarer",
+          validFrom: foodFrom,
+          validTo: foodTo,
+          isNonFood: false,
+          publishedAt: "2026-11-27T10:00:00.000Z",
+        }),
+      ],
+    };
+    offersByCircular = {
+      ...offersByCircular,
+      "rema-food": [
+        makeOffer({
+          externalId: "food-lurpak",
+          circularExternalId: "rema-food",
+          chainExternalId: "rema-1000",
+          title: "Lurpak Smør 200 g",
+          description: "200 g",
+          totalPrice: 14,
+          validFrom: foodFrom,
+          validTo: foodTo,
+          publishedAt: "2026-11-27T10:00:00.000Z",
+        }),
+      ],
+    };
+
+    const sync2Res = await app.request("/api/sync", { method: "POST" });
+    expect(sync2Res.status).toBe(200);
+
+    const offersRes = await app.request(
+      "/api/offers?window=all&includeNonFood=false",
+    );
+    expect(offersRes.status).toBe(200);
+    const offersBody = (await offersRes.json()) as OffersResponse;
+    expect(offersBody.meta.totalOffers).toBe(1);
+    const persisted = offersBody.groups[0]!.bestOffer;
+    expect(persisted.id).toBe(originalId);
+    expect(persisted.isNonFood).toBe(false);
+    expect(persisted.categoryId).toBe("smoer-og-blandingsprodukter");
+    expect(persisted.validFrom).toBe(foodFrom);
+    expect(persisted.validTo).toBe(foodTo);
+
+    const row = db.sqlite
+      .prepare(
+        "SELECT first_synced_at AS firstSyncedAt, last_synced_at AS lastSyncedAt FROM offers WHERE id = ?",
+      )
+      .get(originalId) as { firstSyncedAt: string; lastSyncedAt: string };
+    expect(row.firstSyncedAt).toBe(sync1Time);
+    expect(row.lastSyncedAt).toBe(sync2Time);
+  });
+
+  it("reconciles pre-existing duplicate Offers per Chain at sync start, repointing Shopping List entries and merging Watch Matches with isSeen/seenAt", async () => {
+    const db = createDatabase(":memory:");
+    openDbs.push(db);
+
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource({}, {}),
+      clock: () => new Date("2026-12-04T10:00:00.000Z"),
+    });
+
+    // Seed products, circulars, and pre-existing duplicate offers directly in SQLite
+    const nowIso = "2026-11-25T10:00:00.000Z";
+    db.sqlite
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "prod:lurpak-smoer",
+        "Lurpak Smør",
+        "lurpak-smoer",
+        "Lurpak",
+        "smoer-og-blandingsprodukter",
+        nowIso,
+        nowIso,
+      );
+    db.sqlite
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "prod:arla-letmaelk",
+        "Arla Letmælk",
+        "arla-letmaelk",
+        "Arla",
+        "maelk-og-mejeri",
+        nowIso,
+        nowIso,
+      );
+    db.sqlite
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "prod:kaergaarden-original",
+        "Kærgården Original",
+        "kaergaarden-original",
+        "Kærgården",
+        "smoer-og-blandingsprodukter",
+        nowIso,
+        nowIso,
+      );
+
+    const seedCirculars = [
+      { id: "fake:old-nf", ext: "old-nf", from: "2026-11-26T23:00:00.000Z", to: "2026-12-06T22:59:59.000Z", nf: 1 },
+      { id: "fake:old-food", ext: "old-food", from: "2026-11-28T23:00:00.000Z", to: "2026-12-05T22:59:59.000Z", nf: 0 },
+      { id: "fake:old-wknd", ext: "old-wknd", from: "2026-12-03T23:00:00.000Z", to: "2026-12-08T22:59:59.000Z", nf: 0 },
+      { id: "fake:old-tie1", ext: "old-tie1", from: "2026-11-28T23:00:00.000Z", to: "2026-12-05T22:59:59.000Z", nf: 0 },
+      { id: "fake:old-tie2", ext: "old-tie2", from: "2026-11-28T23:00:00.000Z", to: "2026-12-05T22:59:59.000Z", nf: 0 },
+      { id: "fake:old-idtie", ext: "old-idtie", from: "2026-11-28T23:00:00.000Z", to: "2026-12-05T22:59:59.000Z", nf: 0 },
+    ];
+    for (const c of seedCirculars) {
+      db.sqlite
+        .prepare(
+          `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from, valid_to, published_at, is_non_food, offer_count, raw_snapshot, first_synced_at, last_synced_at)
+           VALUES (?, 'rema-1000', 'fake', ?, ?, ?, ?, ?, ?, 1, '{}', ?, ?)`,
+        )
+        .run(c.id, c.ext, c.ext, c.from, c.to, nowIso, c.nf, nowIso, nowIso);
+    }
+
+    const insertOfferStmt = db.sqlite.prepare(
+      `INSERT INTO offers (
+        id, chain_id, circular_id, source, external_id, title, description,
+        total_price, pre_price, currency, image_url, valid_from, valid_to, published_at,
+        circular_page, is_non_food, product_id, category_id, brand,
+        unit_price_min, unit_price_max, standard_unit, min_buy_quantity, pack_size_display,
+        raw_quantity_json, raw_snapshot, first_synced_at, last_synced_at
+      ) VALUES (?, 'rema-1000', ?, 'fake', ?, ?, '200 g', ?, NULL, 'DKK', NULL, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, '{}', ?, ?)`,
+    );
+
+    // Cluster 1: Lurpak Smør 200g @ 14 kr — B should win (food + longer duration than C)
+    const offerA = "rema-1000:fake:old-nf:dup-a";
+    const offerB = "rema-1000:fake:old-food:dup-b";
+    const offerC = "rema-1000:fake:old-wknd:dup-c";
+    insertOfferStmt.run(
+      offerA, "fake:old-nf", "dup-a", "Lurpak Smør 200 g", 14,
+      "2026-11-26T23:00:00.000Z", "2026-12-06T22:59:59.000Z", "2026-11-24T10:00:00.000Z",
+      1, "prod:lurpak-smoer", "smoer-og-blandingsprodukter", "Lurpak", 70, 70, "kg", "200 g",
+      "2026-11-25T10:00:00.000Z", "2026-11-25T10:00:00.000Z",
+    );
+    insertOfferStmt.run(
+      offerB, "fake:old-food", "dup-b", "Lurpak Smør 200 g", 14,
+      "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", "2026-11-25T10:00:00.000Z",
+      0, "prod:lurpak-smoer", "smoer-og-blandingsprodukter", "Lurpak", 70, 70, "kg", "200 g",
+      "2026-11-26T10:00:00.000Z", "2026-11-26T10:00:00.000Z",
+    );
+    insertOfferStmt.run(
+      offerC, "fake:old-wknd", "dup-c", "Lurpak Smør 200 g", 14,
+      "2026-12-03T23:00:00.000Z", "2026-12-08T22:59:59.000Z", "2026-12-01T10:00:00.000Z",
+      0, "prod:lurpak-smoer", "smoer-og-blandingsprodukter", "Lurpak", 70, 70, "kg", "200 g",
+      "2026-12-01T10:00:00.000Z", "2026-12-01T10:00:00.000Z",
+    );
+
+    // Cluster 2: tie on isNonFood, duration, publishedAt (null) -> earliest firstSyncedAt wins (offerD)
+    const offerD = "rema-1000:fake:old-tie1:z-id";
+    const offerE = "rema-1000:fake:old-tie2:a-id";
+    insertOfferStmt.run(
+      offerD, "fake:old-tie1", "z-id", "Arla Letmælk 1 l", 10,
+      "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", null,
+      0, "prod:arla-letmaelk", "maelk-og-mejeri", "Arla", 10, 10, "l", "1 l",
+      "2026-11-26T08:00:00.000Z", "2026-11-26T08:00:00.000Z",
+    );
+    insertOfferStmt.run(
+      offerE, "fake:old-tie2", "a-id", "Arla Letmælk 1 l", 10,
+      "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", null,
+      0, "prod:arla-letmaelk", "maelk-og-mejeri", "Arla", 10, 10, "l", "1 l",
+      "2026-11-27T08:00:00.000Z", "2026-11-27T08:00:00.000Z",
+    );
+
+    // Cluster 3: tie on everything including firstSyncedAt -> lexicographically smallest id wins (offerG)
+    const offerF = "rema-1000:fake:old-idtie:b-offer";
+    const offerG = "rema-1000:fake:old-idtie:a-offer";
+    insertOfferStmt.run(
+      offerF, "fake:old-idtie", "b-offer", "Kærgården Original 200 g", 12,
+      "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", "2026-11-25T10:00:00.000Z",
+      0, "prod:kaergaarden-original", "smoer-og-blandingsprodukter", "Kærgården", 60, 60, "kg", "200 g",
+      "2026-11-26T08:00:00.000Z", "2026-11-26T08:00:00.000Z",
+    );
+    insertOfferStmt.run(
+      offerG, "fake:old-idtie", "a-offer", "Kærgården Original 200 g", 12,
+      "2026-11-28T23:00:00.000Z", "2026-12-05T22:59:59.000Z", "2026-11-25T10:00:00.000Z",
+      0, "prod:kaergaarden-original", "smoer-og-blandingsprodukter", "Kærgården", 60, 60, "kg", "200 g",
+      "2026-11-26T08:00:00.000Z", "2026-11-26T08:00:00.000Z",
+    );
+
+    // Add shopping_list_entries pointing to redundant offers A and C
+    const addARes = await app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "offer", selectedOfferId: offerA, quantity: 1 }),
+    });
+    expect(addARes.status).toBe(201);
+    const addCRes = await app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "offer", selectedOfferId: offerC, quantity: 2 }),
+    });
+    expect(addCRes.status).toBe(201);
+
+    // Create 2 watches and seed watch_matches across winner & redundant offers
+    const w1Res = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetType: "keyword", targetQuery: "Lurpak", conditionType: "any" }),
+    });
+    expect(w1Res.status).toBe(201);
+    const w1 = (await w1Res.json()) as { id: number };
+    const w2Res = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetType: "brand", targetQuery: "Lurpak", conditionType: "any" }),
+    });
+    expect(w2Res.status).toBe(201);
+    const w2 = (await w2Res.json()) as { id: number };
+
+    const seenAtIso = "2026-11-28T09:00:00.000Z";
+    db.sqlite
+      .prepare(
+        `INSERT INTO watch_matches (watch_id, offer_id, is_seen, seen_at, matched_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(w1.id, offerB, 0, null, "2026-11-27T10:00:00.000Z");
+    db.sqlite
+      .prepare(
+        `INSERT INTO watch_matches (watch_id, offer_id, is_seen, seen_at, matched_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(w1.id, offerA, 1, seenAtIso, "2026-11-25T10:00:00.000Z");
+    db.sqlite
+      .prepare(
+        `INSERT INTO watch_matches (watch_id, offer_id, is_seen, seen_at, matched_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(w2.id, offerC, 0, null, "2026-12-01T10:00:00.000Z");
+
+    // Run sync -> should reconcile all pre-existing duplicate clusters for rema-1000
+    const syncRes = await app.request("/api/sync", { method: "POST" });
+    expect(syncRes.status).toBe(200);
+
+    const offersRes = await app.request("/api/offers?window=all&includeNonFood=true");
+    expect(offersRes.status).toBe(200);
+    const offersBody = (await offersRes.json()) as OffersResponse;
+    expect(offersBody.meta.totalOffers).toBe(3);
+
+    const allOffers = offersBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const lurpak = allOffers.find((o) => o.productId === "prod:lurpak-smoer");
+    expect(lurpak?.id).toBe(offerB);
+    expect(lurpak?.isNonFood).toBe(false);
+    expect(lurpak?.validFrom).toBe("2026-11-26T23:00:00.000Z");
+    expect(lurpak?.validTo).toBe("2026-12-08T22:59:59.000Z");
+
+    const letmaelk = allOffers.find((o) => o.productId === "prod:arla-letmaelk");
+    expect(letmaelk?.id).toBe(offerD);
+
+    const kaergaarden = allOffers.find(
+      (o) => o.productId === "prod:kaergaarden-original",
+    );
+    expect(kaergaarden?.id).toBe(offerG);
+
+    const listRes = await app.request("/api/shopping-list");
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as ShoppingListResponse;
+    expect(listBody.entries).toHaveLength(2);
+    for (const entry of listBody.entries) {
+      expect(entry.selectedOfferId).toBe(offerB);
+      expect(entry.selectedOffer?.validTo).toBe("2026-12-08T22:59:59.000Z");
+    }
+
+    const matchesRes = await app.request("/api/watch-matches");
+    expect(matchesRes.status).toBe(200);
+    const matchesBody = (await matchesRes.json()) as WatchMatchesResponse;
+    expect(matchesBody.matches).toHaveLength(2);
+    const m1 = matchesBody.matches.find((m) => m.watchId === w1.id);
+    expect(m1?.offerId).toBe(offerB);
+    expect(m1?.isSeen).toBe(true);
+    expect(m1?.seenAt).toBe(seenAtIso);
+    expect(m1?.matchedAt).toBe("2026-11-25T10:00:00.000Z");
+
+    const m2 = matchesBody.matches.find((m) => m.watchId === w2.id);
+    expect(m2?.offerId).toBe(offerB);
+    expect(m2?.isSeen).toBe(false);
   });
 });
