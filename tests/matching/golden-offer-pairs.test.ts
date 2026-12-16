@@ -11,7 +11,9 @@ import goldenSetJson from "../fixtures/golden-offer-pairs.json" with { type: "js
  * Golden set of judged Offer pairs (#87). Scores Product matching through the
  * OfferClassifier seam (ADR-0001) and counts Wrong Merges and Missed Merges
  * (see GLOSSARY.md). Seed pairs `seed-<n>` keep the pair number from the prod
- * review on 2026-12-16; `known-*` pairs are hand-written known Wrong Merges.
+ * review on 2026-12-16. Hand-written pairs: `known-*` were Wrong Merges until
+ * one-character tokens were kept in the key (#85); `digit-*` are same-Brand
+ * Offers that differ only by a number and must not be fuzzy-matched (#85).
  */
 
 const VERDICTS = ["same", "different", "undecided"] as const;
@@ -34,12 +36,7 @@ interface GoldenPair {
 const goldenSet = goldenSetJson as GoldenPair[];
 
 /** Ratchet: `different` pairs that are merged today. Only remove entries. */
-const KNOWN_WRONG_MERGES: readonly string[] = [
-  "known-hakket-oksekoed",
-  "known-faustino",
-  "known-vitamin",
-  "known-skrabeaeg",
-];
+const KNOWN_WRONG_MERGES: readonly string[] = [];
 
 /** Ratchet: `same` pairs that are not merged today. Only remove entries. */
 const KNOWN_MISSED_MERGES: readonly string[] = [
