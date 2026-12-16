@@ -8,11 +8,15 @@
  * upstream (non-member) promotional price as a fallback.
  */
 
+import type { ExternalQuantity } from "../ingestion/circular-data-source.js";
+
 export interface MemberPricingInput {
   chainId: string;
   description: string | null;
   /** Tjek `pricing.price`: the only structured price on the upstream Offer. */
   upstreamPrice: number;
+  /** Structured pack size, used to derive a member total from a member Unit Price. */
+  rawQuantity?: ExternalQuantity | null;
 }
 
 export interface MemberRequirement {
@@ -46,12 +50,19 @@ export interface MemberPricingColumns {
  * and non-member prices from it.
  */
 interface MemberProgram {
-  label: string;
+  labelFor(chainId: string): string;
   appliesTo(chainId: string, text: string): boolean;
   /** Explicit member/app total price stated in the description, if any. */
-  extractMemberPrice(text: string): number | null;
+  extractMemberPrice(text: string, upstreamPrice: number): number | null;
   /** Explicit non-member price stated in the description, if any. */
   extractNonMemberPrice(text: string): number | null;
+  /**
+   * Marker after which a member-only Unit Price (`Pr. kg 5,00`) may follow
+   * when the description prints no member total price.
+   */
+  memberUnitPriceMarker: RegExp | null;
+  /** True when the description announces a separate member price (vs. app-only). */
+  announcesMemberPrice(text: string): boolean;
 }
 
 const PRICE_NUMBER = "(\\d{1,3}(?:\\.\\d{3})*(?:,\\d{1,2})?|\\d+(?:,\\d{1,2})?)";
@@ -96,13 +107,16 @@ const LIDL_WITHOUT_PLUS_PRICE = new RegExp(
 );
 
 const LIDL_PLUS: MemberProgram = {
-  label: "Lidl Plus",
+  labelFor: () => "Lidl Plus",
   appliesTo: (chainId, text) =>
     LIDL_PLUS_PATTERN.test(text) ||
     (chainId === "lidl" && LIDL_COUPON_PATTERN.test(text)),
   extractMemberPrice: (text) =>
     findTotalPriceAfter(text, LIDL_WITH_PLUS_MARKER) ??
     findTotalPriceAfter(text, LIDL_COUPON_PATTERN),
+  memberUnitPriceMarker: LIDL_WITH_PLUS_MARKER,
+  announcesMemberPrice: (text) =>
+    LIDL_WITH_PLUS_MARKER.test(text) || LIDL_COUPON_PATTERN.test(text),
   extractNonMemberPrice: (text) => {
     if (MULTI_BUY_PATTERN.test(text)) {
       return null;
@@ -116,23 +130,269 @@ const NETTO_PLUS_PATTERN = /\bnetto\s*(?:\+|plus\b)/i;
 const NETTO_PLUS_PRICE_MARKER = /\+\s*pris\b/i;
 
 const NETTO_PLUS: MemberProgram = {
-  label: "Netto+",
+  labelFor: () => "Netto+",
   appliesTo: (chainId, text) =>
     NETTO_PLUS_PATTERN.test(text) ||
     (chainId === "netto" && NETTO_PLUS_PRICE_MARKER.test(text)),
   extractMemberPrice: (text) =>
     findTotalPriceAfter(text, NETTO_PLUS_PRICE_MARKER),
   extractNonMemberPrice: () => null,
+  memberUnitPriceMarker: NETTO_PLUS_PATTERN,
+  announcesMemberPrice: (text) => NETTO_PLUS_PRICE_MARKER.test(text),
 };
 
-const MEMBER_PROGRAMS: readonly MemberProgram[] = [LIDL_PLUS, NETTO_PLUS];
+/** Chains belonging to Coop, where membership prices require a Coop membership. */
+const COOP_CHAIN_IDS = new Set([
+  "365discount",
+  "coop365",
+  "kvickly",
+  "superbrugsen",
+  "dagli-brugsen",
+  "brugsen",
+  "irma",
+]);
+
+/** `medlemsbonus` is a generic bonus disclaimer, not a member price. */
+const MEMBERSHIP_PATTERN = /\b(?:medlemsrabat|medlemspris|ikke-?medlem)/i;
+const MEMBER_DISCOUNT_AMOUNT = new RegExp(
+  `\\bmedlemsrabat\\s*:?\\s*(?:kr\\.?\\s*)?${PRICE_NUMBER}`,
+  "i",
+);
+const EXPLICIT_MEMBER_PRICE = new RegExp(
+  `\\b(?<!ikke-)medlemspris\\s*:?\\s*(?:kr\\.?\\s*)?${PRICE_NUMBER}`,
+  "i",
+);
+const NON_MEMBER_PRICE = new RegExp(
+  `\\b(?:pris\\s+)?ikke-?medlem(?:spris)?\\s*:?\\s*(?:kr\\.?\\s*)?${PRICE_NUMBER}`,
+  "i",
+);
+
+const MEMBER_PRICE_ANNOUNCEMENT = /\b(?:medlemsrabat|(?<!ikke-)medlemspris)\b/i;
+
+function matchAmount(pattern: RegExp, text: string): number | null {
+  const match = pattern.exec(text);
+  return match ? parseDanishAmount(match[1] ?? "") : null;
+}
+
+/**
+ * Membership discounts (`Medlemsrabat`, `Medlemspris`, `Pris ikke-medlem`).
+ * Labelled `Coop-medlem` at Coop Chains and generically elsewhere.
+ */
+const MEMBERSHIP: MemberProgram = {
+  labelFor: (chainId) => (COOP_CHAIN_IDS.has(chainId) ? "Coop-medlem" : "Medlem"),
+  appliesTo: (_chainId, text) => MEMBERSHIP_PATTERN.test(text),
+  extractMemberPrice: (text, upstreamPrice) => {
+    const explicit = matchAmount(EXPLICIT_MEMBER_PRICE, text);
+    if (explicit !== null) {
+      return explicit;
+    }
+    const discount = matchAmount(MEMBER_DISCOUNT_AMOUNT, text);
+    if (discount === null) {
+      return null;
+    }
+    const nonMemberPrice = matchAmount(NON_MEMBER_PRICE, text);
+    // A stated non-member price above upstream means upstream already is
+    // the member price: subtracting the discount again would double-count.
+    if (nonMemberPrice !== null && nonMemberPrice > upstreamPrice) {
+      return null;
+    }
+    const memberPrice = upstreamPrice - discount;
+    return memberPrice > 0 ? memberPrice : null;
+  },
+  extractNonMemberPrice: (text) => matchAmount(NON_MEMBER_PRICE, text),
+  memberUnitPriceMarker: null,
+  announcesMemberPrice: (text) => MEMBER_PRICE_ANNOUNCEMENT.test(text),
+};
+
+const MEMBER_PROGRAMS: readonly MemberProgram[] = [LIDL_PLUS, NETTO_PLUS, MEMBERSHIP];
+
+/**
+ * Minimum basket spend clause, e.g. `Kuponpris ved køb på min. 200 kr.`.
+ * The amount is a condition, never a price, so the clause is removed before
+ * any price is read. Membership fee sentences (`engangsbeløb på 200 kr.`)
+ * do not match.
+ */
+const MIN_BASKET_SPEND_CLAUSE = new RegExp(
+  `(?:\\bkuponpris\\s+)?\\bved\\s+køb\\s+(?:på|for|af)\\s+(?:min\\.?|minimum|mindst)\\s*${PRICE_NUMBER}\\s*kr\\.?`,
+  "i",
+);
+
+function extractMinBasketSpend(text: string): {
+  minBasketSpend: number | null;
+  priceText: string;
+} {
+  const match = MIN_BASKET_SPEND_CLAUSE.exec(text);
+  if (!match) {
+    return { minBasketSpend: null, priceText: text };
+  }
+  return {
+    minBasketSpend: parseDanishAmount(match[1] ?? ""),
+    priceText: text.replace(match[0], " "),
+  };
+}
+
+type MeasureUnit = "kg" | "l";
+
+const MEASURE_FACTORS: Record<string, { unit: MeasureUnit; factor: number }> = {
+  kg: { unit: "kg", factor: 1 },
+  kilo: { unit: "kg", factor: 1 },
+  g: { unit: "kg", factor: 0.001 },
+  gr: { unit: "kg", factor: 0.001 },
+  l: { unit: "l", factor: 1 },
+  ltr: { unit: "l", factor: 1 },
+  liter: { unit: "l", factor: 1 },
+  dl: { unit: "l", factor: 0.1 },
+  cl: { unit: "l", factor: 0.01 },
+  ml: { unit: "l", factor: 0.001 },
+};
+
+/** `Pr. kg 5,00`, `Pr. liter 42,67`, `Kg-pris 24,58`; `max.` marks a range. */
+const MEMBER_UNIT_PRICE = new RegExp(
+  `\\b(?:pr\\.?\\s*(kg|kilo|liter|ltr|l)\\b\\.?|(kg|kilo|liter|l)[\\s.-]*pris)\\s*:?\\s*(max\\.?\\s*|maks\\.?\\s*)?${PRICE_NUMBER}`,
+  "i",
+);
+
+type MemberUnitPrice =
+  | { kind: "none" }
+  | { kind: "ambiguous" }
+  | { kind: "derived"; totalPrice: number; tolerance: number };
+
+function findMemberUnitPrice(
+  text: string,
+  marker: RegExp,
+): { unit: MeasureUnit; value: number; isRange: boolean } | null {
+  const markerMatch = marker.exec(text);
+  if (!markerMatch) {
+    return null;
+  }
+  const tail = text.slice(markerMatch.index + markerMatch[0].length);
+  const match = MEMBER_UNIT_PRICE.exec(tail);
+  if (!match) {
+    return null;
+  }
+  const unitToken = (match[1] ?? match[2] ?? "").toLowerCase();
+  const measure = MEASURE_FACTORS[unitToken];
+  const value = parseDanishAmount(match[4] ?? "");
+  if (!measure || value === null) {
+    return null;
+  }
+  return { unit: measure.unit, value, isRange: Boolean(match[3]) };
+}
+
+/** Pack quantity in `unit` from the structured quantity, or null if absent/ambiguous. */
+function packQuantityFromRaw(
+  rawQuantity: ExternalQuantity | null | undefined,
+  unit: MeasureUnit,
+): number | "ambiguous" | null {
+  if (!rawQuantity || rawQuantity.sizeFrom == null) {
+    return null;
+  }
+  const measure =
+    MEASURE_FACTORS[(rawQuantity.unitSymbol ?? "").trim().toLowerCase()];
+  if (!measure || measure.unit !== unit) {
+    return null;
+  }
+  const sizeTo = rawQuantity.sizeTo ?? rawQuantity.sizeFrom;
+  const piecesFrom = rawQuantity.piecesFrom ?? 1;
+  const piecesTo = rawQuantity.piecesTo ?? piecesFrom;
+  if (sizeTo !== rawQuantity.sizeFrom || piecesTo !== piecesFrom) {
+    return "ambiguous";
+  }
+  const quantity = rawQuantity.sizeFrom * measure.factor * Math.max(piecesFrom, 1);
+  return quantity > 0 ? quantity : null;
+}
+
+const TEXT_PACK_SIZE = /(?<![\d,.])(\d+(?:,\d+)?)\s*(kg|kilo|gr|g|ltr|liter|l|dl|cl|ml)\b/gi;
+const TEXT_RANGE_OR_MULTIPACK =
+  /\d\s*(?:[-–]|til)\s*\d+(?:,\d+)?\s*(?:kg|g|l|dl|cl|ml)\b|\d\s*x\s*\d/i;
+
+/** Pack quantity in `unit` printed in the description, when exactly one is stated. */
+function packQuantityFromText(
+  text: string,
+  unit: MeasureUnit,
+): number | "ambiguous" | null {
+  if (TEXT_RANGE_OR_MULTIPACK.test(text)) {
+    return "ambiguous";
+  }
+  const quantities = new Set<number>();
+  for (const match of text.matchAll(TEXT_PACK_SIZE)) {
+    const measure = MEASURE_FACTORS[(match[2] ?? "").toLowerCase()];
+    const amount = parseDanishAmount(match[1] ?? "");
+    if (measure && measure.unit === unit && amount !== null) {
+      quantities.add(Math.round(amount * measure.factor * 1e6) / 1e6);
+    }
+  }
+  if (quantities.size > 1) {
+    return "ambiguous";
+  }
+  const [quantity] = quantities;
+  return quantity ?? null;
+}
+
+function resolvePackQuantity(
+  text: string,
+  rawQuantity: ExternalQuantity | null | undefined,
+  unit: MeasureUnit,
+): number | null {
+  const fromRaw = packQuantityFromRaw(rawQuantity, unit);
+  const fromText = packQuantityFromText(text, unit);
+  if (fromRaw === "ambiguous" || fromText === "ambiguous") {
+    return null;
+  }
+  if (fromRaw !== null && fromText !== null && Math.abs(fromRaw - fromText) > 1e-6) {
+    return null;
+  }
+  return fromRaw ?? fromText;
+}
+
+/**
+ * Printed member Unit Prices are rounded to øre, so `pack × Unit Price` can
+ * be off by up to half an øre per unit. Snap to the nearest whole krone, half
+ * krone or 5 øre that lies within that rounding error.
+ */
+function snapToCircularPrice(value: number, tolerance: number): number {
+  for (const step of [1, 0.5, 0.05]) {
+    const snapped = Math.round(value / step) * step;
+    if (Math.abs(snapped - value) <= tolerance) {
+      return roundPrice(snapped);
+    }
+  }
+  return roundPrice(value);
+}
+
+function deriveFromMemberUnitPrice(
+  text: string,
+  marker: RegExp | null,
+  rawQuantity: ExternalQuantity | null | undefined,
+): MemberUnitPrice {
+  if (!marker) {
+    return { kind: "none" };
+  }
+  const unitPrice = findMemberUnitPrice(text, marker);
+  if (!unitPrice) {
+    return { kind: "none" };
+  }
+  if (unitPrice.isRange) {
+    return { kind: "ambiguous" };
+  }
+  const packQuantity = resolvePackQuantity(text, rawQuantity, unitPrice.unit);
+  if (packQuantity === null) {
+    return { kind: "ambiguous" };
+  }
+  const tolerance = packQuantity * 0.005 + 1e-9;
+  return {
+    kind: "derived",
+    totalPrice: snapToCircularPrice(packQuantity * unitPrice.value, tolerance),
+    tolerance: Math.max(tolerance, 0.01),
+  };
+}
 
 function roundPrice(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
 export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
-  const { chainId, description, upstreamPrice } = input;
+  const { chainId, description, upstreamPrice, rawQuantity } = input;
   const noMemberPricing: MemberPricing = {
     totalPrice: upstreamPrice,
     nonMemberPrice: null,
@@ -150,14 +410,15 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
     return noMemberPricing;
   }
 
+  const { minBasketSpend, priceText } = extractMinBasketSpend(text);
   const memberRequirement: MemberRequirement = {
-    label: program.label,
-    minBasketSpend: null,
+    label: program.labelFor(chainId),
+    minBasketSpend,
     priceUnparsed: false,
   };
 
   // Dual-priced: the description states a member price below the upstream price.
-  const memberPrice = program.extractMemberPrice(text);
+  const memberPrice = program.extractMemberPrice(priceText, upstreamPrice);
   if (memberPrice !== null && memberPrice < upstreamPrice) {
     return {
       totalPrice: roundPrice(memberPrice),
@@ -166,16 +427,48 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
     };
   }
 
+  // Unit-price-only: derive the member total from pack size × member Unit Price.
+  const derived = deriveFromMemberUnitPrice(
+    priceText,
+    program.memberUnitPriceMarker,
+    rawQuantity,
+  );
+  if (derived.kind === "derived" &&
+    derived.totalPrice < upstreamPrice - derived.tolerance
+  ) {
+    return {
+      totalPrice: derived.totalPrice,
+      nonMemberPrice: upstreamPrice,
+      memberRequirement,
+    };
+  }
+
   // App-only: the upstream price already requires the program; keep any
   // stated non-member price when it is higher.
-  const nonMemberPrice = program.extractNonMemberPrice(text);
+  const nonMemberPrice = program.extractNonMemberPrice(priceText);
+  if (nonMemberPrice !== null && nonMemberPrice > upstreamPrice) {
+    return {
+      totalPrice: upstreamPrice,
+      nonMemberPrice: roundPrice(nonMemberPrice),
+      memberRequirement,
+    };
+  }
+
+  // The stated member price equals the upstream price: app-only, confirmed.
+  const confirmsUpstream =
+    (memberPrice !== null && Math.abs(memberPrice - upstreamPrice) < 0.005) ||
+    (derived.kind === "derived" &&
+      Math.abs(derived.totalPrice - upstreamPrice) <= derived.tolerance);
+  // Otherwise a member price was announced but could not be read safely:
+  // keep the upstream price without guessing and flag it for the detail view.
+  const priceUnparsed =
+    !confirmsUpstream &&
+    (derived.kind !== "none" || program.announcesMemberPrice(priceText));
+
   return {
     totalPrice: upstreamPrice,
-    nonMemberPrice:
-      nonMemberPrice !== null && nonMemberPrice > upstreamPrice
-        ? roundPrice(nonMemberPrice)
-        : null,
-    memberRequirement,
+    nonMemberPrice: null,
+    memberRequirement: { ...memberRequirement, priceUnparsed },
   };
 }
 

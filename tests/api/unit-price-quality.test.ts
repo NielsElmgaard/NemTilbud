@@ -273,7 +273,7 @@ describe("Ticket #55 Unit Price normalization quality (HTTP API + SQLite seam)",
     });
   });
 
-  it("uses totalPrice + pack size over member-discount explicit unit prices (Kg-pris 39,75. Medlemsrabat: 7,05)", async () => {
+  it("aligns the Unit Price with the Coop member price after subtracting Medlemsrabat (Kg-pris 39,75. Medlemsrabat: 7,05)", async () => {
     const byExtId = await syncAndFetchOffers(
       [
         makeOffer({
@@ -305,8 +305,9 @@ describe("Ticket #55 Unit Price normalization quality (HTTP API + SQLite seam)",
     );
 
     expect(byExtId.get("member-discount-butter")).toMatchObject({
-      unitPriceMin: 75,
-      unitPriceMax: 75,
+      totalPrice: 7.95,
+      unitPriceMin: 39.75,
+      unitPriceMax: 39.75,
       standardUnit: "kg",
       packSizeDisplay: "200 g",
     });

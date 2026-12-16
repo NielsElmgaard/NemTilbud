@@ -330,3 +330,220 @@ describe("Ticket #70 Lidl Plus & Netto+ member pricing (HTTP API + SQLite seam)"
     });
   });
 });
+
+describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparsed member pricing (HTTP API + SQLite seam)", () => {
+  it("subtracts the 365discount Medlemsrabat from the non-member price and labels it Coop-medlem", async () => {
+    const byExtId = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "365-lurpak",
+          title: "Lurpak smør eller smørbar",
+          description:
+            "Maks. 3 pakker pr. kunde\n200 g. Kg-pris 39,75. Medlemsrabat: 7,05.\nEt medlemskab af Coop koster et engangsbeløb på 200 kr. Læs mere på medlem.coop.dk\nPris ikke-medlem 15,00",
+          totalPrice: 15,
+          rawQuantity: gramQuantity(200),
+        }),
+      ],
+      "365discount",
+    );
+
+    expect(byExtId.get("365-lurpak")).toMatchObject({
+      totalPrice: 7.95,
+      nonMemberPrice: 15,
+      memberRequirement: {
+        label: "Coop-medlem",
+        minBasketSpend: null,
+        priceUnparsed: false,
+      },
+      unitPriceMin: 39.75,
+      unitPriceMax: 39.75,
+      standardUnit: "kg",
+    });
+  });
+
+  it("adopts an explicit 365discount Medlemspris and ignores the 'medlemsbonus' disclaimer", async () => {
+    const byExtId = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "365-kaffe",
+          title: "Kaffe",
+          description: "400 g. Medlemspris 25,00. Pris ikke-medlem 35,00",
+          totalPrice: 35,
+          rawQuantity: gramQuantity(400),
+        }),
+        makeOffer({
+          externalId: "365-julestjerne",
+          title: "Julestjerne",
+          description: "Flere farver. 5% medlemsbonus gælder ikke for denne vare",
+          totalPrice: 30,
+          rawQuantity: PIECE_QUANTITY,
+        }),
+      ],
+      "365discount",
+    );
+
+    expect(byExtId.get("365-kaffe")).toMatchObject({
+      totalPrice: 25,
+      nonMemberPrice: 35,
+      memberRequirement: { label: "Coop-medlem", priceUnparsed: false },
+      unitPriceMin: 62.5,
+      standardUnit: "kg",
+    });
+    expect(byExtId.get("365-julestjerne")).toMatchObject({
+      totalPrice: 30,
+      nonMemberPrice: null,
+      memberRequirement: null,
+    });
+  });
+
+  it("extracts the minimum basket spend of Lidl coupons without treating it as a price", async () => {
+    const byExtId = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "lidl-olie",
+          title: "VITA D'OR olie",
+          description:
+            "1 l. Pr. l 12,00 Maks. 3 stk. pr. kunde.\nKuponpris ved køb på min. 200 kr.",
+          totalPrice: 12,
+          rawQuantity: null,
+        }),
+      ],
+      "lidl",
+    );
+
+    expect(byExtId.get("lidl-olie")).toMatchObject({
+      totalPrice: 12,
+      nonMemberPrice: null,
+      memberRequirement: {
+        label: "Lidl Plus",
+        minBasketSpend: 200,
+        priceUnparsed: false,
+      },
+      unitPriceMin: 12,
+      standardUnit: "l",
+    });
+  });
+
+  it("derives the member total price from pack size × member Unit Price when only the Unit Price is printed", async () => {
+    const lidl = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "lidl-loeg",
+          title: "Danske løg",
+          description: "Klasse 1. 2 kg. Pr. kg 6,00\nMed Lidl Plus³\nPr. kg 5,00",
+          totalPrice: 12,
+          rawQuantity: gramQuantity(2000),
+        }),
+        makeOffer({
+          externalId: "lidl-and",
+          title: "CULINEA Hel and",
+          description: "Dybfrost\n2400 g. Pr. kg 28,75\nMed Lidl Plus³\nPr. kg 24,58",
+          totalPrice: 69,
+          rawQuantity: gramQuantity(2400),
+        }),
+      ],
+      "lidl",
+    );
+    const netto = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "netto-vin",
+          title: "Rock&Roots rødvin",
+          description:
+            "75 cl. Rødvin eller hvidvin. Pr. liter 52,00. Gælder kun med Netto+ appen. Pr. liter 42,67",
+          totalPrice: 39,
+          rawQuantity: null,
+        }),
+      ],
+      "netto",
+    );
+
+    expect(lidl.get("lidl-loeg")).toMatchObject({
+      totalPrice: 10,
+      nonMemberPrice: 12,
+      memberRequirement: { label: "Lidl Plus", priceUnparsed: false },
+      unitPriceMin: 5,
+      standardUnit: "kg",
+    });
+    expect(lidl.get("lidl-and")).toMatchObject({
+      totalPrice: 59,
+      nonMemberPrice: 69,
+      unitPriceMin: 24.58,
+      standardUnit: "kg",
+    });
+    expect(netto.get("netto-vin")).toMatchObject({
+      totalPrice: 32,
+      nonMemberPrice: 39,
+      memberRequirement: { label: "Netto+", priceUnparsed: false },
+      unitPriceMin: 42.67,
+      standardUnit: "l",
+    });
+  });
+
+  it("keeps the upstream price when the pack size is ambiguous for a unit-price-only member offer", async () => {
+    const byExtId = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "netto-kylling",
+          title: "Kyllingeoverlår",
+          description:
+            "300-750 g. Pr. kg max. 96,67. Gælder kun med Netto+ appen. Pr. kg 83,33",
+          totalPrice: 29,
+          rawQuantity: {
+            ...gramQuantity(300),
+            sizeTo: 750,
+          },
+        }),
+      ],
+      "netto",
+    );
+
+    expect(byExtId.get("netto-kylling")).toMatchObject({
+      totalPrice: 29,
+      nonMemberPrice: null,
+      memberRequirement: { label: "Netto+", priceUnparsed: true },
+    });
+  });
+
+  it("keeps the upstream price and flags the requirement as unparsed when no lower member price can be read safely", async () => {
+    const lidl = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "lidl-moppeklud",
+          title: "VILEDA Moppeklud",
+          description: "Pris uden Lidl Plus 69,00 pr. stk.\nMed Lidl Plus Ta’ 2 for 100.-",
+          totalPrice: 100,
+          rawQuantity: null,
+        }),
+      ],
+      "lidl",
+    );
+    const meny = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "meny-medlemspris",
+          title: "Oksefilet",
+          description: "Medlemspris – se prisen i butikken",
+          totalPrice: 199,
+          rawQuantity: null,
+        }),
+      ],
+      "meny",
+    );
+
+    expect(lidl.get("lidl-moppeklud")).toMatchObject({
+      totalPrice: 100,
+      nonMemberPrice: null,
+      memberRequirement: {
+        label: "Lidl Plus",
+        minBasketSpend: null,
+        priceUnparsed: true,
+      },
+    });
+    expect(meny.get("meny-medlemspris")).toMatchObject({
+      totalPrice: 199,
+      nonMemberPrice: null,
+      memberRequirement: { label: "Medlem", priceUnparsed: true },
+    });
+  });
+});

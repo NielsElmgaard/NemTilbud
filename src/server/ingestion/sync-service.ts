@@ -868,6 +868,7 @@ export class SyncService {
       chainId,
       description: offer.description,
       upstreamPrice: offer.totalPrice,
+      rawQuantity: offer.rawQuantity,
     });
 
     const unitPrice = normalizeUnitPrice({
