@@ -18,6 +18,10 @@ import {
   shoppingListEntries,
 } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
+import {
+  memberPricingSelection,
+  toMemberPricingDto,
+} from "../offers/member-pricing-dto.js";
 import type { SettingsService } from "../settings/settings-service.js";
 import {
   NextWeekWarningService,
@@ -450,6 +454,7 @@ export class ShoppingListService {
           standardUnit: offers.standardUnit,
           minBuyQuantity: offers.minBuyQuantity,
           packSizeDisplay: offers.packSizeDisplay,
+          ...memberPricingSelection,
         },
         chain: {
           id: chains.id,
@@ -560,6 +565,7 @@ export class ShoppingListService {
               standardUnit: (offer.standardUnit as StandardUnit | null) ?? null,
               minBuyQuantity: offer.minBuyQuantity,
               packSizeDisplay: offer.packSizeDisplay,
+              ...toMemberPricingDto(offer),
             }
           : null;
 

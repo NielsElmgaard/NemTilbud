@@ -1,4 +1,5 @@
 import type {
+  MemberPricingFields,
   OptimizeTripPlanResponse,
   StandardUnit,
   TripPlanAssignedEntryDto,
@@ -25,7 +26,7 @@ export interface OptimizerChainInfo {
   sortOrder: number;
 }
 
-export interface OptimizerCandidateOffer {
+export interface OptimizerCandidateOffer extends MemberPricingFields {
   offerId: string;
   chainId: string;
   chainName: string;
@@ -179,6 +180,8 @@ function toAssignedOfferDto(
     packSizeDisplay: offer.packSizeDisplay,
     validFrom: offer.validFrom,
     validTo: offer.validTo,
+    nonMemberPrice: offer.nonMemberPrice,
+    memberRequirement: offer.memberRequirement,
   };
 }
 

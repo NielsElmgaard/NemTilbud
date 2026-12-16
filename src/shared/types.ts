@@ -129,7 +129,27 @@ export interface ProductsResponse {
   products: ProductSummaryDto[];
 }
 
-export interface OfferDto {
+/**
+ * A Chain loyalty condition required to obtain an Offer's primary price
+ * (ADR-0009), e.g. `Lidl Plus` or `Netto+`.
+ */
+export interface MemberRequirementDto {
+  /** Short display label, e.g. `Lidl Plus`, `Netto+`. */
+  label: string;
+  /** Minimum basket spend in kr. required to unlock the price, if any. */
+  minBasketSpend: number | null;
+  /** True when a requirement was detected but no lower member price could be parsed. */
+  memberPriceUnparsed: boolean;
+}
+
+/** Member pricing fields shared by every DTO that renders an Offer (ADR-0009). */
+export interface MemberPricingFields {
+  /** Non-member promotional price when the Offer is dual-priced. */
+  nonMemberPrice: number | null;
+  memberRequirement: MemberRequirementDto | null;
+}
+
+export interface OfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
   chainName: string;
@@ -318,7 +338,7 @@ export type ShoppingListEntryKind = "offer" | "free_text";
 
 export type ClearShoppingListScope = "checked" | "all";
 
-export interface ShoppingListEntryOfferDto {
+export interface ShoppingListEntryOfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
   chainName: string;
@@ -455,7 +475,7 @@ export interface DeleteWatchResponse {
   id: number;
 }
 
-export interface WatchMatchOfferDto {
+export interface WatchMatchOfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
   chainName: string;
@@ -532,7 +552,7 @@ export interface TripPlanChainRefDto {
   chainColor: string;
 }
 
-export interface TripPlanAssignedOfferDto {
+export interface TripPlanAssignedOfferDto extends MemberPricingFields {
   offerId: string;
   chainId: string;
   chainName: string;

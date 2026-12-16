@@ -1,5 +1,6 @@
 import type { StandardUnit } from "../../shared/types.js";
 import type { ExternalQuantity } from "../ingestion/circular-data-source.js";
+import { UNIT_TOKEN_END } from "./unit-token.js";
 
 export interface UnitPriceInput {
   title: string;
@@ -147,8 +148,10 @@ function detectDrainedWeight(
   totalPrice: number,
   minBuyQuantity: number,
 ): ParsedUnitPriceCandidate | null {
-  const drainedRe =
-    /\b(\d+(?:[.,]\d+)?)[ \t]*\/[ \t]*(\d+(?:[.,]\d+)?)[ \t]*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml)\b/i;
+  const drainedRe = new RegExp(
+    `\\b(\\d+(?:[.,]\\d+)?)[ \\t]*\\/[ \\t]*(\\d+(?:[.,]\\d+)?)[ \\t]*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml)${UNIT_TOKEN_END}`,
+    "iu",
+  );
   const match = drainedRe.exec(combinedText);
   if (!match) {
     return null;
@@ -200,8 +203,8 @@ function detectMixedMultipack(
   const unitPart = "(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\\.?|pcs)";
   const numPart = "(\\d+(?:[.,]\\d+)?)";
   const mixedRe = new RegExp(
-    `\\b(?:(\\d{1,3})[ \\t]*[x×][ \\t]*)?${numPart}(?:[ \\t]*${unitPart})?[ \\t]+(?:eller|el\\.?)[ \\t]+(?:(\\d{1,3})[ \\t]*[x×][ \\t]*)?${numPart}[ \\t]*${unitPart}\\b`,
-    "i",
+    `\\b(?:(\\d{1,3})[ \\t]*[x×][ \\t]*)?${numPart}(?:[ \\t]*${unitPart})?[ \\t]+(?:eller|el\\.?)[ \\t]+(?:(\\d{1,3})[ \\t]*[x×][ \\t]*)?${numPart}[ \\t]*${unitPart}${UNIT_TOKEN_END}`,
+    "iu",
   );
   const match = mixedRe.exec(cleaned);
   if (!match) {
@@ -274,8 +277,10 @@ interface MultipackSpec {
 }
 
 function detectMultipackCount(text: string): MultipackSpec | null {
-  const multipackRe =
-    /\b(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*[x×]\s*(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\.?|pcs)\b/i;
+  const multipackRe = new RegExp(
+    `\\b(\\d{1,3})(?:\\s*[-–]\\s*(\\d{1,3}))?\\s*[x×]\\s*(\\d+(?:[.,]\\d+)?)(?:\\s*[-–]\\s*(\\d+(?:[.,]\\d+)?))?\\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\\.?|pcs)${UNIT_TOKEN_END}`,
+    "iu",
+  );
   const match = multipackRe.exec(text);
   if (!match) {
     return null;
@@ -420,8 +425,8 @@ function parseExplicitUnitPrice(
 
     // Range suffix: "16,67–26,32 pr. kg" or "16,67-26,32 kr./kg"
     const suffixRangeRe = new RegExp(
-      `(?<![\\d.,])(${num})(?:[-–]|[ \\t]+[-–][ \\t]+)(${num})[ \\t]*(?:kr\\.?[ \\t]*\\/[ \\t]*|pr\\.?[ \\t]*)(kg|kilo|liter|ltr|l|stk\\.?)\\b`,
-      "i",
+      `(?<![\\d.,])(${num})(?:[-–]|[ \\t]+[-–][ \\t]+)(${num})[ \\t]*(?:kr\\.?[ \\t]*\\/[ \\t]*|pr\\.?[ \\t]*)(kg|kilo|liter|ltr|l|stk\\.?)${UNIT_TOKEN_END}`,
+      "iu",
     );
     const suffixRangeMatch = suffixRangeRe.exec(trimmed);
     if (suffixRangeMatch) {
@@ -465,8 +470,8 @@ function parseExplicitUnitPrice(
 
     // Single suffix: "13.90 pr. kg", "290.00 pr. liter", "8,21 kr./l", "2,50 kr/stk"
     const suffixSingleRe = new RegExp(
-      `(?<![\\d.,])(${num})[ \\t]*(?:kr\\.?[ \\t]*\\/[ \\t]*|kr\\.?[ \\t]+pr\\.?[ \\t]*|pr\\.?[ \\t]*)(kg|kilo|liter|ltr|l|stk\\.?)\\b`,
-      "i",
+      `(?<![\\d.,])(${num})[ \\t]*(?:kr\\.?[ \\t]*\\/[ \\t]*|kr\\.?[ \\t]+pr\\.?[ \\t]*|pr\\.?[ \\t]*)(kg|kilo|liter|ltr|l|stk\\.?)${UNIT_TOKEN_END}`,
+      "iu",
     );
     const suffixSingleMatch = suffixSingleRe.exec(trimmed);
     if (suffixSingleMatch) {
@@ -604,7 +609,10 @@ function computeFromTextSize(
 ): ParsedUnitPriceCandidate | null {
   if (!skipWeightAndVolume) {
     // Fraction kg like "PR. ½ KG" or "1/2 kg"
-    const halfKgRe = /\b(?:pr\.?\s*)?(½|1\/2)\s*kg\b/i;
+    const halfKgRe = new RegExp(
+      `\\b(?:pr\\.?\\s*)?(½|1\\/2)\\s*kg${UNIT_TOKEN_END}`,
+      "iu",
+    );
     if (halfKgRe.test(combinedText)) {
       const totalKg = Math.max(minBuyQuantity, 1) * 0.5;
       const pricePerKg = round2(totalPrice / totalKg);
@@ -623,8 +631,8 @@ function computeFromTextSize(
     ? "(stk\\.?|pcs)"
     : "(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml|stk\\.?|pcs)";
   const rangeRe = new RegExp(
-    `\\b(\\d+(?:[.,]\\d+)?)\\s*[-–]\\s*(\\d+(?:[.,]\\d+)?)\\s*${rangeUnitGroup}\\b`,
-    "i",
+    `\\b(\\d+(?:[.,]\\d+)?)\\s*[-–]\\s*(\\d+(?:[.,]\\d+)?)\\s*${rangeUnitGroup}${UNIT_TOKEN_END}`,
+    "iu",
   );
   const rangeMatch = rangeRe.exec(combinedText);
   if (rangeMatch) {
@@ -700,8 +708,10 @@ function computeFromTextSize(
   const isBagOffer =
     /\b(?:affalds|skralde|fryse|zip-?|madpakke)poser\b/i.test(combinedText);
 
-  const measureRe =
-    /\b(\d+(?:[.,]\d+)?)\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml)\b/i;
+  const measureRe = new RegExp(
+    `\\b(\\d+(?:[.,]\\d+)?)\\s*(kg|kilo|g|gr|gram|l|ltr|liter|dl|cl|ml)${UNIT_TOKEN_END}`,
+    "iu",
+  );
   const measureMatch = skipWeightAndVolume
     ? null
     : measureRe.exec(withoutMultiBuy);

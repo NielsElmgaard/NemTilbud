@@ -11,6 +11,7 @@ import {
   formatUnitPrice,
   getOfferShoppingListQuantity,
 } from "../format.js";
+import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 import { OfferAddButton } from "./OfferAddButton.js";
 
 export type OfferCardSignal =
@@ -221,6 +222,7 @@ export const ProductOfferCard = memo(function ProductOfferCard({
               Min. {bestOffer.minBuyQuantity} stk.
             </span>
           ) : null}
+          <MemberRequirementMarker requirement={bestOffer.memberRequirement} />
           {otherChainCount > 0 ? (
             <span className="offer-alt-count">
               +{otherChainCount} {otherChainCount === 1 ? "kæde" : "kæder"}

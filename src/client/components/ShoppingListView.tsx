@@ -5,6 +5,7 @@ import type {
   ShoppingListSummaryDto,
 } from "../../shared/types.js";
 import { formatDanishPrice, formatUnitPrice } from "../format.js";
+import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import { OverflowMenu } from "./OverflowMenu.js";
 
@@ -105,6 +106,7 @@ function ShoppingListItemRow({
               {offer.packSizeDisplay ? (
                 <span className="pack-size">{offer.packSizeDisplay}</span>
               ) : null}
+              <MemberRequirementMarker requirement={offer.memberRequirement} />
               {showEstimatedLineTotal && estimatedTotal !== null ? (
                 <span className="shopping-list-line-total">
                   I alt: {formatDanishPrice(estimatedTotal)}

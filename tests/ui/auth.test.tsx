@@ -50,6 +50,8 @@ const sampleGroup: ProductOfferGroupDto = {
     standardUnit: "kg",
     minBuyQuantity: 1,
     packSizeDisplay: "200 g",
+    nonMemberPrice: null,
+    memberRequirement: null,
   },
   alternativeOffers: [],
   offerCount: 1,

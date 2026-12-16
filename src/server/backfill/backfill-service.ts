@@ -19,6 +19,12 @@ import {
 } from "../db/schema.js";
 import type { Clock, ExternalQuantity } from "../ingestion/circular-data-source.js";
 import {
+  clusterOverlappingOffers,
+  type OfferClusterSummary,
+  summarizeOfferCluster,
+} from "../ingestion/offer-deduplication.js";
+import { OfferDuplicateReconciler } from "../ingestion/offer-duplicate-reconciler.js";
+import {
   DeterministicOfferClassifier,
   type ExistingProductCandidate,
   FALLBACK_FOOD_CATEGORY_ID,
@@ -29,7 +35,13 @@ import {
   type OfferClassifier,
   promoteProductCandidateToNonFood,
 } from "../matching/offer-classifier.js";
-import { normalizeUnitPrice } from "../normalization/unit-price.js";
+import {
+  type MemberPricingColumns,
+  pickMemberPricingColumns,
+  toMemberPricingColumns,
+} from "../normalization/member-pricing.js";
+import { normalizeOfferPricing } from "../normalization/offer-pricing.js";
+import { WatchEvaluator } from "../watches/watch-evaluator.js";
 
 const DEFAULT_MAX_EXAMPLES = 25;
 const WIDE_UNIT_PRICE_RATIO_THRESHOLD = 2.5;
@@ -128,6 +140,10 @@ export interface BackfillAuditSummary {
   totalProductsAfter: number;
   offersUpdatedCount: number;
   unitPriceChangesCount: number;
+  /** Offers whose primary price or Member Requirement changed on re-normalization (ADR-0009). */
+  memberPricingChangesCount: number;
+  /** Redundant overlapping Offers merged onto their canonical winner (ADR-0008). */
+  duplicateOffersMergedCount: number;
   categoryChangesCount: number;
   productReassignmentsCount: number;
   productsCreatedCount: number;
@@ -169,30 +185,18 @@ interface ExistingProductRow {
   updatedAt: string;
 }
 
-interface OfferRow {
-  id: string;
-  chainId: string;
-  circularId: string;
-  title: string;
-  description: string | null;
+type OfferRow = typeof offers.$inferSelect;
+
+/** Primary price and Member Requirement columns re-derived from stored raw data. */
+interface OfferPricingPlan extends MemberPricingColumns {
   totalPrice: number;
-  isNonFood: boolean;
-  productId: string | null;
-  categoryId: string | null;
-  brand: string | null;
-  unitPriceMin: number | null;
-  unitPriceMax: number | null;
-  standardUnit: string | null;
-  minBuyQuantity: number;
-  packSizeDisplay: string | null;
-  rawQuantityJson: string | null;
-  firstSyncedAt: string;
 }
 
 interface ComputedOfferPlan {
   offer: OfferRow;
   circularIsNonFood: boolean;
   rawQuantity: ExternalQuantity | null;
+  pricing: OfferPricingPlan;
   unitPrice: BackfillUnitPriceSnapshot;
   classification: OfferClassificationResult;
   resolvedCategoryId: string;
@@ -224,6 +228,54 @@ function parseRawQuantity(raw: string | null): ExternalQuantity | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Upstream price the Offer was ingested with. Read from the stored Tjek
+ * payload's `pricing.price` rather than `total_price`, which already holds the
+ * member price after re-normalization; re-parsing from it would subtract a
+ * Coop `Medlemsrabat` twice. Without a usable snapshot price, `total_price` is
+ * the upstream price only while no Member Requirement is stored; otherwise the
+ * stored columns cannot tell a dual-priced Offer (non-member = upstream) from
+ * an app-only one (non-member above upstream), so returns null and the Offer
+ * keeps its stored pricing.
+ */
+function resolveUpstreamPrice(offer: OfferRow): number | null {
+  try {
+    const snapshot = JSON.parse(offer.rawSnapshot) as unknown;
+    if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)) {
+      const pricing = (snapshot as { pricing?: unknown }).pricing;
+      if (pricing && typeof pricing === "object") {
+        const price = (pricing as { price?: unknown }).price;
+        if (typeof price === "number" && Number.isFinite(price) && price > 0) {
+          return price;
+        }
+      }
+    }
+  } catch {
+    // Fall through to stored columns for malformed snapshots.
+  }
+  return offer.memberRequirementLabel === null ? offer.totalPrice : null;
+}
+
+function storedUnitPrice(offer: OfferRow): BackfillUnitPriceSnapshot {
+  return {
+    unitPriceMin: offer.unitPriceMin,
+    unitPriceMax: offer.unitPriceMax,
+    standardUnit: (offer.standardUnit as StandardUnit | null) ?? null,
+    minBuyQuantity: offer.minBuyQuantity,
+    packSizeDisplay: offer.packSizeDisplay,
+  };
+}
+
+function memberPricingEqual(offer: OfferRow, pricing: OfferPricingPlan): boolean {
+  return (
+    numbersEqual(offer.totalPrice, pricing.totalPrice) &&
+    numbersEqual(offer.nonMemberPrice, pricing.nonMemberPrice) &&
+    offer.memberRequirementLabel === pricing.memberRequirementLabel &&
+    numbersEqual(offer.memberMinBasketSpend, pricing.memberMinBasketSpend) &&
+    Boolean(offer.memberPriceUnparsed) === pricing.memberPriceUnparsed
+  );
 }
 
 function numbersEqual(a: number | null, b: number | null): boolean {
@@ -335,14 +387,21 @@ export class BackfillService {
   private readonly clock: Clock;
   private readonly baseClassifier: OfferClassifier;
   private readonly aliasRulesService: AliasRulesService;
+  private readonly duplicateReconciler: OfferDuplicateReconciler;
+  private readonly watchEvaluator: WatchEvaluator;
 
   constructor(options: {
     db: AppDatabase;
     clock?: Clock;
     classifier?: OfferClassifier;
+    watchEvaluator?: WatchEvaluator;
   }) {
     this.db = options.db;
     this.clock = options.clock ?? (() => new Date());
+    this.duplicateReconciler = new OfferDuplicateReconciler(options.db);
+    this.watchEvaluator =
+      options.watchEvaluator ??
+      new WatchEvaluator({ db: options.db, clock: this.clock });
     this.baseClassifier =
       options.classifier ?? new DeterministicOfferClassifier();
     this.aliasRulesService = new AliasRulesService({
@@ -368,8 +427,31 @@ export class BackfillService {
       maxExamples,
     );
 
+    const duplicateMerges = this.planDuplicateOfferMerges(
+      inputs.allOfferRows,
+      mutations.offerUpdates,
+    );
+    const mergedAwayOfferIds = new Set(
+      duplicateMerges.flatMap((summary) => summary.redundant.map((r) => r.id)),
+    );
+    const duplicateOffersMergedCount = mergedAwayOfferIds.size;
+    // Offers merged away are reported as merges only, never also as updates.
+    const updatedOfferIds = mutations.offerUpdates
+      .map((update) => update.offerId)
+      .filter((offerId) => !mergedAwayOfferIds.has(offerId));
+
     if (!dryRun) {
       await this.applyBackfillWrites(inputs, mutations, nowIso);
+      if (duplicateMerges.length > 0) {
+        await this.duplicateReconciler.applyOfferDuplicateMerges(
+          duplicateMerges,
+          { updateWinnerBounds: true },
+        );
+      }
+      // Re-priced Offers can newly satisfy a Watch, exactly as on sync.
+      if (updatedOfferIds.length > 0) {
+        await this.watchEvaluator.evaluateOffers(updatedOfferIds);
+      }
     }
 
     const anomalies = this.computeRemainingAnomalies(
@@ -380,6 +462,7 @@ export class BackfillService {
 
     const hasChanges =
       mutations.offerUpdates.length > 0 ||
+      duplicateOffersMergedCount > 0 ||
       mutations.productsToInsert.length > 0 ||
       mutations.productsToUpdate.length > 0 ||
       mutations.productsToDelete.length > 0 ||
@@ -394,8 +477,10 @@ export class BackfillService {
         totalOffersScanned: inputs.allOfferRows.length,
         totalProductsBefore: inputs.existingProductRows.length,
         totalProductsAfter: mutations.finalProductById.size,
-        offersUpdatedCount: mutations.offerUpdates.length,
+        offersUpdatedCount: updatedOfferIds.length,
         unitPriceChangesCount: mutations.unitPriceChangesCount,
+        memberPricingChangesCount: mutations.memberPricingChangesCount,
+        duplicateOffersMergedCount,
         categoryChangesCount: mutations.categoryChangesCount,
         productReassignmentsCount: mutations.productReassignmentsCount,
         productsCreatedCount: mutations.productsToInsert.length,
@@ -442,25 +527,7 @@ export class BackfillService {
         .orderBy(asc(products.createdAt), asc(products.id))
         .all(),
       this.db.db
-        .select({
-          id: offers.id,
-          chainId: offers.chainId,
-          circularId: offers.circularId,
-          title: offers.title,
-          description: offers.description,
-          totalPrice: offers.totalPrice,
-          isNonFood: offers.isNonFood,
-          productId: offers.productId,
-          categoryId: offers.categoryId,
-          brand: offers.brand,
-          unitPriceMin: offers.unitPriceMin,
-          unitPriceMax: offers.unitPriceMax,
-          standardUnit: offers.standardUnit,
-          minBuyQuantity: offers.minBuyQuantity,
-          packSizeDisplay: offers.packSizeDisplay,
-          rawQuantityJson: offers.rawQuantityJson,
-          firstSyncedAt: offers.firstSyncedAt,
-        })
+        .select()
         .from(offers)
         .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
         .all(),
@@ -659,6 +726,11 @@ export class BackfillService {
         offer,
         circularIsNonFood,
         rawQuantity,
+        // Stored values until reconcileClustersAndUnitPrices re-derives them.
+        pricing: {
+          totalPrice: offer.totalPrice,
+          ...pickMemberPricingColumns(offer),
+        },
         unitPrice: {
           unitPriceMin: null,
           unitPriceMax: null,
@@ -890,16 +962,28 @@ export class BackfillService {
       }
     }
 
-    // Compute Unit Price after cluster-wide isNonFood & category_reassignment
+    // Re-derive the primary (member) price from stored raw data (ADR-0009), then
+    // compute Unit Price after cluster-wide isNonFood & category_reassignment
     // reconciliation so promoted non-food Offers run in non-food mode.
     for (const plan of offerPlans) {
-      const normalized = normalizeUnitPrice({
+      const upstreamPrice = resolveUpstreamPrice(plan.offer);
+      if (upstreamPrice === null) {
+        // Keep the stored pricing and Unit Price rather than guess (see resolveUpstreamPrice).
+        plan.unitPrice = storedUnitPrice(plan.offer);
+        continue;
+      }
+      const { memberPricing, unitPrice: normalized } = normalizeOfferPricing({
+        chainId: plan.offer.chainId,
         title: plan.offer.title,
         description: plan.offer.description,
-        totalPrice: plan.offer.totalPrice,
+        upstreamPrice,
         rawQuantity: plan.rawQuantity,
         isNonFood: plan.resolvedIsNonFood,
       });
+      plan.pricing = {
+        totalPrice: memberPricing.totalPrice,
+        ...toMemberPricingColumns(memberPricing),
+      };
       plan.unitPrice = {
         unitPriceMin: normalized.unitPriceMin,
         unitPriceMax: normalized.unitPriceMax,
@@ -1058,16 +1142,18 @@ export class BackfillService {
     // Compute Offer updates & audit diffs
     const unitPriceChanges: BackfillUnitPriceChangeExample[] = [];
     let unitPriceChangesCount = 0;
+    let memberPricingChangesCount = 0;
     const categoryChanges: BackfillCategoryChangeExample[] = [];
     let categoryChangesCount = 0;
     let productReassignmentsCount = 0;
     const offerUpdates: Array<{
       offerId: string;
-      set: {
+      set: MemberPricingColumns & {
         productId: string;
         categoryId: string;
         isNonFood: boolean;
         brand: string | null;
+        totalPrice: number;
         unitPriceMin: number | null;
         unitPriceMax: number | null;
         standardUnit: StandardUnit | null;
@@ -1078,19 +1164,18 @@ export class BackfillService {
 
     for (const plan of offerPlans) {
       const newProductId = newProductIdByOfferId.get(plan.offer.id)!;
-      const beforeUnitPrice: BackfillUnitPriceSnapshot = {
-        unitPriceMin: plan.offer.unitPriceMin,
-        unitPriceMax: plan.offer.unitPriceMax,
-        standardUnit: (plan.offer.standardUnit as StandardUnit | null) ?? null,
-        minBuyQuantity: plan.offer.minBuyQuantity,
-        packSizeDisplay: plan.offer.packSizeDisplay,
-      };
+      const beforeUnitPrice = storedUnitPrice(plan.offer);
 
       const unitChanged = !unitPricesEqual(beforeUnitPrice, plan.unitPrice);
       const categoryChanged = plan.offer.categoryId !== plan.resolvedCategoryId;
       const productChanged = plan.offer.productId !== newProductId;
       const brandChanged = plan.offer.brand !== plan.resolvedBrand;
       const nonFoodChanged = plan.offer.isNonFood !== plan.resolvedIsNonFood;
+      const pricingChanged = !memberPricingEqual(plan.offer, plan.pricing);
+
+      if (pricingChanged) {
+        memberPricingChangesCount += 1;
+      }
 
       if (unitChanged) {
         unitPriceChangesCount += 1;
@@ -1099,7 +1184,7 @@ export class BackfillService {
             offerId: plan.offer.id,
             title: plan.offer.title,
             chainId: plan.offer.chainId,
-            totalPrice: plan.offer.totalPrice,
+            totalPrice: plan.pricing.totalPrice,
             before: beforeUnitPrice,
             after: plan.unitPrice,
           });
@@ -1128,7 +1213,8 @@ export class BackfillService {
         categoryChanged ||
         productChanged ||
         brandChanged ||
-        nonFoodChanged
+        nonFoodChanged ||
+        pricingChanged
       ) {
         offerUpdates.push({
           offerId: plan.offer.id,
@@ -1137,6 +1223,7 @@ export class BackfillService {
             categoryId: plan.resolvedCategoryId,
             isNonFood: plan.resolvedIsNonFood,
             brand: plan.resolvedBrand,
+            ...plan.pricing,
             unitPriceMin: plan.unitPrice.unitPriceMin,
             unitPriceMax: plan.unitPrice.unitPriceMax,
             standardUnit: plan.unitPrice.standardUnit,
@@ -1315,6 +1402,7 @@ export class BackfillService {
       aliasRuleUpdates,
       unitPriceChanges,
       unitPriceChangesCount,
+      memberPricingChangesCount,
       categoryChanges,
       categoryChangesCount,
       productReassignmentsCount,
@@ -1323,6 +1411,34 @@ export class BackfillService {
       productSplits,
       productsSplitCount,
     };
+  }
+
+  /**
+   * Re-normalized primary prices can make overlapping Offers of one Chain
+   * identical (e.g. a dual-priced listing and an app-only listing both at the
+   * Lidl Plus price). Plans the ADR-0008 merges on the post-update rows so
+   * backfill never leaves canonical duplicates behind.
+   */
+  private planDuplicateOfferMerges(
+    allOfferRows: readonly OfferRow[],
+    offerUpdates: ReturnType<
+      BackfillService["planDatabaseMutations"]
+    >["offerUpdates"],
+  ): OfferClusterSummary<OfferRow>[] {
+    const setByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u.set]));
+    const rowsByChain = new Map<string, OfferRow[]>();
+    for (const row of allOfferRows) {
+      const projected = { ...row, ...setByOfferId.get(row.id) };
+      const bucket = rowsByChain.get(row.chainId) ?? [];
+      bucket.push(projected);
+      rowsByChain.set(row.chainId, bucket);
+    }
+
+    return [...rowsByChain.values()].flatMap((rows) =>
+      clusterOverlappingOffers(rows)
+        .filter((cluster) => cluster.length > 1)
+        .map(summarizeOfferCluster),
+    );
   }
 
   private async applyBackfillWrites(
@@ -1600,7 +1716,8 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     `Tidspunkt: ${summary.executedAt}`,
     `Tilbud scannet: ${summary.totalOffersScanned}`,
     `Produkter før -> efter: ${summary.totalProductsBefore} -> ${summary.totalProductsAfter}`,
-    `Opdaterede tilbud: ${summary.offersUpdatedCount} (priser: ${summary.unitPriceChangesCount}, kategorier: ${summary.categoryChangesCount}, produkt-flyt: ${summary.productReassignmentsCount})`,
+    `Opdaterede tilbud: ${summary.offersUpdatedCount} (priser: ${summary.unitPriceChangesCount}, medlemspriser: ${summary.memberPricingChangesCount}, kategorier: ${summary.categoryChangesCount}, produkt-flyt: ${summary.productReassignmentsCount})`,
+    `Flettede dublet-tilbud: ${summary.duplicateOffersMergedCount}`,
     `Produkter: +${summary.productsCreatedCount} oprettet, ${summary.productsUpdatedCount} opdateret, ${summary.productsMergedCount} flettet, ${summary.productsSplitCount} splittet, -${summary.orphanedProductsDeletedCount} forældreløse slettet`,
     `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, watches=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
   ];

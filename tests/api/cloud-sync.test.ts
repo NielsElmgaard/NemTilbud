@@ -26,6 +26,7 @@ import type {
   SyncRunResponse,
   SyncStatusResponse,
 } from "../../src/shared/types.js";
+import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 
 function createEmptyDataSource(): CircularDataSource {
   return {
@@ -276,10 +277,7 @@ describe("Cloud async sync API seam (POST /api/sync & GET /api/sync/status)", ()
     // Use an in-memory strict D1-compatible DB backed by migrations/d1/0001_initial.sql
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), "migrations/d1/0001_initial.sql"),
-      "utf8",
-    );
+    const migrationSql = readAllD1MigrationsSql();
     sqlite.exec(migrationSql);
 
     const d1Adapter = createSqliteBackedFakeD1(sqlite);
@@ -476,10 +474,7 @@ describe("Cloudflare D1 HTTP adapter and sync:d1 CLI seam", () => {
   it("executes Drizzle queries and batches over Cloudflare D1 REST API and surfaces API errors", async () => {
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), "migrations/d1/0001_initial.sql"),
-      "utf8",
-    );
+    const migrationSql = readAllD1MigrationsSql();
     sqlite.exec(migrationSql);
 
     const d1Http = createD1HttpClient({
@@ -514,10 +509,7 @@ describe("Cloudflare D1 HTTP adapter and sync:d1 CLI seam", () => {
   it("adopts queued running sync_runs row from POST /api/sync via runD1CliSync, ingests offers, and transitions status to completed", async () => {
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), "migrations/d1/0001_initial.sql"),
-      "utf8",
-    );
+    const migrationSql = readAllD1MigrationsSql();
     sqlite.exec(migrationSql);
 
     const d1Http = createD1HttpClient({

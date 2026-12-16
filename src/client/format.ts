@@ -1,4 +1,9 @@
-import type { OfferDto, StandardUnit, WatchConditionType } from "../shared/types.js";
+import type {
+  MemberRequirementDto,
+  OfferDto,
+  StandardUnit,
+  WatchConditionType,
+} from "../shared/types.js";
 
 const DANISH_TIME_ZONE = "Europe/Copenhagen";
 
@@ -9,6 +14,52 @@ export function formatDanishPrice(price: number): string {
     maximumFractionDigits: 2,
   });
   return `${formatted} kr.`;
+}
+
+/**
+ * Short Member Requirement label for compact rows, e.g. `Lidl Plus`, or
+ * `Lidl Plus · min. 200 kr.` when a minimum basket spend applies.
+ */
+export function formatMemberRequirement(requirement: MemberRequirementDto): string {
+  if (requirement.minBasketSpend != null) {
+    return `${requirement.label} · min. ${formatDanishPrice(requirement.minBasketSpend)}`;
+  }
+  return requirement.label;
+}
+
+/**
+ * Discreet detail-sheet note for a Member Requirement whose lower member
+ * price could not be parsed safely; null otherwise (never shown on cards).
+ */
+export function formatMemberPriceUnparsedNote(offer: {
+  memberRequirement?: MemberRequirementDto | null;
+}): string | null {
+  const requirement = offer.memberRequirement;
+  if (!requirement?.memberPriceUnparsed) {
+    return null;
+  }
+  return `Medlemsprisen kunne ikke aflæses automatisk. Tjek tilbudsteksten for prisen med ${requirement.label}.`;
+}
+
+/**
+ * Detail-sheet line contrasting member and non-member prices for a
+ * dual-priced Offer (`6 kr. med Lidl Plus · 8 kr. uden`), or naming the
+ * requirement for an app-only Offer (`Kræver Netto+`).
+ */
+export function formatMemberPricingDetail(offer: {
+  totalPrice: number;
+  nonMemberPrice?: number | null;
+  memberRequirement?: MemberRequirementDto | null;
+}): string | null {
+  const requirement = offer.memberRequirement;
+  if (!requirement) {
+    return null;
+  }
+  const label = formatMemberRequirement(requirement);
+  if (offer.nonMemberPrice != null) {
+    return `${formatDanishPrice(offer.totalPrice)} med ${label} · ${formatDanishPrice(offer.nonMemberPrice)} uden`;
+  }
+  return `Kræver ${label}`;
 }
 
 function formatDanishDecimal(value: number): string {

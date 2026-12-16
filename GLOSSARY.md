@@ -13,8 +13,12 @@ A **Chain**'s periodic promotional flyer covering a defined validity window (cur
 _Avoid_: Flyer, catalog, pamphlet, newspaper
 
 **Offer**:
-A single canonical promotional price for a **Product** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price** and **Category**.
+A single canonical promotional price for a **Product** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price**, **Category**, and an optional **Member Requirement** (with a non-member promotional fallback price when both exist).
 _Avoid_: Deal, discount, promo, item
+
+**Member Requirement**:
+A **Chain** loyalty condition required to obtain an **Offer**'s primary price — such as using a chain app, activating a digital coupon, holding a paid membership, or meeting a minimum basket spend.
+_Avoid_: Loyalty tag, app-only flag, coupon badge, club condition
 
 **Product**:
 A canonical grocery item identified by **Brand** and specific item type or flavor line across pack sizes and **Chains** (e.g. Lurpak Smør across 200g and 250g packs, while Arla Letmælk and Arla Sødmælk — and chain private labels — remain distinct **Products** in the same **Category**), used to compare **Offers** and track price history via **Unit Price**.

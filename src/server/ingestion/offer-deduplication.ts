@@ -1,9 +1,10 @@
 import type { StandardUnit } from "../../shared/types.js";
 import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
+import type { MemberPricingColumns } from "../normalization/member-pricing.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
 import type { ExternalCircular, ExternalQuantity } from "./circular-data-source.js";
 
-export interface OfferClusterCandidate {
+export interface OfferClusterCandidate extends MemberPricingColumns {
   id: string;
   chainId: string;
   circularId: string;

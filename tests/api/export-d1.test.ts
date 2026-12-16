@@ -11,6 +11,7 @@ import {
 } from "../../src/server/cli/export-d1.js";
 import { createDatabase, type LocalAppDatabase } from "../../src/server/db/client.js";
 import * as schema from "../../src/server/db/schema.js";
+import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 
 const FORBIDDEN_D1_STATEMENT =
   /^\s*(PRAGMA|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
@@ -111,10 +112,7 @@ describe("D1 SQL migration export", () => {
 
     expect(exportedSql).not.toMatch(/\b(PRAGMA|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|sqlite_sequence)\b/i);
 
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), "migrations/d1/0001_initial.sql"),
-      "utf8",
-    );
+    const migrationSql = readAllD1MigrationsSql();
 
     const target = new Database(":memory:");
     dbsToClose.push(target);
@@ -314,10 +312,7 @@ describe("D1 SQL migration export", () => {
       /\b(PRAGMA|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|sqlite_sequence)\b/i,
     );
 
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), "migrations/d1/0001_initial.sql"),
-      "utf8",
-    );
+    const migrationSql = readAllD1MigrationsSql();
 
     const target = new Database(":memory:");
     dbsToClose.push(target);

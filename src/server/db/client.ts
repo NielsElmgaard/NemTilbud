@@ -102,6 +102,10 @@ CREATE TABLE IF NOT EXISTS offers (
   standard_unit TEXT,
   min_buy_quantity INTEGER NOT NULL DEFAULT 1,
   pack_size_display TEXT,
+  non_member_price REAL,
+  member_requirement_label TEXT,
+  member_min_basket_spend REAL,
+  member_price_unparsed INTEGER NOT NULL DEFAULT 0,
   raw_quantity_json TEXT,
   raw_snapshot TEXT NOT NULL,
   first_synced_at TEXT NOT NULL,
@@ -236,6 +240,13 @@ const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   { name: "standard_unit", definition: "TEXT" },
   { name: "min_buy_quantity", definition: "INTEGER NOT NULL DEFAULT 1" },
   { name: "pack_size_display", definition: "TEXT" },
+  { name: "non_member_price", definition: "REAL" },
+  { name: "member_requirement_label", definition: "TEXT" },
+  { name: "member_min_basket_spend", definition: "REAL" },
+  {
+    name: "member_price_unparsed",
+    definition: "INTEGER NOT NULL DEFAULT 0",
+  },
 ];
 
 const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [

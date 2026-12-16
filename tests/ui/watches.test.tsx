@@ -125,6 +125,8 @@ const lurpakOffer: OfferDto = {
   standardUnit: "kg",
   minBuyQuantity: 1,
   packSizeDisplay: "250 g",
+  nonMemberPrice: null,
+  memberRequirement: null,
   nextWeekWarning: null,
 };
 
@@ -157,6 +159,8 @@ const eggsOffer: OfferDto = {
   standardUnit: "stk",
   minBuyQuantity: 1,
   packSizeDisplay: "10 stk",
+  nonMemberPrice: null,
+  memberRequirement: null,
   nextWeekWarning: null,
 };
 
@@ -271,6 +275,8 @@ function createStatefulWatchesFetch(
         standardUnit: lurpakOffer.standardUnit,
         minBuyQuantity: lurpakOffer.minBuyQuantity,
         packSizeDisplay: lurpakOffer.packSizeDisplay,
+        nonMemberPrice: null,
+        memberRequirement: null,
       },
       isSeen: false,
       seenAt: null,
@@ -309,6 +315,8 @@ function createStatefulWatchesFetch(
         standardUnit: eggsOffer.standardUnit,
         minBuyQuantity: eggsOffer.minBuyQuantity,
         packSizeDisplay: eggsOffer.packSizeDisplay,
+        nonMemberPrice: null,
+        memberRequirement: null,
       },
       isSeen: false,
       seenAt: null,
@@ -566,6 +574,8 @@ function createStatefulWatchesFetch(
             standardUnit: match.offer.standardUnit,
             minBuyQuantity: match.offer.minBuyQuantity,
             packSizeDisplay: match.offer.packSizeDisplay,
+            nonMemberPrice: null,
+            memberRequirement: null,
           },
           nextWeekWarning: null,
           createdAt: "2026-11-30T10:15:00.000Z",

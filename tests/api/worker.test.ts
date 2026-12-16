@@ -20,6 +20,7 @@ import type {
 } from "../../src/server/ingestion/circular-data-source.js";
 import { registerNodeStaticAssets } from "../../src/server/node-static.js";
 import worker, { type Env } from "../../src/server/worker.js";
+import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 
 const FORBIDDEN_D1_SQL =
   /\b(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA|sqlite_sequence)\b/i;
@@ -271,6 +272,14 @@ describe("D1 initial migration", () => {
       expect(indexNames.has(expectedIndex)).toBe(true);
     }
 
+    // Later migrations add columns that the API selects (e.g. member pricing).
+    await fakeD1.exec!(
+      fs.readFileSync(
+        path.resolve(process.cwd(), "migrations/d1/0002_member_pricing.sql"),
+        "utf8",
+      ),
+    );
+
     const app = createApp({
       db: createD1Database(fakeD1),
       dataSource: createEmptyDataSource(),
@@ -326,10 +335,7 @@ describe("Cloudflare Worker entrypoint", () => {
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
     const fakeD1 = createStrictFakeD1(sqlite);
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), "migrations/d1/0001_initial.sql"),
-      "utf8",
-    );
+    const migrationSql = readAllD1MigrationsSql();
     await fakeD1.exec!(migrationSql);
 
     const assetRequests: string[] = [];
