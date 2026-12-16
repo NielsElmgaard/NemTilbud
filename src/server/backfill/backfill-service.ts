@@ -40,6 +40,7 @@ import {
   toMemberPricingColumns,
 } from "../normalization/member-pricing.js";
 import { normalizeOfferPricing } from "../normalization/offer-pricing.js";
+import { WatchEvaluator } from "../watches/watch-evaluator.js";
 
 const DEFAULT_MAX_EXAMPLES = 25;
 const WIDE_UNIT_PRICE_RATIO_THRESHOLD = 2.5;
@@ -229,13 +230,16 @@ function parseRawQuantity(raw: string | null): ExternalQuantity | null {
 }
 
 /**
- * Upstream (non-member) price the Offer was ingested with. Read from the stored
- * Tjek payload's `pricing.price` rather than `total_price`, which already holds
- * the member price after re-normalization; re-parsing from it would subtract a
- * Coop `Medlemsrabat` twice. Rows without a usable snapshot price fall back to
- * the stored non-member price, else the stored primary price.
+ * Upstream price the Offer was ingested with. Read from the stored Tjek
+ * payload's `pricing.price` rather than `total_price`, which already holds the
+ * member price after re-normalization; re-parsing from it would subtract a
+ * Coop `Medlemsrabat` twice. Without a usable snapshot price, `total_price` is
+ * the upstream price only while no Member Requirement is stored; otherwise the
+ * stored columns cannot tell a dual-priced Offer (non-member = upstream) from
+ * an app-only one (non-member above upstream), so returns null and the Offer
+ * keeps its stored pricing.
  */
-function resolveUpstreamPrice(offer: OfferRow): number {
+function resolveUpstreamPrice(offer: OfferRow): number | null {
   try {
     const snapshot = JSON.parse(offer.rawSnapshot) as unknown;
     if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)) {
@@ -250,7 +254,17 @@ function resolveUpstreamPrice(offer: OfferRow): number {
   } catch {
     // Fall through to stored columns for malformed snapshots.
   }
-  return offer.nonMemberPrice ?? offer.totalPrice;
+  return offer.memberRequirementLabel === null ? offer.totalPrice : null;
+}
+
+function storedUnitPrice(offer: OfferRow): BackfillUnitPriceSnapshot {
+  return {
+    unitPriceMin: offer.unitPriceMin,
+    unitPriceMax: offer.unitPriceMax,
+    standardUnit: (offer.standardUnit as StandardUnit | null) ?? null,
+    minBuyQuantity: offer.minBuyQuantity,
+    packSizeDisplay: offer.packSizeDisplay,
+  };
 }
 
 function memberPricingEqual(offer: OfferRow, pricing: OfferPricingPlan): boolean {
@@ -372,14 +386,21 @@ export class BackfillService {
   private readonly clock: Clock;
   private readonly baseClassifier: OfferClassifier;
   private readonly aliasRulesService: AliasRulesService;
+  private readonly duplicateReconciler: OfferDuplicateReconciler;
+  private readonly watchEvaluator: WatchEvaluator;
 
   constructor(options: {
     db: AppDatabase;
     clock?: Clock;
     classifier?: OfferClassifier;
+    watchEvaluator?: WatchEvaluator;
   }) {
     this.db = options.db;
     this.clock = options.clock ?? (() => new Date());
+    this.duplicateReconciler = new OfferDuplicateReconciler(options.db);
+    this.watchEvaluator =
+      options.watchEvaluator ??
+      new WatchEvaluator({ db: options.db, clock: this.clock });
     this.baseClassifier =
       options.classifier ?? new DeterministicOfferClassifier();
     this.aliasRulesService = new AliasRulesService({
@@ -409,18 +430,26 @@ export class BackfillService {
       inputs.allOfferRows,
       mutations.offerUpdates,
     );
-    const duplicateOffersMergedCount = duplicateMerges.reduce(
-      (count, summary) => count + summary.redundant.length,
-      0,
+    const mergedAwayOfferIds = new Set(
+      duplicateMerges.flatMap((summary) => summary.redundant.map((r) => r.id)),
     );
+    const duplicateOffersMergedCount = mergedAwayOfferIds.size;
+    // Offers merged away are reported as merges only, never also as updates.
+    const updatedOfferIds = mutations.offerUpdates
+      .map((update) => update.offerId)
+      .filter((offerId) => !mergedAwayOfferIds.has(offerId));
 
     if (!dryRun) {
       await this.applyBackfillWrites(inputs, mutations, nowIso);
       if (duplicateMerges.length > 0) {
-        await new OfferDuplicateReconciler(this.db).applyOfferDuplicateMerges(
+        await this.duplicateReconciler.applyOfferDuplicateMerges(
           duplicateMerges,
           { updateWinnerBounds: true },
         );
+      }
+      // Re-priced Offers can newly satisfy a Watch, exactly as on sync.
+      if (updatedOfferIds.length > 0) {
+        await this.watchEvaluator.evaluateOffers(updatedOfferIds);
       }
     }
 
@@ -447,7 +476,7 @@ export class BackfillService {
         totalOffersScanned: inputs.allOfferRows.length,
         totalProductsBefore: inputs.existingProductRows.length,
         totalProductsAfter: mutations.finalProductById.size,
-        offersUpdatedCount: mutations.offerUpdates.length,
+        offersUpdatedCount: updatedOfferIds.length,
         unitPriceChangesCount: mutations.unitPriceChangesCount,
         memberPricingChangesCount: mutations.memberPricingChangesCount,
         duplicateOffersMergedCount,
@@ -939,11 +968,17 @@ export class BackfillService {
     // compute Unit Price after cluster-wide isNonFood & category_reassignment
     // reconciliation so promoted non-food Offers run in non-food mode.
     for (const plan of offerPlans) {
+      const upstreamPrice = resolveUpstreamPrice(plan.offer);
+      if (upstreamPrice === null) {
+        // Keep the stored pricing and Unit Price rather than guess (see resolveUpstreamPrice).
+        plan.unitPrice = storedUnitPrice(plan.offer);
+        continue;
+      }
       const { memberPricing, unitPrice: normalized } = normalizeOfferPricing({
         chainId: plan.offer.chainId,
         title: plan.offer.title,
         description: plan.offer.description,
-        upstreamPrice: resolveUpstreamPrice(plan.offer),
+        upstreamPrice,
         rawQuantity: plan.rawQuantity,
         isNonFood: plan.resolvedIsNonFood,
       });
@@ -1135,13 +1170,7 @@ export class BackfillService {
 
     for (const plan of offerPlans) {
       const newProductId = newProductIdByOfferId.get(plan.offer.id)!;
-      const beforeUnitPrice: BackfillUnitPriceSnapshot = {
-        unitPriceMin: plan.offer.unitPriceMin,
-        unitPriceMax: plan.offer.unitPriceMax,
-        standardUnit: (plan.offer.standardUnit as StandardUnit | null) ?? null,
-        minBuyQuantity: plan.offer.minBuyQuantity,
-        packSizeDisplay: plan.offer.packSizeDisplay,
-      };
+      const beforeUnitPrice = storedUnitPrice(plan.offer);
 
       const unitChanged = !unitPricesEqual(beforeUnitPrice, plan.unitPrice);
       const categoryChanged = plan.offer.categoryId !== plan.resolvedCategoryId;

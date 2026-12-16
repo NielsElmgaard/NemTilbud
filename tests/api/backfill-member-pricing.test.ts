@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { BackfillService } from "../../src/server/backfill/backfill-service.js";
@@ -639,5 +640,86 @@ describe("Backfill re-normalizes stored Offers with member pricing (#73)", () =>
       7.95,
       2,
     );
+  });
+
+  it("re-evaluates Watches after re-pricing so a member price under the threshold creates a Watch Match", async () => {
+    const { db, app, backfill } = setup();
+    const agurkId = await seedLegacyOffer(db, AGURK);
+    const watchRes = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Billig agurk",
+        targetType: "keyword",
+        targetQuery: "agurk",
+        conditionType: "max_total_price",
+        thresholdValue: 7,
+      }),
+    });
+    expect(watchRes.status).toBe(201);
+
+    const fetchMatches = async () =>
+      (await (await app.request("/api/watch-matches")).json()) as WatchMatchesResponse;
+    expect((await fetchMatches()).matches).toEqual([]);
+
+    await backfill.run({ dryRun: false });
+
+    const after = await fetchMatches();
+    expect(after.matches.map((m) => m.offer.id)).toEqual([agurkId]);
+    expect(after.matches[0]!.offer).toMatchObject({
+      totalPrice: 6,
+      memberRequirement: { label: "Lidl Plus" },
+    });
+  });
+
+  it("keeps the stored primary price when the raw snapshot lacks the upstream price of an app-only Offer", async () => {
+    const { db, app, backfill } = setup();
+    const offerId = await seedLegacyOffer(db, {
+      chainId: "365discount",
+      externalId: "kaffe",
+      title: "Kaffe",
+      description: "Medlemspris. Pris ikke-medlem 30,00",
+      upstreamPrice: 25,
+      rawQuantity: null,
+      unitPriceMin: null,
+      standardUnit: null,
+      packSizeDisplay: null,
+    });
+    await db.db
+      .update(schema.offers)
+      .set({
+        nonMemberPrice: 30,
+        memberRequirementLabel: "Coop-medlem",
+        rawSnapshot: JSON.stringify({ id: "kaffe" }),
+      })
+      .where(eq(schema.offers.id, offerId));
+
+    const report = await backfill.run({ dryRun: false });
+
+    expect(report.summary.memberPricingChangesCount).toBe(0);
+    expect(findOffer(await fetchOffers(app), offerId)).toMatchObject({
+      totalPrice: 25,
+      nonMemberPrice: 30,
+      memberRequirement: { label: "Coop-medlem" },
+    });
+  });
+
+  it("does not count Offers merged away as duplicates among the updated Offers", async () => {
+    const { db, backfill } = setup();
+    await seedLegacyOffer(db, AGURK);
+    await seedLegacyOffer(db, {
+      ...AGURK,
+      externalId: "agurk-app",
+      circularKey: "lidl-plus-app",
+      validTo: "2026-12-16T22:59:59.000Z",
+      description: "Klasse 1. Med Lidl Plus³ 1 Pr. stk. 6,00 6.-",
+      upstreamPrice: 6,
+      unitPriceMin: 6,
+    });
+
+    const report = await backfill.run({ dryRun: true });
+
+    expect(report.summary.duplicateOffersMergedCount).toBe(1);
+    expect(report.summary.offersUpdatedCount).toBe(1);
   });
 });

@@ -1321,10 +1321,13 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
 
     const dryReport = await backfill.run({ dryRun: true });
     expect(dryReport.summary.hasChanges).toBe(true);
-    expect(dryReport.summary.offersUpdatedCount).toBe(50);
+    // Updated and merged-away Offers are counted separately and add up to all 50.
+    expect(dryReport.summary.offersUpdatedCount).toBe(42);
+    expect(dryReport.summary.duplicateOffersMergedCount).toBe(8);
 
     const applyReport = await backfill.run({ dryRun: false });
-    expect(applyReport.summary.offersUpdatedCount).toBe(50);
+    expect(applyReport.summary.offersUpdatedCount).toBe(42);
+    expect(applyReport.summary.duplicateOffersMergedCount).toBe(8);
     expect(applyReport.summary.categoryChangesCount).toBe(50);
     expect(applyReport.summary.unitPriceChangesCount).toBe(50);
     expect(seedDb.sqlite.pragma("foreign_key_check")).toEqual([]);
