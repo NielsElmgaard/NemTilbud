@@ -1,4 +1,9 @@
-import type { OfferDto, StandardUnit, WatchConditionType } from "../shared/types.js";
+import type {
+  MemberRequirementDto,
+  OfferDto,
+  StandardUnit,
+  WatchConditionType,
+} from "../shared/types.js";
 
 const DANISH_TIME_ZONE = "Europe/Copenhagen";
 
@@ -9,6 +14,32 @@ export function formatDanishPrice(price: number): string {
     maximumFractionDigits: 2,
   });
   return `${formatted} kr.`;
+}
+
+/** Short Member Requirement label for compact rows, e.g. `Lidl Plus`. */
+export function formatMemberRequirement(requirement: MemberRequirementDto): string {
+  return requirement.label;
+}
+
+/**
+ * Detail-sheet line contrasting member and non-member prices for a
+ * dual-priced Offer (`6 kr. med Lidl Plus · 8 kr. uden`), or naming the
+ * requirement for an app-only Offer (`Kræver Netto+`).
+ */
+export function formatMemberPricingDetail(offer: {
+  totalPrice: number;
+  nonMemberPrice?: number | null;
+  memberRequirement?: MemberRequirementDto | null;
+}): string | null {
+  const requirement = offer.memberRequirement;
+  if (!requirement) {
+    return null;
+  }
+  const label = formatMemberRequirement(requirement);
+  if (offer.nonMemberPrice != null) {
+    return `${formatDanishPrice(offer.totalPrice)} med ${label} · ${formatDanishPrice(offer.nonMemberPrice)} uden`;
+  }
+  return `Kræver ${label}`;
 }
 
 function formatDanishDecimal(value: number): string {

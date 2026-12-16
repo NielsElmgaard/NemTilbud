@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/client/App.js";
+import type {
+  AppSettingsDto,
+  CategoryDto,
+  ChainDto,
+
+  OfferDto,
+  OffersResponse,
+  PriceVerdictDto,
+  ProductOfferGroupDto,
+
+  ShoppingListResponse,
+  SyncStatusResponse,
+} from "../../src/shared/types.js";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const chainsFixture: ChainDto[] = [
+  {
+    id: "rema-1000",
+    name: "REMA 1000",
+    externalId: "rema-1000",
+    color: "#014693",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+  {
+    id: "netto",
+    name: "Netto",
+    externalId: "netto",
+    color: "#E5B800",
+    logoUrl: null,
+    isActiveByDefault: true,
+  },
+];
+
+const categoriesFixture: CategoryDto[] = [
+  {
+    id: "smoer-og-blandingsprodukter",
+    name: "Smør & blandingsprodukter",
+    sortOrder: 7,
+  },
+  { id: "kaffe-og-te", name: "Kaffe & te", sortOrder: 11 },
+  { id: "ost", name: "Ost", sortOrder: 8 },
+];
+
+const syncStatusFixture: SyncStatusResponse = {
+  lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+  isStale: false,
+  staleThresholdHours: 24,
+  chains: chainsFixture.map((chain) => ({
+    chainId: chain.id,
+    chainName: chain.name,
+    chainColor: chain.color,
+    lastSyncAt: "2026-11-30T10:00:00.000Z",
+    lastSuccessfulSyncAt: "2026-11-30T10:00:00.000Z",
+    lastStatus: "success",
+    lastError: null,
+    circularsCount: 1,
+    offersCount: 4,
+  })),
+};
+
+const settingsFixture: AppSettingsDto = {
+  defaultChainIds: ["rema-1000", "netto"],
+  includeNonFood: false,
+  tripPlanPriorityMode: "max_coverage_then_lowest_total",
+  tripPlanMaxChains: 2,
+  updatedAt: "2026-11-30T10:00:00.000Z",
+};
+
+function makeOffer(overrides: Partial<OfferDto> & Pick<OfferDto, "id" | "title">): OfferDto {
+  return {
+    chainId: "rema-1000",
+    chainName: "REMA 1000",
+    chainColor: "#014693",
+    circularId: "c1",
+    circularLabel: "Uge 49",
+    externalId: overrides.id,
+    description: null,
+    totalPrice: 15,
+    prePrice: null,
+    currency: "DKK",
+    imageUrl: null,
+    validFrom: "2026-11-28T23:00:00.000Z",
+    validTo: "2026-12-05T22:59:59.000Z",
+    isNonFood: false,
+    isUpcoming: false,
+    isExpired: false,
+    productId: "prod:default",
+    productName: overrides.title,
+    brand: null,
+    categoryId: "smoer-og-blandingsprodukter",
+    categoryName: "Smør & blandingsprodukter",
+    unitPriceMin: 60,
+    unitPriceMax: 60,
+    standardUnit: "kg",
+    minBuyQuantity: 1,
+    packSizeDisplay: "250 g",
+    ...overrides,
+  };
+}
+const greatVerdict: PriceVerdictDto = {
+  status: "great",
+  standardUnit: "kg",
+  currentUnitPrice: 54,
+  medianUnitPrice: 70,
+  minUnitPrice: 50,
+  maxUnitPrice: 80,
+  deltaAbsolute: -16,
+  deltaPercent: -22.9,
+  dataPointCount: 5,
+  minimumDataPoints: 3,
+};
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+const lidlChain: ChainDto = {
+  id: "lidl",
+  name: "Lidl",
+  externalId: "lidl",
+  color: "#0050AA",
+  logoUrl: null,
+  isActiveByDefault: true,
+};
+
+function makeGroup(offer: OfferDto): ProductOfferGroupDto {
+  return {
+    productId: offer.productId ?? `offer:${offer.id}`,
+    productName: offer.productName ?? offer.title,
+    brand: null,
+    categoryId: offer.categoryId ?? "ost",
+    categoryName: offer.categoryName ?? "Ost",
+    categorySortOrder: 7,
+    bestOffer: offer,
+    alternativeOffers: [],
+    offerCount: 1,
+    chainCount: 1,
+    priceVerdict: offer.priceVerdict ?? null,
+  };
+}
+
+function createStubFetch(groups: ProductOfferGroupDto[]): typeof fetch {
+  const chains = [...chainsFixture, lidlChain];
+  return async (input) => {
+    const rawUrl = typeof input === "string" ? input : input.toString();
+    const url = new URL(rawUrl, "http://localhost");
+    if (url.pathname === "/api/sync/status") return jsonResponse(syncStatusFixture);
+    if (url.pathname === "/api/chains") return jsonResponse({ chains });
+    if (url.pathname === "/api/categories") return jsonResponse({ categories: categoriesFixture });
+    if (url.pathname === "/api/settings") {
+      return jsonResponse({ ...settingsFixture, defaultChainIds: chains.map((c) => c.id) });
+    }
+    if (url.pathname === "/api/offers") {
+      return jsonResponse({
+        groups,
+        meta: {
+          window: "current",
+          sort: "category",
+          totalGroups: groups.length,
+          totalOffers: groups.length,
+        },
+      } satisfies OffersResponse);
+    }
+    if (url.pathname === "/api/shopping-list") {
+      return jsonResponse({
+        entries: [],
+        summary: {
+          totalEntries: 0,
+          uncheckedEntries: 0,
+          checkedEntries: 0,
+          offerEntries: 0,
+          freeTextEntries: 0,
+          warningCount: 0,
+        },
+      } satisfies ShoppingListResponse);
+    }
+    return jsonResponse({ error: "Not found" }, 404);
+  };
+}
+
+const lidlAgurk = makeOffer({
+  id: "lidl-agurk",
+  chainId: "lidl",
+  chainName: "Lidl",
+  chainColor: "#0050AA",
+  title: "Agurk",
+  productId: "prod:agurk",
+  productName: "Agurk",
+  categoryId: "ost",
+  categoryName: "Ost",
+  totalPrice: 6,
+  nonMemberPrice: 8,
+  memberRequirement: { label: "Lidl Plus", minBasketSpend: null, priceUnparsed: false },
+  unitPriceMin: 6,
+  unitPriceMax: 6,
+  standardUnit: "stk",
+  packSizeDisplay: null,
+  minBuyQuantity: 2,
+  priceVerdict: greatVerdict,
+});
+
+const nettoBroccoli = makeOffer({
+  id: "netto-broccoli",
+  chainId: "netto",
+  chainName: "Netto",
+  chainColor: "#E5B800",
+  title: "Dansk broccoli",
+  productId: "prod:broccoli",
+  productName: "Dansk broccoli",
+  categoryId: "ost",
+  categoryName: "Ost",
+  totalPrice: 12,
+  nonMemberPrice: null,
+  memberRequirement: { label: "Netto+", minBasketSpend: null, priceUnparsed: false },
+  unitPriceMin: 12,
+  unitPriceMax: 12,
+  standardUnit: "stk",
+  packSizeDisplay: null,
+});
+
+describe("Ticket #70 Member Requirement on Offer cards and detail sheet", () => {
+  it("shows only the primary member price on the card with a calm Member Requirement marker in the metadata row, keeping the signal slot", async () => {
+    render(<App fetchImpl={createStubFetch([makeGroup(lidlAgurk)])} />);
+
+    const card = (await screen.findByRole("heading", { name: "Agurk" })).closest("article")!;
+
+    expect(within(card).getByText("6 kr.")).toBeInTheDocument();
+    expect(within(card).queryByText(/8 kr\./)).not.toBeInTheDocument();
+
+    const meta = card.querySelector(".offer-card-meta")!;
+    expect(within(meta as HTMLElement).getByText("Lidl Plus")).toBeInTheDocument();
+    expect(within(meta as HTMLElement).getByText("Min. 2 stk.")).toBeInTheDocument();
+
+    const signalSlot = card.querySelector(".offer-card-signal-slot")!;
+    expect(signalSlot).not.toBeNull();
+    expect(within(signalSlot as HTMLElement).queryByText("Lidl Plus")).not.toBeInTheDocument();
+    expect(within(card).getByText(/Skarpt tilbud/i)).toBeInTheDocument();
+  });
+
+  it("shows both member and non-member prices in the detail sheet for dual-priced Offers", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createStubFetch([makeGroup(lidlAgurk)])} />);
+
+    const card = (await screen.findByRole("heading", { name: "Agurk" })).closest("article")!;
+    await user.click(card);
+
+    const dialog = await screen.findByRole("dialog", { name: /Agurk/i });
+    expect(within(dialog).getByText("6 kr. med Lidl Plus · 8 kr. uden")).toBeInTheDocument();
+  });
+
+  it("shows the Member Requirement clearly in the detail sheet for app-only Offers", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createStubFetch([makeGroup(nettoBroccoli)])} />);
+
+    const card = (await screen.findByRole("heading", { name: "Dansk broccoli" })).closest("article")!;
+    const meta = card.querySelector(".offer-card-meta") as HTMLElement;
+    expect(within(meta).getByText("Netto+")).toBeInTheDocument();
+
+    await user.click(card);
+
+    const dialog = await screen.findByRole("dialog", { name: /Dansk broccoli/i });
+    expect(within(dialog).getByText("Kræver Netto+")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/uden$/)).not.toBeInTheDocument();
+  });
+});
