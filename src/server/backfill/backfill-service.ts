@@ -36,12 +36,14 @@ import {
   DeterministicOfferClassifier,
   type ExistingProductCandidate,
   FALLBACK_FOOD_CATEGORY_ID,
+  isConcreteFoodCategory,
   isNonFoodCategory,
   jaccardSimilarity,
   NONFOOD_CATEGORY_ID,
   type OfferClassificationResult,
   type OfferClassifier,
   promoteProductCandidateToNonFood,
+  shouldUpgradeFallbackCategory,
 } from "../matching/offer-classifier.js";
 import {
   type MemberPricingColumns,
@@ -405,6 +407,21 @@ function pickMajority<T extends string>(values: readonly T[], fallback: T): T {
     }
   }
   return best;
+}
+
+/**
+ * Picks a Product's food Category by majority over its Offers' Categories.
+ * Offers in the fallback food Category do not vote when any Offer has a
+ * concrete food Category, so one concrete copy is enough to lift the Product
+ * (#78). A non-food copy does not silence them: only a Non-food Circular
+ * listing makes a Product non-food.
+ */
+function pickProductFoodCategory(categoryIds: readonly string[]): string {
+  const hasConcreteFood = categoryIds.some(isConcreteFoodCategory);
+  const voters = hasConcreteFood
+    ? categoryIds.filter((id) => id !== FALLBACK_FOOD_CATEGORY_ID)
+    : categoryIds;
+  return pickMajority(voters, voters[0]!);
 }
 
 /**
@@ -896,10 +913,7 @@ export class BackfillService {
       );
       const chosenCategory = anyNonFood
         ? NONFOOD_CATEGORY_ID
-        : pickMajority(
-            matchingResults.map((r) => r.categoryId),
-            matchingResults[0]!.categoryId,
-          );
+        : pickProductFoodCategory(matchingResults.map((r) => r.categoryId));
       const chosenBrand =
         matchingResults.find((r) => r.brand !== null)?.brand ?? null;
       candidates.push({
@@ -938,10 +952,22 @@ export class BackfillService {
       if (madeNonFoodByListing) {
         cluster.targetCategoryId = NONFOOD_CATEGORY_ID;
       } else {
-        cluster.targetCategoryId = pickMajority(
+        cluster.targetCategoryId = pickProductFoodCategory(
           cluster.offers.map((p) => p.resolvedCategoryId),
-          cluster.offers[0]!.resolvedCategoryId,
         );
+        // As on sync, Offers whose text gives no Category inherit the
+        // Product's concrete food Category (#78).
+        for (const p of cluster.offers) {
+          if (
+            !titleRuleKeys.has(normalizeAliasTitle(p.offer.title)) &&
+            shouldUpgradeFallbackCategory(
+              p.resolvedCategoryId,
+              cluster.targetCategoryId,
+            )
+          ) {
+            p.resolvedCategoryId = cluster.targetCategoryId;
+          }
+        }
       }
       cluster.targetBrand =
         cluster.offers.find((p) => p.resolvedBrand !== null)?.resolvedBrand ??

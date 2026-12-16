@@ -35,6 +35,7 @@ import {
   DeterministicOfferClassifier,
   isNonFoodCategory,
   shouldRepairNonFoodCategory,
+  shouldUpgradeFallbackCategory,
   type ExistingProductCandidate,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
@@ -644,15 +645,23 @@ export class SyncService {
 
     // The Product follows the non-food status this Offer resolved to: back to
     // a food Category, or up to non-food when a Non-food Circular listing made
-    // the Offer non-food (matching backfill's Product Category).
+    // the Offer non-food (matching backfill's Product Category). A Product in
+    // the fallback food Category also takes a concrete food Category from the
+    // Offer's own text (#78).
     if (
       existingProductToRepair &&
       existingProductToRepair.categoryId !== resolvedCategoryId &&
-      (shouldRepairNonFoodCategory(
-        resolvedIsNonFood,
-        existingProductToRepair.categoryId,
-        resolvedCategoryId,
-      ) ||
+      ((!hasCategoryOverride &&
+        !resolvedIsNonFood &&
+        shouldUpgradeFallbackCategory(
+          existingProductToRepair.categoryId,
+          resolvedCategoryId,
+        )) ||
+        shouldRepairNonFoodCategory(
+          resolvedIsNonFood,
+          existingProductToRepair.categoryId,
+          resolvedCategoryId,
+        ) ||
         (makesProductNonFood({
           listedInNonFoodCircular,
           isNonFood: resolvedIsNonFood,

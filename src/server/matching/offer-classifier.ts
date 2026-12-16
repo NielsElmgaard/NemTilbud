@@ -45,6 +45,13 @@ export function isNonFoodCategory(categoryId: string): boolean {
   return categoryId === NONFOOD_CATEGORY_ID;
 }
 
+/** True for a food Category other than the fallback food Category. */
+export function isConcreteFoodCategory(categoryId: string): boolean {
+  return (
+    categoryId !== FALLBACK_FOOD_CATEGORY_ID && !isNonFoodCategory(categoryId)
+  );
+}
+
 /**
  * Returns true when an existing non-food Product category should be repaired
  * using a grocery Category classified for a food Offer.
@@ -58,6 +65,21 @@ export function shouldRepairNonFoodCategory(
     !offerIsNonFood &&
     isNonFoodCategory(existingCategoryId) &&
     !isNonFoodCategory(classifiedCategoryId)
+  );
+}
+
+/**
+ * Returns true when something in the fallback food Category should move to a
+ * concrete food Category: a fallback Product to the Category its Offer's text
+ * gives, or a fallback Offer to its Product's concrete Category (#78).
+ */
+export function shouldUpgradeFallbackCategory(
+  currentCategoryId: string,
+  candidateCategoryId: string,
+): boolean {
+  return (
+    currentCategoryId === FALLBACK_FOOD_CATEGORY_ID &&
+    isConcreteFoodCategory(candidateCategoryId)
   );
 }
 
@@ -2510,7 +2532,8 @@ export class DeterministicOfferClassifier implements OfferClassifier {
           categoryId,
         ) ||
         input.isNonFood ||
-        isNonFoodCategory(categoryId)
+        isNonFoodCategory(categoryId) ||
+        shouldUpgradeFallbackCategory(exactMatch.categoryId, categoryId)
           ? categoryId
           : exactMatch.categoryId;
       return {
