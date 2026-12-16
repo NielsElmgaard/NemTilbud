@@ -69,6 +69,7 @@ function resolveCategoryAliasRule(
 export function hasCategoryReassignmentRule(
   rules: readonly PersistedAliasRuleRecord[],
   title: string,
+  description: string | null,
   resolvedNormalizedKey: string,
   validCategoryIds: ReadonlySet<string>,
 ): boolean {
@@ -76,7 +77,10 @@ export function hasCategoryReassignmentRule(
     return false;
   }
   const normalizedTitle = normalizeAliasTitle(title);
-  const { normalizedKey: computedKey } = computeOfferNormalizedKey(title);
+  const { normalizedKey: computedKey } = computeOfferNormalizedKey(
+    title,
+    description,
+  );
   return rules.some(
     (r) =>
       r.ruleType === "category_reassignment" &&
@@ -115,6 +119,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     const normalizedTitle = normalizeAliasTitle(input.title);
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
       input.title,
+      input.description,
     );
 
     // 1. Exact raw-title reassignment to a canonical Product (highest specificity)

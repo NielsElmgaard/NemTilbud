@@ -2410,7 +2410,42 @@ function stripRedundantOriginClauses(text: string): string {
   );
 }
 
-export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
+const NUMBERED_ITEM_PATTERN = /\[\s*\d+\s*\]\s*(\p{L}[^:\r\n[]*)/gu;
+
+/**
+ * A Multi-item Offer (see GLOSSARY.md) has a Brand-only (all-caps) title and
+ * lists its items as numbered entries ("[ 1 ] Håndklæde: …") in its
+ * description. Its key and name come from the title followed by the items as
+ * an "eller" composite; any other Offer is keyed by its title alone.
+ */
+function offerKeyText(rawTitle: string, description: string | null): string {
+  const items = multiItemNames(rawTitle, description);
+  return items.length > 0 ? `${rawTitle} ${items.join(" eller ")}` : rawTitle;
+}
+
+function multiItemNames(rawTitle: string, description: string | null): string[] {
+  if (!description || /\p{Ll}/u.test(rawTitle)) {
+    return [];
+  }
+  return Array.from(
+    description.matchAll(NUMBERED_ITEM_PATTERN),
+    (match) => (match[1] ?? "").trim(),
+  ).filter(Boolean);
+}
+
+/** True when the Offer's title alone does not identify it (see GLOSSARY.md). */
+export function isMultiItemOffer(
+  title: string,
+  description: string | null,
+): boolean {
+  return multiItemNames(title, description).length > 0;
+}
+
+export function computeOfferNormalizedKey(
+  title: string,
+  description: string | null,
+): ComputedOfferKey {
+  const rawTitle = offerKeyText(title, description);
   const cleanedTitle = cleanTitleText(rawTitle);
   const { brand, remainder } = extractBrand(cleanedTitle);
   const expandedRemainder = stripRedundantOriginClauses(
@@ -2518,7 +2553,7 @@ export class DeterministicOfferClassifier implements OfferClassifier {
     );
 
     const { cleanedTitle, brand, remainder, normalizedKey } =
-      computeOfferNormalizedKey(input.title);
+      computeOfferNormalizedKey(input.title, input.description);
 
     // 1. Exact normalizedKey match against existing Products
     const exactMatch = input.existingProducts.find(

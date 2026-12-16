@@ -26,6 +26,7 @@ import {
 import type { Clock } from "../ingestion/circular-data-source.js";
 import {
   computeOfferNormalizedKey,
+  isMultiItemOffer,
   isNonFoodCategory,
 } from "../matching/offer-classifier.js";
 
@@ -215,18 +216,27 @@ export class AliasRulesService {
     }
 
     const sourceOffers = await this.db.db
-      .select({ id: offers.id, title: offers.title })
+      .select({
+        id: offers.id,
+        title: offers.title,
+        description: offers.description,
+      })
       .from(offers)
       .where(eq(offers.productId, sourceProduct.id))
       .all();
 
     const extraKeysSet = new Set<string>();
     for (const offer of sourceOffers) {
-      const normalizedTitle = normalizeAliasTitle(offer.title);
+      const normalizedTitle = isMultiItemOffer(offer.title, offer.description)
+        ? ""
+        : normalizeAliasTitle(offer.title);
       if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
         extraKeysSet.add(normalizedTitle);
       }
-      const computedKey = computeOfferNormalizedKey(offer.title).normalizedKey;
+      const computedKey = computeOfferNormalizedKey(
+        offer.title,
+        offer.description,
+      ).normalizedKey;
       if (computedKey && computedKey !== sourceProduct.normalizedKey) {
         extraKeysSet.add(computedKey);
       }

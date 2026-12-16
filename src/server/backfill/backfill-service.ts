@@ -816,6 +816,7 @@ export class BackfillService {
       const hasCategoryOverride = hasCategoryReassignmentRule(
         persistedAliasRules,
         offer.title,
+        offer.description,
         classification.normalizedKey,
         validCategoryIdSet,
       );

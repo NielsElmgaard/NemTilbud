@@ -679,6 +679,115 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
     db.close();
   });
 
+  it("keeps applying a Product merge Alias Rule to a Multi-item Offer on the next sync (#83)", async () => {
+    let currentTime = new Date("2026-11-30T10:00:00.000Z");
+    const db = createDatabase(":memory:");
+    const w49Window = {
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T10:00:00.000Z",
+    };
+    const w50Window = {
+      validFrom: "2026-12-05T23:00:00.000Z",
+      validTo: "2026-12-12T22:59:59.000Z",
+      publishedAt: "2026-12-02T10:00:00.000Z",
+    };
+    let week: "w49" | "w50" = "w49";
+    const circular = (chainExternalId: string): ExternalCircular => ({
+      source: "fake",
+      externalId: `${chainExternalId}-${week}`,
+      chainExternalId,
+      label: week,
+      ...(week === "w49" ? w49Window : w50Window),
+      isNonFood: false,
+      offerCount: 2,
+      rawSnapshot: { id: `${chainExternalId}-${week}` },
+    });
+    const offersFor = (circularId: string): ExternalOffer[] => {
+      const window = week === "w49" ? w49Window : w50Window;
+      if (circularId.startsWith("lidl-")) {
+        return [
+          makeOffer({
+            externalId: `livarno-towels-${week}`,
+            circularExternalId: circularId,
+            chainExternalId: "lidl",
+            title: "LIVARNO",
+            description:
+              week === "w49"
+                ? "[ 1 ] Håndklæde: 50 x 100 cm.\n[ 2 ] Badehåndklæde: 70 x 140 cm."
+                : "[ 1 ] Badehåndklæde: 70 x 140 cm.\n[ 2 ] Håndklæde: 50 x 100 cm.",
+            totalPrice: 79,
+            ...window,
+          }),
+          makeOffer({
+            externalId: `livarno-bath-${week}`,
+            circularExternalId: circularId,
+            chainExternalId: "lidl",
+            title: "LIVARNO",
+            description: "[ 1 ] Badekåbe: S-XL.\n[ 2 ] Bademåtte: 50 x 80 cm.",
+            totalPrice: 149,
+            ...window,
+          }),
+        ];
+      }
+      if (circularId.startsWith("netto-")) {
+        return [
+          makeOffer({
+            externalId: `netto-towels-${week}`,
+            circularExternalId: circularId,
+            chainExternalId: "netto",
+            title: "Frottéhåndklæder",
+            totalPrice: 59,
+            ...window,
+          }),
+        ];
+      }
+      return [];
+    };
+    const app = createApp({
+      db,
+      dataSource: createFakeDataSource(
+        (chainId) => (chainId === "lidl" || chainId === "netto" ? [circular(chainId)] : []),
+        offersFor,
+      ),
+      clock: () => currentTime,
+    });
+
+    await app.request("/api/sync", { method: "POST" });
+    const w49Body = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    const towels = w49Body.groups.find((g) => g.bestOffer.externalId === "livarno-towels-w49")!;
+    const target = w49Body.groups.find((g) => g.bestOffer.externalId === "netto-towels-w49")!;
+    expect(
+      (
+        await app.request("/api/alias-rules/merge-products", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sourceProductId: towels.productId,
+            targetProductId: target.productId,
+          }),
+        })
+      ).status,
+    ).toBe(201);
+
+    week = "w50";
+    currentTime = new Date("2026-12-07T10:00:00.000Z");
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+    const w50Body = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+    const w50Offers = w50Body.groups.flatMap((g) =>
+      [g.bestOffer, ...g.alternativeOffers].map((o) => ({ externalId: o.externalId, productId: g.productId })),
+    );
+
+    expect(w50Offers.find((o) => o.externalId === "livarno-towels-w50")?.productId).toBe(target.productId);
+    expect(w50Offers.find((o) => o.externalId === "livarno-bath-w50")?.productId).not.toBe(target.productId);
+
+    db.close();
+  });
+
   it("deletes a saved Alias Rule via DELETE /api/alias-rules/:id so future syncs stop applying it, and preserves transitive Product merges", async () => {
     let currentTime = new Date("2026-11-30T10:00:00.000Z");
     const db = createDatabase(":memory:");
