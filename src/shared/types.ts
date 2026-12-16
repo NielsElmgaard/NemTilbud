@@ -129,6 +129,19 @@ export interface ProductsResponse {
   products: ProductSummaryDto[];
 }
 
+/**
+ * A Chain loyalty condition required to obtain an Offer's primary price
+ * (ADR-0009), e.g. `Lidl Plus` or `Netto+`.
+ */
+export interface MemberRequirementDto {
+  /** Short display label, e.g. `Lidl Plus`, `Netto+`. */
+  label: string;
+  /** Minimum basket spend in kr. required to unlock the price, if any. */
+  minBasketSpend: number | null;
+  /** True when a requirement was detected but no lower member price could be parsed. */
+  priceUnparsed: boolean;
+}
+
 export interface OfferDto {
   id: string;
   chainId: string;
@@ -158,6 +171,9 @@ export interface OfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  /** Non-member promotional price when the Offer is dual-priced. */
+  nonMemberPrice?: number | null;
+  memberRequirement?: MemberRequirementDto | null;
   mergedOfferIds?: string[];
   priceVerdict?: PriceVerdictDto | null;
   nextWeekWarning?: NextWeekWarningDto | null;

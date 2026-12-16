@@ -43,6 +43,10 @@ import {
   type ExistingProductCandidate,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
+import {
+  parseMemberPricing,
+  toMemberPricingColumns,
+} from "../normalization/member-pricing.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
 import { SettingsService } from "../settings/settings-service.js";
 import { WatchEvaluator } from "../watches/watch-evaluator.js";
@@ -215,6 +219,10 @@ function buildOfferUpdateSet(
     standardUnit: source.standardUnit,
     minBuyQuantity: source.minBuyQuantity,
     packSizeDisplay: source.packSizeDisplay,
+    nonMemberPrice: source.nonMemberPrice,
+    memberRequirementLabel: source.memberRequirementLabel,
+    memberMinBasketSpend: source.memberMinBasketSpend,
+    memberPriceUnparsed: source.memberPriceUnparsed,
     rawQuantityJson: source.rawQuantityJson,
     rawSnapshot: source.rawSnapshot,
     lastSyncedAt,
@@ -856,10 +864,16 @@ export class SyncService {
       (circular.isNonFood && !hasCategoryOverride) ||
       isNonFoodCategory(resolvedCategoryId);
 
+    const memberPricing = parseMemberPricing({
+      chainId,
+      description: offer.description,
+      upstreamPrice: offer.totalPrice,
+    });
+
     const unitPrice = normalizeUnitPrice({
       title: offer.title,
       description: offer.description,
-      totalPrice: offer.totalPrice,
+      totalPrice: memberPricing.totalPrice,
       rawQuantity: offer.rawQuantity,
       isNonFood: resolvedIsNonFood,
     });
@@ -937,7 +951,7 @@ export class SyncService {
       externalId: offer.externalId,
       title: offer.title,
       description: offer.description,
-      totalPrice: offer.totalPrice,
+      totalPrice: memberPricing.totalPrice,
       prePrice: offer.prePrice,
       currency: offer.currency,
       imageUrl: offer.imageUrl,
@@ -954,6 +968,7 @@ export class SyncService {
       standardUnit: unitPrice.standardUnit,
       minBuyQuantity: unitPrice.minBuyQuantity,
       packSizeDisplay: unitPrice.packSizeDisplay,
+      ...toMemberPricingColumns(memberPricing),
       rawQuantityJson: offer.rawQuantity
         ? JSON.stringify(offer.rawQuantity)
         : null,

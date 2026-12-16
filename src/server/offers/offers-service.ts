@@ -15,6 +15,10 @@ import { categories, chains, circulars, offers, products } from "../db/schema.js
 import { PriceHistoryService } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import { NextWeekWarningService } from "../warnings/next-week-warning-service.js";
+import {
+  memberPricingSelection,
+  toMemberPricingDto,
+} from "./member-pricing-dto.js";
 
 export interface QueryOffersParams {
   window?: OfferWindow;
@@ -121,6 +125,7 @@ export class OffersService {
           standardUnit: offers.standardUnit,
           minBuyQuantity: offers.minBuyQuantity,
           packSizeDisplay: offers.packSizeDisplay,
+          ...memberPricingSelection,
         },
         chain: {
           id: chains.id,
@@ -189,6 +194,7 @@ export class OffersService {
         standardUnit: (row.offer.standardUnit as StandardUnit | null) ?? null,
         minBuyQuantity: row.offer.minBuyQuantity,
         packSizeDisplay: row.offer.packSizeDisplay,
+        ...toMemberPricingDto(row.offer),
       };
 
       mappedRows.push({

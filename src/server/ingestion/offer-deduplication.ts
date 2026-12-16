@@ -28,6 +28,10 @@ export interface OfferClusterCandidate {
   standardUnit: string | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  nonMemberPrice: number | null;
+  memberRequirementLabel: string | null;
+  memberMinBasketSpend: number | null;
+  memberPriceUnparsed: boolean;
   rawQuantityJson: string | null;
   rawSnapshot: string;
   firstSyncedAt?: string | null;
