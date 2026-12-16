@@ -7,6 +7,7 @@ import {
   formatWatchCondition,
 } from "../format.js";
 import { OfferAddButton } from "./OfferAddButton.js";
+import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 
 export interface WatchMatchesViewProps {
   matches: WatchMatchDto[];
@@ -117,6 +118,7 @@ export function WatchMatchesView({
                         Min. {offer.minBuyQuantity} stk.
                       </span>
                     ) : null}
+                    <MemberRequirementMarker requirement={offer.memberRequirement} />
                     {offer.isUpcoming ? (
                       <span className="upcoming-pill">Kommende</span>
                     ) : null}
