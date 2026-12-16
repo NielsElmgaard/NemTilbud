@@ -9,6 +9,7 @@
  */
 
 import type { ExternalQuantity } from "../ingestion/circular-data-source.js";
+import { UNIT_TOKEN_END } from "./unit-token.js";
 
 export interface MemberPricingInput {
   chainId: string;
@@ -25,7 +26,7 @@ export interface MemberRequirement {
   /** Minimum basket spend in kr. required to unlock the price, if stated. */
   minBasketSpend: number | null;
   /** True when a Member Requirement was found but no lower price could be parsed safely. */
-  priceUnparsed: boolean;
+  memberPriceUnparsed: boolean;
 }
 
 export interface MemberPricing {
@@ -248,8 +249,8 @@ const MEASURE_FACTORS: Record<string, { unit: MeasureUnit; factor: number }> = {
 
 /** `Pr. kg 5,00`, `Pr. liter 42,67`, `Kg-pris 24,58`; `max.` marks a range. */
 const MEMBER_UNIT_PRICE = new RegExp(
-  `\\b(?:pr\\.?\\s*(kg|kilo|liter|ltr|l)\\b\\.?|(kg|kilo|liter|l)[\\s.-]*pris)\\s*:?\\s*(max\\.?\\s*|maks\\.?\\s*)?${PRICE_NUMBER}`,
-  "i",
+  `\\b(?:pr\\.?\\s*(kg|kilo|liter|ltr|l)${UNIT_TOKEN_END}\\.?|(kg|kilo|liter|l)[\\s.-]*pris)\\s*:?\\s*(max\\.?\\s*|maks\\.?\\s*)?${PRICE_NUMBER}`,
+  "iu",
 );
 
 type MemberUnitPrice =
@@ -302,9 +303,14 @@ function packQuantityFromRaw(
   return quantity > 0 ? quantity : null;
 }
 
-const TEXT_PACK_SIZE = /(?<![\d,.])(\d+(?:,\d+)?)\s*(kg|kilo|gr|g|ltr|liter|l|dl|cl|ml)\b/gi;
-const TEXT_RANGE_OR_MULTIPACK =
-  /\d\s*(?:[-–]|til)\s*\d+(?:,\d+)?\s*(?:kg|g|l|dl|cl|ml)\b|\d\s*x\s*\d/i;
+const TEXT_PACK_SIZE = new RegExp(
+  `(?<![\\d,.])(\\d+(?:,\\d+)?)\\s*(kg|kilo|gr|g|ltr|liter|l|dl|cl|ml)${UNIT_TOKEN_END}`,
+  "giu",
+);
+const TEXT_RANGE_OR_MULTIPACK = new RegExp(
+  `\\d\\s*(?:[-–]|til)\\s*\\d+(?:,\\d+)?\\s*(?:kg|g|l|dl|cl|ml)${UNIT_TOKEN_END}|\\d\\s*x\\s*\\d`,
+  "iu",
+);
 
 /** Pack quantity in `unit` printed in the description, when exactly one is stated. */
 function packQuantityFromText(
@@ -414,7 +420,7 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
   const memberRequirement: MemberRequirement = {
     label: program.labelFor(chainId),
     minBasketSpend,
-    priceUnparsed: false,
+    memberPriceUnparsed: false,
   };
 
   // Dual-priced: the description states a member price below the upstream price.
@@ -461,14 +467,14 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
       Math.abs(derived.totalPrice - upstreamPrice) <= derived.tolerance);
   // Otherwise a member price was announced but could not be read safely:
   // keep the upstream price without guessing and flag it for the detail view.
-  const priceUnparsed =
+  const memberPriceUnparsed =
     !confirmsUpstream &&
     (derived.kind !== "none" || program.announcesMemberPrice(priceText));
 
   return {
     totalPrice: upstreamPrice,
     nonMemberPrice: null,
-    memberRequirement: { ...memberRequirement, priceUnparsed },
+    memberRequirement: { ...memberRequirement, memberPriceUnparsed },
   };
 }
 
@@ -479,6 +485,6 @@ export function toMemberPricingColumns(
     nonMemberPrice: pricing.nonMemberPrice,
     memberRequirementLabel: pricing.memberRequirement?.label ?? null,
     memberMinBasketSpend: pricing.memberRequirement?.minBasketSpend ?? null,
-    memberPriceUnparsed: pricing.memberRequirement?.priceUnparsed ?? false,
+    memberPriceUnparsed: pricing.memberRequirement?.memberPriceUnparsed ?? false,
   };
 }

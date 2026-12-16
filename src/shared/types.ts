@@ -139,7 +139,7 @@ export interface MemberRequirementDto {
   /** Minimum basket spend in kr. required to unlock the price, if any. */
   minBasketSpend: number | null;
   /** True when a requirement was detected but no lower member price could be parsed. */
-  priceUnparsed: boolean;
+  memberPriceUnparsed: boolean;
 }
 
 export interface OfferDto {

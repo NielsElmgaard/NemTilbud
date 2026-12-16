@@ -351,7 +351,7 @@ describe("Backfill re-normalizes stored Offers with member pricing (#73)", () =>
     expect(after.memberRequirement).toEqual({
       label: "Coop-medlem",
       minBasketSpend: null,
-      priceUnparsed: false,
+      memberPriceUnparsed: false,
     });
     expect(after.unitPriceMin).toBeCloseTo(39.75, 2);
     expect(after.unitPriceMax).toBeCloseTo(39.75, 2);

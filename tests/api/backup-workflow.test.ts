@@ -216,5 +216,5 @@ describe("Backup documentation and OpenSSL roundtrip (docs/cloud-setup.md)", () 
         stdio: "pipe",
       }),
     ).toThrow();
-  });
+  }, 30_000); // OpenSSL PBKDF2 runs exceed the 5 s default under parallel load.
 });

@@ -157,7 +157,7 @@ describe("Ticket #70 Lidl Plus & Netto+ member pricing (HTTP API + SQLite seam)"
       memberRequirement: {
         label: "Lidl Plus",
         minBasketSpend: null,
-        priceUnparsed: false,
+        memberPriceUnparsed: false,
       },
       unitPriceMin: 6,
       unitPriceMax: 6,
@@ -193,7 +193,7 @@ describe("Ticket #70 Lidl Plus & Netto+ member pricing (HTTP API + SQLite seam)"
     expect(byExtId.get("lidl-faxe-kondi")).toMatchObject({
       totalPrice: 59,
       nonMemberPrice: 69,
-      memberRequirement: { label: "Lidl Plus", priceUnparsed: false },
+      memberRequirement: { label: "Lidl Plus", memberPriceUnparsed: false },
       unitPriceMin: 7.45,
       standardUnit: "l",
     });
@@ -216,7 +216,7 @@ describe("Ticket #70 Lidl Plus & Netto+ member pricing (HTTP API + SQLite seam)"
     expect(byExtId.get("lidl-risalamande")).toMatchObject({
       totalPrice: 12,
       nonMemberPrice: null,
-      memberRequirement: { label: "Lidl Plus", priceUnparsed: false },
+      memberRequirement: { label: "Lidl Plus", memberPriceUnparsed: false },
       unitPriceMin: 26.67,
       standardUnit: "kg",
     });
@@ -272,7 +272,7 @@ describe("Ticket #70 Lidl Plus & Netto+ member pricing (HTTP API + SQLite seam)"
       memberRequirement: {
         label: "Netto+",
         minBasketSpend: null,
-        priceUnparsed: false,
+        memberPriceUnparsed: false,
       },
       unitPriceMin: 66.67,
       standardUnit: "kg",
@@ -304,7 +304,7 @@ describe("Ticket #70 Lidl Plus & Netto+ member pricing (HTTP API + SQLite seam)"
       memberRequirement: {
         label: "Netto+",
         minBasketSpend: null,
-        priceUnparsed: false,
+        memberPriceUnparsed: false,
       },
     });
   });
@@ -353,7 +353,7 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
       memberRequirement: {
         label: "Coop-medlem",
         minBasketSpend: null,
-        priceUnparsed: false,
+        memberPriceUnparsed: false,
       },
       unitPriceMin: 39.75,
       unitPriceMax: 39.75,
@@ -385,7 +385,7 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
     expect(byExtId.get("365-kaffe")).toMatchObject({
       totalPrice: 25,
       nonMemberPrice: 35,
-      memberRequirement: { label: "Coop-medlem", priceUnparsed: false },
+      memberRequirement: { label: "Coop-medlem", memberPriceUnparsed: false },
       unitPriceMin: 62.5,
       standardUnit: "kg",
     });
@@ -417,7 +417,7 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
       memberRequirement: {
         label: "Lidl Plus",
         minBasketSpend: 200,
-        priceUnparsed: false,
+        memberPriceUnparsed: false,
       },
       unitPriceMin: 12,
       standardUnit: "l",
@@ -461,7 +461,7 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
     expect(lidl.get("lidl-loeg")).toMatchObject({
       totalPrice: 10,
       nonMemberPrice: 12,
-      memberRequirement: { label: "Lidl Plus", priceUnparsed: false },
+      memberRequirement: { label: "Lidl Plus", memberPriceUnparsed: false },
       unitPriceMin: 5,
       standardUnit: "kg",
     });
@@ -474,7 +474,7 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
     expect(netto.get("netto-vin")).toMatchObject({
       totalPrice: 32,
       nonMemberPrice: 39,
-      memberRequirement: { label: "Netto+", priceUnparsed: false },
+      memberRequirement: { label: "Netto+", memberPriceUnparsed: false },
       unitPriceMin: 42.67,
       standardUnit: "l",
     });
@@ -501,7 +501,7 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
     expect(byExtId.get("netto-kylling")).toMatchObject({
       totalPrice: 29,
       nonMemberPrice: null,
-      memberRequirement: { label: "Netto+", priceUnparsed: true },
+      memberRequirement: { label: "Netto+", memberPriceUnparsed: true },
     });
   });
 
@@ -537,13 +537,109 @@ describe("Ticket #71 Coop membership, minimum-spend, unit-price-only and unparse
       memberRequirement: {
         label: "Lidl Plus",
         minBasketSpend: null,
-        priceUnparsed: true,
+        memberPriceUnparsed: true,
       },
     });
     expect(meny.get("meny-medlemspris")).toMatchObject({
       totalPrice: 199,
       nonMemberPrice: null,
-      memberRequirement: { label: "Medlem", priceUnparsed: true },
+      memberRequirement: { label: "Medlem", memberPriceUnparsed: true },
+    });
+  });
+});
+
+describe("Member pricing review fixes (HTTP API + SQLite seam)", () => {
+  it("does not read 'Pr. stk. 5,00 Gælder' as a 5 g pack for a Netto+ piece Offer", async () => {
+    const byExtId = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "netto-agurk",
+          title: "Agurk",
+          description:
+            "Pr. stk. 6,00 + PRIS 5:- Pr. stk. 5,00 Gælder kun med Netto+ appen",
+          totalPrice: 6,
+          rawQuantity: PIECE_QUANTITY,
+        }),
+      ],
+      "netto",
+    );
+
+    expect(byExtId.get("netto-agurk")).toMatchObject({
+      totalPrice: 5,
+      nonMemberPrice: 6,
+      memberRequirement: { label: "Netto+", memberPriceUnparsed: false },
+      unitPriceMin: 5,
+      unitPriceMax: 5,
+      standardUnit: "stk",
+      packSizeDisplay: "1 stk.",
+    });
+  });
+
+  it("derives the Netto+ member total from the member Unit Price when 'Gælder' follows the non-member Unit Price", async () => {
+    const byExtId = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "netto-hakket",
+          title: "Hakket svinekød",
+          description:
+            "500 g. Pr. kg 30,00 Gælder kun med Netto+ appen. Pr. kg 24,00",
+          totalPrice: 15,
+          rawQuantity: null,
+        }),
+      ],
+      "netto",
+    );
+
+    expect(byExtId.get("netto-hakket")).toMatchObject({
+      totalPrice: 12,
+      nonMemberPrice: 15,
+      memberRequirement: { label: "Netto+", memberPriceUnparsed: false },
+      unitPriceMin: 24,
+      standardUnit: "kg",
+    });
+  });
+
+  it("aligns the Unit Price with the member price when the piece Offer has no structured quantity", async () => {
+    const lidl = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "lidl-agurk",
+          title: "Agurk",
+          description:
+            "Klasse 1. Pr. stk. 8,00 8.- Med Lidl Plus³ 1 Pr. stk. 6,00 6.-",
+          totalPrice: 8,
+          rawQuantity: null,
+        }),
+      ],
+      "lidl",
+    );
+    const netto = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "netto-agurk",
+          title: "Agurk",
+          description:
+            "Pr. stk. 6,00 + PRIS 5:- Pr. stk. 5,00 Gælder kun med Netto+ appen",
+          totalPrice: 6,
+          rawQuantity: null,
+        }),
+      ],
+      "netto",
+    );
+
+    expect(lidl.get("lidl-agurk")).toMatchObject({
+      totalPrice: 6,
+      nonMemberPrice: 8,
+      unitPriceMin: 6,
+      unitPriceMax: 6,
+      standardUnit: "stk",
+    });
+    expect(netto.get("netto-agurk")).toMatchObject({
+      totalPrice: 5,
+      nonMemberPrice: 6,
+      unitPriceMin: 5,
+      unitPriceMax: 5,
+      standardUnit: "stk",
     });
   });
 });

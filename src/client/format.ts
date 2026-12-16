@@ -35,7 +35,7 @@ export function formatMemberPriceUnparsedNote(offer: {
   memberRequirement?: MemberRequirementDto | null;
 }): string | null {
   const requirement = offer.memberRequirement;
-  if (!requirement?.priceUnparsed) {
+  if (!requirement?.memberPriceUnparsed) {
     return null;
   }
   return `Medlemsprisen kunne ikke aflæses automatisk. Tjek tilbudsteksten for prisen med ${requirement.label}.`;

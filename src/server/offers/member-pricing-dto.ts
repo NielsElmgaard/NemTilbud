@@ -29,7 +29,7 @@ export function toMemberPricingDto(row: MemberPricingRow): {
       ? {
           label: row.memberRequirementLabel,
           minBasketSpend: row.memberMinBasketSpend,
-          priceUnparsed: row.memberPriceUnparsed,
+          memberPriceUnparsed: row.memberPriceUnparsed,
         }
       : null,
   };

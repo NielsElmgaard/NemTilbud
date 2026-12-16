@@ -37,10 +37,9 @@ import {
 } from "../matching/offer-classifier.js";
 import {
   type MemberPricingColumns,
-  parseMemberPricing,
   toMemberPricingColumns,
 } from "../normalization/member-pricing.js";
-import { normalizeUnitPrice } from "../normalization/unit-price.js";
+import { normalizeOfferPricing } from "../normalization/offer-pricing.js";
 
 const DEFAULT_MAX_EXAMPLES = 25;
 const WIDE_UNIT_PRICE_RATIO_THRESHOLD = 2.5;
@@ -940,23 +939,18 @@ export class BackfillService {
     // compute Unit Price after cluster-wide isNonFood & category_reassignment
     // reconciliation so promoted non-food Offers run in non-food mode.
     for (const plan of offerPlans) {
-      const memberPricing = parseMemberPricing({
+      const { memberPricing, unitPrice: normalized } = normalizeOfferPricing({
         chainId: plan.offer.chainId,
+        title: plan.offer.title,
         description: plan.offer.description,
         upstreamPrice: resolveUpstreamPrice(plan.offer),
         rawQuantity: plan.rawQuantity,
+        isNonFood: plan.resolvedIsNonFood,
       });
       plan.pricing = {
         totalPrice: memberPricing.totalPrice,
         ...toMemberPricingColumns(memberPricing),
       };
-      const normalized = normalizeUnitPrice({
-        title: plan.offer.title,
-        description: plan.offer.description,
-        totalPrice: plan.pricing.totalPrice,
-        rawQuantity: plan.rawQuantity,
-        isNonFood: plan.resolvedIsNonFood,
-      });
       plan.unitPrice = {
         unitPriceMin: normalized.unitPriceMin,
         unitPriceMax: normalized.unitPriceMax,

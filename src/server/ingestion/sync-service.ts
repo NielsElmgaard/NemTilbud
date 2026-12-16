@@ -35,11 +35,8 @@ import {
   type ExistingProductCandidate,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
-import {
-  parseMemberPricing,
-  toMemberPricingColumns,
-} from "../normalization/member-pricing.js";
-import { normalizeUnitPrice } from "../normalization/unit-price.js";
+import { toMemberPricingColumns } from "../normalization/member-pricing.js";
+import { normalizeOfferPricing } from "../normalization/offer-pricing.js";
 import { SettingsService } from "../settings/settings-service.js";
 import { WatchEvaluator } from "../watches/watch-evaluator.js";
 import {
@@ -578,17 +575,11 @@ export class SyncService {
       (circular.isNonFood && !hasCategoryOverride) ||
       isNonFoodCategory(resolvedCategoryId);
 
-    const memberPricing = parseMemberPricing({
+    const { memberPricing, unitPrice } = normalizeOfferPricing({
       chainId,
-      description: offer.description,
-      upstreamPrice: offer.totalPrice,
-      rawQuantity: offer.rawQuantity,
-    });
-
-    const unitPrice = normalizeUnitPrice({
       title: offer.title,
       description: offer.description,
-      totalPrice: memberPricing.totalPrice,
+      upstreamPrice: offer.totalPrice,
       rawQuantity: offer.rawQuantity,
       isNonFood: resolvedIsNonFood,
     });

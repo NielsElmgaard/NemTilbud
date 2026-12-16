@@ -225,7 +225,7 @@ describe("Ticket #72 Member Requirement downstream (HTTP API + SQLite seam)", ()
         memberRequirement: {
           label: "Lidl Plus",
           minBasketSpend: 200,
-          priceUnparsed: false,
+          memberPriceUnparsed: false,
         },
       });
       expect(remaEntry.selectedOffer).toMatchObject({

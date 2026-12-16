@@ -205,7 +205,7 @@ const lidlAgurk = makeOffer({
   categoryName: "Ost",
   totalPrice: 6,
   nonMemberPrice: 8,
-  memberRequirement: { label: "Lidl Plus", minBasketSpend: null, priceUnparsed: false },
+  memberRequirement: { label: "Lidl Plus", minBasketSpend: null, memberPriceUnparsed: false },
   unitPriceMin: 6,
   unitPriceMax: 6,
   standardUnit: "stk",
@@ -226,7 +226,7 @@ const nettoBroccoli = makeOffer({
   categoryName: "Ost",
   totalPrice: 12,
   nonMemberPrice: null,
-  memberRequirement: { label: "Netto+", minBasketSpend: null, priceUnparsed: false },
+  memberRequirement: { label: "Netto+", minBasketSpend: null, memberPriceUnparsed: false },
   unitPriceMin: 12,
   unitPriceMax: 12,
   standardUnit: "stk",
@@ -291,7 +291,7 @@ const lidlOlie = makeOffer({
   categoryName: "Ost",
   totalPrice: 12,
   nonMemberPrice: null,
-  memberRequirement: { label: "Lidl Plus", minBasketSpend: 200, priceUnparsed: false },
+  memberRequirement: { label: "Lidl Plus", minBasketSpend: 200, memberPriceUnparsed: false },
   unitPriceMin: 12,
   unitPriceMax: 12,
   standardUnit: "l",
@@ -311,7 +311,7 @@ const lidlMoppeklud = makeOffer({
   description: "Pris uden Lidl Plus 69,00 pr. stk.\nMed Lidl Plus Ta’ 2 for 100.-",
   totalPrice: 100,
   nonMemberPrice: null,
-  memberRequirement: { label: "Lidl Plus", minBasketSpend: null, priceUnparsed: true },
+  memberRequirement: { label: "Lidl Plus", minBasketSpend: null, memberPriceUnparsed: true },
   unitPriceMin: null,
   unitPriceMax: null,
   standardUnit: null,
@@ -366,7 +366,7 @@ describe("Ticket #71 minimum-spend and unparsed Member Requirements", () => {
 const lidlCouponRequirement = {
   label: "Lidl Plus",
   minBasketSpend: 200,
-  priceUnparsed: false,
+  memberPriceUnparsed: false,
 };
 
 const lidlAgurkRowOffer: ShoppingListEntryOfferDto = {
