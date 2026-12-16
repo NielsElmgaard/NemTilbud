@@ -353,6 +353,9 @@ export interface ShoppingListEntryOfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  /** Non-member promotional price when the Offer is dual-priced. */
+  nonMemberPrice?: number | null;
+  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface ShoppingListEntryDto {
@@ -495,6 +498,9 @@ export interface WatchMatchOfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  /** Non-member promotional price when the Offer is dual-priced. */
+  nonMemberPrice?: number | null;
+  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface WatchMatchDto {
@@ -562,6 +568,9 @@ export interface TripPlanAssignedOfferDto {
   packSizeDisplay: string | null;
   validFrom: string;
   validTo: string;
+  /** Non-member promotional price when the Offer is dual-priced. */
+  nonMemberPrice?: number | null;
+  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface TripPlanAssignedEntryDto {

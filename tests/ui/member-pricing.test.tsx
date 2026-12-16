@@ -7,14 +7,17 @@ import type {
   AppSettingsDto,
   CategoryDto,
   ChainDto,
-
   OfferDto,
   OffersResponse,
+  OptimizeTripPlanResponse,
   PriceVerdictDto,
   ProductOfferGroupDto,
-
+  ShoppingListEntryDto,
+  ShoppingListEntryOfferDto,
   ShoppingListResponse,
   SyncStatusResponse,
+  TripPlanOptionDto,
+  WatchMatchesResponse,
 } from "../../src/shared/types.js";
 
 afterEach(() => {
@@ -357,5 +360,272 @@ describe("Ticket #71 minimum-spend and unparsed Member Requirements", () => {
 
     const dialog = await screen.findByRole("dialog", { name: /Agurk/i });
     expect(within(dialog).queryByText(UNPARSED_NOTE)).not.toBeInTheDocument();
+  });
+});
+
+const lidlCouponRequirement = {
+  label: "Lidl Plus",
+  minBasketSpend: 200,
+  priceUnparsed: false,
+};
+
+const lidlAgurkRowOffer: ShoppingListEntryOfferDto = {
+  id: "lidl-agurk",
+  chainId: "lidl",
+  chainName: "Lidl",
+  chainColor: "#0050AA",
+  title: "Agurk",
+  description: null,
+  totalPrice: 6,
+  currency: "DKK",
+  validFrom: "2026-11-28T23:00:00.000Z",
+  validTo: "2026-12-05T22:59:59.000Z",
+  isNonFood: false,
+  isUpcoming: false,
+  isExpired: false,
+  unitPriceMin: 6,
+  unitPriceMax: 6,
+  standardUnit: "stk",
+  minBuyQuantity: 1,
+  packSizeDisplay: null,
+  nonMemberPrice: 8,
+  memberRequirement: lidlCouponRequirement,
+};
+
+const remaMaelkRowOffer: ShoppingListEntryOfferDto = {
+  ...lidlAgurkRowOffer,
+  id: "rema-maelk",
+  chainId: "rema-1000",
+  chainName: "REMA 1000",
+  chainColor: "#014693",
+  title: "Letmælk",
+  totalPrice: 10,
+  unitPriceMin: 10,
+  unitPriceMax: 10,
+  nonMemberPrice: null,
+  memberRequirement: null,
+};
+
+function shoppingListEntry(
+  id: number,
+  offer: ShoppingListEntryOfferDto,
+  quantity: number,
+): ShoppingListEntryDto {
+  return {
+    id,
+    kind: "offer",
+    label: offer.title,
+    quantity,
+    checked: false,
+    selectedOfferId: offer.id,
+    productId: `prod:${offer.id}`,
+    productName: offer.title,
+    brand: null,
+    categoryId: null,
+    categoryName: null,
+    selectedOffer: offer,
+    nextWeekWarning: null,
+    createdAt: "2026-11-30T10:00:00.000Z",
+    updatedAt: "2026-11-30T10:00:00.000Z",
+  };
+}
+
+const shoppingListWithMemberOffer: ShoppingListResponse = {
+  entries: [
+    shoppingListEntry(1, lidlAgurkRowOffer, 2),
+    shoppingListEntry(2, remaMaelkRowOffer, 1),
+  ],
+  summary: {
+    totalEntries: 2,
+    uncheckedEntries: 2,
+    checkedEntries: 0,
+    offerEntries: 2,
+    freeTextEntries: 0,
+    warningCount: 0,
+  },
+};
+
+const tripPlanWithMemberOffer: TripPlanOptionDto = {
+  chainIds: ["lidl"],
+  chains: [{ chainId: "lidl", chainName: "Lidl", chainColor: "#0050AA" }],
+  chainGroups: [
+    {
+      chainId: "lidl",
+      chainName: "Lidl",
+      chainColor: "#0050AA",
+      entryCount: 1,
+      subtotal: 12,
+      selectedBaselineSubtotal: 12,
+      savingsVsSelected: 0,
+      entries: [
+        {
+          shoppingListEntryId: 1,
+          label: "Agurk",
+          quantity: 2,
+          productId: "prod:lidl-agurk",
+          productName: "Agurk",
+          categoryId: null,
+          categoryName: null,
+          selectedOfferId: "lidl-agurk",
+          selectedChainId: "lidl",
+          selectedChainName: "Lidl",
+          selectedOfferTotalPrice: 6,
+          selectedOfferMinBuyQuantity: 1,
+          selectedOfferCheckoutTotal: 12,
+          assignedOffer: {
+            offerId: "lidl-agurk",
+            chainId: "lidl",
+            chainName: "Lidl",
+            chainColor: "#0050AA",
+            title: "Agurk",
+            totalPrice: 6,
+            unitPriceMin: 6,
+            unitPriceMax: 6,
+            standardUnit: "stk",
+            minBuyQuantity: 1,
+            packSizeDisplay: null,
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            nonMemberPrice: 8,
+            memberRequirement: lidlCouponRequirement,
+          },
+          switchedChain: false,
+          bundleCount: 2,
+          effectiveUnits: 2,
+          checkoutTotal: 12,
+          savingsVsSelected: 0,
+        },
+      ],
+    },
+  ],
+  coveredEntryCount: 1,
+  totalOfferEntryCount: 1,
+  uncoveredEntryCount: 0,
+  coverageRatio: 1,
+  isFullCoverage: true,
+  grandTotal: 12,
+  selectedBaselineTotal: 12,
+  savingsVsSelected: 0,
+  uncoveredEntries: [],
+};
+
+const tripPlanResponse: OptimizeTripPlanResponse = {
+  status: "optimal",
+  priorityMode: "max_coverage_then_lowest_total",
+  maxChains: 2,
+  effectiveMaxChains: 2,
+  eligibleChainIds: ["rema-1000", "netto", "lidl"],
+  includeNonFood: false,
+  evaluatedSubsetCount: 6,
+  totalOfferEntryCount: 1,
+  freeTextEntryCount: 0,
+  fullCoverageFeasible: true,
+  minChainsForFullCoverage: 1,
+  recommendedPlan: tripPlanWithMemberOffer,
+  alternatives: [],
+  uncoveredEntries: [],
+  freeTextEntries: [],
+};
+
+const watchMatchesResponse: WatchMatchesResponse = {
+  unreadCount: 1,
+  totalCount: 1,
+  matches: [
+    {
+      id: 1,
+      watchId: 1,
+      watchName: "Billig agurk",
+      watchTargetType: "keyword",
+      watchConditionType: "max_total_price",
+      watchThresholdValue: 6.5,
+      watchThresholdUnit: null,
+      offerId: "lidl-agurk",
+      offer: {
+        ...lidlAgurkRowOffer,
+        productId: "prod:lidl-agurk",
+        productName: "Agurk",
+        brand: null,
+        categoryId: null,
+        categoryName: null,
+      },
+      isSeen: false,
+      seenAt: null,
+      matchedAt: "2026-11-30T10:00:00.000Z",
+    },
+  ],
+};
+
+function createRowsStubFetch(): typeof fetch {
+  const offersFetch = createStubFetch([]);
+  return async (input, init) => {
+    const rawUrl = typeof input === "string" ? input : input.toString();
+    const url = new URL(rawUrl, "http://localhost");
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.pathname === "/api/shopping-list" && method === "GET") {
+      return jsonResponse(shoppingListWithMemberOffer);
+    }
+    if (url.pathname === "/api/trip-plan/optimize" && method === "POST") {
+      return jsonResponse(tripPlanResponse);
+    }
+    if (url.pathname === "/api/watch-matches" && method === "GET") {
+      return jsonResponse(watchMatchesResponse);
+    }
+    if (url.pathname === "/api/watches" && method === "GET") {
+      return jsonResponse({ watches: [] });
+    }
+    return offersFetch(input, init);
+  };
+}
+
+const LIDL_PLUS_MARKER = /^Lidl Plus/;
+
+describe("Ticket #72 Member Requirement on Shopping List, Trip Plan and Watch Match rows", () => {
+  it("marks Shopping List rows backed by a member Offer and totals them with the primary price", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createRowsStubFetch()} />);
+
+    await user.click(await screen.findByRole("tab", { name: /indkøbsliste/i }));
+
+    const memberRow = (await screen.findByText("Agurk")).closest("li")!;
+    expect(within(memberRow).getByText(LIDL_PLUS_MARKER)).toHaveClass(
+      "member-requirement-marker",
+    );
+    expect(within(memberRow).getByText("6 kr.")).toBeInTheDocument();
+    expect(within(memberRow).getByText("I alt: 12 kr.")).toBeInTheDocument();
+    expect(within(memberRow).queryByText(/8 kr\./)).not.toBeInTheDocument();
+
+    const plainRow = screen.getByText("Letmælk").closest("li")!;
+    expect(
+      plainRow.querySelector(".member-requirement-marker"),
+    ).toBeNull();
+  });
+
+  it("marks Trip Plan checklist items that carry a Member Requirement", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createRowsStubFetch()} />);
+
+    await user.click(await screen.findByRole("tab", { name: /indkøbsplan/i }));
+
+    const item = (await screen.findByText("Agurk", { selector: ".trip-plan-entry-title" }))
+      .closest("li")!;
+    expect(within(item).getByText(LIDL_PLUS_MARKER)).toHaveClass(
+      "member-requirement-marker",
+    );
+  });
+
+  it("marks Watch Match rows that carry a Member Requirement", async () => {
+    const user = userEvent.setup();
+    render(<App fetchImpl={createRowsStubFetch()} />);
+
+    const mainNav = await screen.findByRole("tablist", { name: /hovednavigation/i });
+    await user.click(await within(mainNav).findByRole("tab", { name: /nye fund/i }));
+
+    const row = (await screen.findByText("Agurk", { selector: ".watch-match-title" }))
+      .closest("li")!;
+    const meta = row.querySelector(".offer-card-meta") as HTMLElement;
+    expect(within(meta).getByText(LIDL_PLUS_MARKER)).toHaveClass(
+      "member-requirement-marker",
+    );
+    expect(within(row).getByText("6 kr.")).toBeInTheDocument();
   });
 });
