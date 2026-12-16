@@ -1,6 +1,6 @@
 # Canonical Offer Deduplication at Ingestion
 
-Chains frequently publish overlapping **Circulars** (e.g. a weekly Circular alongside a weekend Circular, a non-food Circular, or a two-week specialty Circular) that repeat identical Offers under distinct upstream offer IDs. We deduplicate overlapping **Offers** for the same **Chain** at ingestion (`SyncService`, applying merges through `OfferDuplicateReconciler` in `src/server/ingestion/offer-duplicate-reconciler.ts`) — matching on `productId` (fallback normalized title), pack size/unit price, and `totalPrice` with overlapping validity periods — rather than storing duplicate rows and deduplicating independently in each read path.
+Chains frequently publish overlapping **Circulars** (e.g. a weekly Circular alongside a weekend Circular, a non-food Circular, or a two-week specialty Circular) that repeat identical Offers under distinct upstream offer IDs. We deduplicate overlapping **Offers** for the same **Chain** at ingestion (`SyncService`, applying merges through `OfferDuplicateReconciler` in `src/server/ingestion/offer-duplicate-reconciler.ts`) — matching on the **Product** set (fallback normalized title; see ADR-0010), pack size/unit price, and `totalPrice` with overlapping validity periods — rather than storing duplicate rows and deduplicating independently in each read path.
 
 ## Consequences
 

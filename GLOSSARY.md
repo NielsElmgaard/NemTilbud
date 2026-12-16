@@ -17,12 +17,16 @@ A **Circular** the **Chain** publishes for non-food goods. Being listed in one m
 _Avoid_: Nonfood flyer, specialty catalog
 
 **Offer**:
-A single canonical promotional price for a **Product** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price**, **Category**, and an optional **Member Requirement** (with a non-member promotional fallback price when both exist).
+A single canonical promotional price for one **Product**, or for each of several alternative **Products** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price**, **Category**, and an optional **Member Requirement** (with a non-member promotional fallback price when both exist).
 _Avoid_: Deal, discount, promo, item
 
 **Multi-item Offer**:
 An **Offer** whose **Circular** title names only a **Brand** while its text lists several distinct items under the same promotion (e.g. `LIVARNO` covering a towel and a bath towel); its **Product** is named after all the listed items, not after the **Brand** alone.
 _Avoid_: Bundle, combo deal, brand-only offer
+
+**Alternative Offer**:
+An **Offer** whose **Circular** title lists alternatives (e.g. `Coca-Cola eller Fanta`), any one of which can be bought at the promotional price, and which therefore belongs to one **Product** per alternative.
+_Avoid_: Eller-tilbud, combined offer, variant offer
 
 **Member Requirement**:
 A **Chain** loyalty condition required to obtain an **Offer**'s primary price — such as using a chain app, activating a digital coupon, holding a paid membership, or meeting a minimum basket spend.
@@ -53,7 +57,7 @@ The normalized price of an **Offer** expressed per standard unit (kr/kg, kr/l, o
 _Avoid_: Kilopris, comparison price
 
 **Price Verdict**:
-An assessment of an **Offer**'s **Unit Price** compared against the rolling 12-month historical median **Unit Price** for that **Product** (alongside historical min/max), shown as neutral when fewer than 3 historical data points exist.
+An assessment of an **Offer**'s **Unit Price** compared against the rolling 12-month historical median **Unit Price** for that **Product** (alongside historical min/max), shown as neutral when fewer than 3 historical data points exist; for an **Alternative Offer**, the best of its **Products**' verdicts.
 _Avoid_: Deal score, rating, discount percentage
 
 **Next-Week Warning**:
