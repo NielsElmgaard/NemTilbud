@@ -7,6 +7,12 @@
 
 - Never push directly to `main`; always create a branch and open a Pull Request.
 
+## Production
+
+- Ask Niels before each step that touches production, and wait for a yes to that step: a sync (`sync.yml`), a backfill dry-run, and a backfill apply (`backfill-d1.yml`). A yes to one step does not cover the next.
+- Run a backfill dry-run before a backfill apply, and run the apply with a backup.
+- Read-only queries against the production database need no confirmation.
+
 ## Agent skills
 
 ### Issue tracker
