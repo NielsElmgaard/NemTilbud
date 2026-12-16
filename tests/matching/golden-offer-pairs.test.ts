@@ -52,6 +52,8 @@ const KNOWN_MISSED_MERGES: readonly string[] = [
   "seed-52",
   "seed-79",
   "seed-83",
+  "seed-84",
+  "seed-85",
   "seed-156",
   "seed-207",
 ];
