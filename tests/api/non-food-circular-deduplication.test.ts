@@ -8,6 +8,7 @@ import type {
   ExternalQuantity,
 } from "../../src/server/ingestion/circular-data-source.js";
 import * as schema from "../../src/server/db/schema.js";
+import { normalizeUnitPrice } from "../../src/server/normalization/unit-price.js";
 import type { OfferDto, OffersResponse } from "../../src/shared/types.js";
 
 // #75: an Offer listed in a Non-food Circular stays non-food through deduplication
@@ -145,6 +146,13 @@ async function seedPreDeduplicationRows(db: AppDatabase): Promise<void> {
       lastSyncedAt: STORED_AT,
     });
     for (const offer of offersFor(circular.externalId)) {
+      const unitPrice = normalizeUnitPrice({
+        title: offer.title,
+        description: offer.description,
+        totalPrice: offer.totalPrice,
+        rawQuantity: offer.rawQuantity,
+        isNonFood: circular.isNonFood,
+      });
       await db.db.insert(schema.offers).values({
         id: `netto:${circularId}:${offer.externalId}`,
         chainId: "netto",
@@ -163,13 +171,9 @@ async function seedPreDeduplicationRows(db: AppDatabase): Promise<void> {
         circularPage: 1,
         isNonFood: circular.isNonFood,
         productId: null,
-        categoryId: null,
+        categoryId: circular.isNonFood ? "nonfood-og-diverse" : "kolonial-og-konserves",
         brand: null,
-        unitPriceMin: null,
-        unitPriceMax: null,
-        standardUnit: null,
-        minBuyQuantity: 1,
-        packSizeDisplay: null,
+        ...unitPrice,
         rawQuantityJson: JSON.stringify(offer.rawQuantity),
         rawSnapshot: JSON.stringify(offer.rawSnapshot),
         firstSyncedAt: STORED_AT,
@@ -300,5 +304,21 @@ describe("Non-food Circular signal survives Offer deduplication (#75)", () => {
       describeOffers(await netto(app)).find((o) => o.title === "Luffer"),
     ).toMatchObject({ categoryId: "baby-og-smaaboern", isNonFood: false });
     expect((await backfill.run({ dryRun: true })).summary.hasChanges).toBe(false);
+  });
+
+  it("sync reconciling pre-deduplication rows keeps the Non-food Circular signal for backfill", async () => {
+    const db = newDb();
+    await seedPreDeduplicationRows(db);
+    // The Circulars are no longer fetched: only reconciliation merges the rows.
+    const app = syncingApp(db, () => []);
+    const backfill = new BackfillService({ db, clock: () => NOW });
+    await app.request("/api/sync", { method: "POST" });
+
+    const apply = await backfill.run({ dryRun: false });
+    const secondDryRun = await backfill.run({ dryRun: true });
+
+    expect(apply.summary.duplicateOffersMergedCount).toBe(0);
+    expect(describeOffers(await netto(app))).toEqual(EXPECTED_NON_FOOD);
+    expect(secondDryRun.summary.hasChanges).toBe(false);
   });
 });

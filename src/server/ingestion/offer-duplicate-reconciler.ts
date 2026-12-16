@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   type AppDatabase,
@@ -7,7 +7,12 @@ import {
   D1_IN_CLAUSE_CHUNK_SIZE,
   queryInChunks,
 } from "../db/database.js";
-import { offers, shoppingListEntries, watchMatches } from "../db/schema.js";
+import {
+  circulars,
+  offers,
+  shoppingListEntries,
+  watchMatches,
+} from "../db/schema.js";
 import {
   clusterOverlappingOffers,
   minNullableTimestamp,
@@ -281,16 +286,33 @@ export class OfferDuplicateReconciler {
 
   /**
    * Merges pre-existing duplicate overlapping Offers for one Chain and returns
-   * the surviving rows.
+   * the surviving rows. A row stored in a Non-food Circular counts as listed in
+   * one even when stored before `listed_in_non_food_circular` existed, so the
+   * signal survives the merge for Sync and backfill to resolve (#75).
    */
   async reconcileChainOffers(
     chainId: string,
   ): Promise<ExistingOfferRow[]> {
-    const existingChainOffers = await this.db.db
-      .select()
-      .from(offers)
-      .where(eq(offers.chainId, chainId))
-      .all();
+    const nonFoodCircularIds = new Set(
+      (
+        await this.db.db
+          .select({ id: circulars.id })
+          .from(circulars)
+          .where(and(eq(circulars.chainId, chainId), eq(circulars.isNonFood, true)))
+          .all()
+      ).map((c) => c.id),
+    );
+    const existingChainOffers = (
+      await this.db.db
+        .select()
+        .from(offers)
+        .where(eq(offers.chainId, chainId))
+        .all()
+    ).map((row) => ({
+      ...row,
+      listedInNonFoodCircular:
+        row.listedInNonFoodCircular || nonFoodCircularIds.has(row.circularId),
+    }));
 
     if (existingChainOffers.length <= 1) {
       return existingChainOffers;

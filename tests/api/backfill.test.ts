@@ -1363,7 +1363,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
     expect(d1Second.summary.hasChanges).toBe(false);
   });
 
-  it("re-normalizes Unit Price in non-food mode when a food-Circular Offer is promoted to nonfood-og-diverse via cluster-wide isNonFood", async () => {
+  it("re-normalizes Unit Price in non-food mode when a food-Circular Offer is promoted to nonfood-og-diverse via its Non-food Circular duplicate (#75)", async () => {
     const db = createDatabase(":memory:");
     closables.push(db);
 

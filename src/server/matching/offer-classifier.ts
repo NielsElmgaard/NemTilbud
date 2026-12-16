@@ -47,15 +47,15 @@ export function isNonFoodCategory(categoryId: string): boolean {
 
 /**
  * Returns true when an existing non-food Product category should be repaired
- * using a grocery Category classified from a non-non-food Circular.
+ * using a grocery Category classified for a food Offer.
  */
 export function shouldRepairNonFoodCategory(
-  isNonFoodCircular: boolean,
+  offerIsNonFood: boolean,
   existingCategoryId: string,
   classifiedCategoryId: string,
 ): boolean {
   return (
-    !isNonFoodCircular &&
+    !offerIsNonFood &&
     isNonFoodCategory(existingCategoryId) &&
     !isNonFoodCategory(classifiedCategoryId)
   );

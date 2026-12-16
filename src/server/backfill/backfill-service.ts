@@ -28,7 +28,10 @@ import {
   summarizeOfferCluster,
 } from "../ingestion/offer-deduplication.js";
 import { OfferDuplicateReconciler } from "../ingestion/offer-duplicate-reconciler.js";
-import { resolveOfferNonFood } from "../matching/non-food-resolution.js";
+import {
+  makesProductNonFood,
+  resolveOfferNonFood,
+} from "../matching/non-food-resolution.js";
 import {
   DeterministicOfferClassifier,
   type ExistingProductCandidate,
@@ -317,7 +320,7 @@ function tokenizeNormalizedKey(normalizedKey: string): string[] {
 function trackFreshClassification(
   pool: ExistingProductCandidate[],
   result: OfferClassificationResult,
-  circularIsNonFood: boolean,
+  listedInNonFoodCircular: boolean,
 ): void {
   if (!result.matchedExistingProduct) {
     pool.push({
@@ -325,11 +328,11 @@ function trackFreshClassification(
       name: result.productName,
       normalizedKey: result.normalizedKey,
       brand: result.brand,
-      categoryId: circularIsNonFood ? NONFOOD_CATEGORY_ID : result.categoryId,
+      categoryId: listedInNonFoodCircular ? NONFOOD_CATEGORY_ID : result.categoryId,
     });
     return;
   }
-  if (circularIsNonFood) {
+  if (listedInNonFoodCircular) {
     promoteProductCandidateToNonFood(
       pool.find((p) => p.id === result.productId),
     );
@@ -511,12 +514,12 @@ export class BackfillService {
         .filter(
           (offer) =>
             offer.listedInNonFoodCircular ||
-            (inputs.circularIsNonFoodById.get(offer.circularId) ??
-              offer.isNonFood),
+            inputs.circularIsNonFoodById.get(offer.circularId) === true,
         )
         .map((offer) => offer.id),
     );
 
+    // Terminates: each pass either finds nothing new or grows the finite set.
     for (;;) {
       const replay = this.replayClassification(inputs, listedOfferIds);
       const { offerPlans, clusters, claimedExistingIds } =
@@ -902,8 +905,11 @@ export class BackfillService {
     // (resolveOfferNonFood); the Product becomes non-food when a Non-food
     // Circular listing made one of its Offers non-food, as on sync.
     for (const cluster of clusters) {
-      const madeNonFoodByListing = cluster.offers.some(
-        (p) => p.listedInNonFoodCircular && p.resolvedIsNonFood,
+      const madeNonFoodByListing = cluster.offers.some((p) =>
+        makesProductNonFood({
+          listedInNonFoodCircular: p.listedInNonFoodCircular,
+          isNonFood: p.resolvedIsNonFood,
+        }),
       );
       if (madeNonFoodByListing) {
         cluster.targetCategoryId = NONFOOD_CATEGORY_ID;
@@ -1019,7 +1025,7 @@ export class BackfillService {
     }
 
     // Re-derive the primary (member) price from stored raw data (ADR-0009), then
-    // compute Unit Price after cluster-wide isNonFood & category_reassignment
+    // compute Unit Price after non-food resolution & category_reassignment
     // reconciliation so promoted non-food Offers run in non-food mode.
     for (const plan of offerPlans) {
       const upstreamPrice = resolveUpstreamPrice(plan.offer);

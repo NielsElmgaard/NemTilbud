@@ -22,10 +22,23 @@ export interface NonFoodResolution {
 }
 
 /**
- * The single non-food rule shared by Sync, duplicate reconciliation and
- * backfill (ADR-0008, #75): an Offer listed in a Non-food Circular is non-food
- * unless its own text places it in a food Category or a Category reassignment
- * Alias Rule says otherwise. Any other Offer keeps the classified Category.
+ * Whether an Offer's Product becomes non-food: a Non-food Circular listing made
+ * the Offer non-food. Shared by Sync and backfill so both pick the same
+ * Product Category.
+ */
+export function makesProductNonFood(offer: {
+  listedInNonFoodCircular: boolean;
+  isNonFood: boolean;
+}): boolean {
+  return offer.listedInNonFoodCircular && offer.isNonFood;
+}
+
+/**
+ * The single non-food rule shared by Sync and backfill (ADR-0008, #75); the
+ * duplicate reconciler only carries the signal they resolve. An Offer listed
+ * in a Non-food Circular is non-food unless its own text places it in a food
+ * Category or a Category reassignment Alias Rule says otherwise. Any other
+ * Offer keeps the classified Category.
  */
 export function resolveOfferNonFood(
   input: NonFoodResolutionInput,

@@ -27,7 +27,10 @@ import {
   syncChainResults,
   syncRuns,
 } from "../db/schema.js";
-import { resolveOfferNonFood } from "../matching/non-food-resolution.js";
+import {
+  makesProductNonFood,
+  resolveOfferNonFood,
+} from "../matching/non-food-resolution.js";
 import {
   DeterministicOfferClassifier,
   isNonFoodCategory,
@@ -650,8 +653,10 @@ export class SyncService {
         existingProductToRepair.categoryId,
         resolvedCategoryId,
       ) ||
-        (listedInNonFoodCircular &&
-          resolvedIsNonFood &&
+        (makesProductNonFood({
+          listedInNonFoodCircular,
+          isNonFood: resolvedIsNonFood,
+        }) &&
           !isNonFoodCategory(existingProductToRepair.categoryId)))
     ) {
       existingProductToRepair.categoryId = resolvedCategoryId;
@@ -1102,6 +1107,11 @@ export class SyncService {
         sameExternalTuple,
         isSameKeyOverlap,
       );
+      if (
+        sortedMatches.some((row) => row.listedInNonFoodCircular)
+      ) {
+        coalescedUpdates.get(winnerExisting.id)!.listedInNonFoodCircular = true;
+      }
     }
 
     if (collisionMerges.length > 0) {
