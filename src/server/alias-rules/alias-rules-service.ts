@@ -26,7 +26,7 @@ import {
 import type { Clock } from "../ingestion/circular-data-source.js";
 import {
   computeOfferNormalizedKey,
-  isMultiItemOffer,
+  offerIdentityText,
   isNonFoodCategory,
 } from "../matching/offer-classifier.js";
 
@@ -46,6 +46,14 @@ export class AliasRuleNotFoundError extends Error {
 
 export function normalizeAliasTitle(title: string): string {
   return title.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** The key title-scoped Alias Rules match an Offer by. */
+export function offerAliasTitleKey(
+  title: string,
+  description: string | null,
+): string {
+  return normalizeAliasTitle(offerIdentityText(title, description));
 }
 
 function parseExtraKeys(raw: string): string[] {
@@ -227,9 +235,7 @@ export class AliasRulesService {
 
     const extraKeysSet = new Set<string>();
     for (const offer of sourceOffers) {
-      const normalizedTitle = isMultiItemOffer(offer.title, offer.description)
-        ? ""
-        : normalizeAliasTitle(offer.title);
+      const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
       if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
         extraKeysSet.add(normalizedTitle);
       }
@@ -476,11 +482,15 @@ export class AliasRulesService {
       );
     }
 
-    const normalizedTitle = normalizeAliasTitle(sourceOffer.title);
+    const normalizedTitle = offerAliasTitleKey(
+      sourceOffer.title,
+      sourceOffer.description,
+    );
     const allOffers = await this.db.db
       .select({
         id: offers.id,
         title: offers.title,
+        description: offers.description,
         productId: offers.productId,
         categoryId: offers.categoryId,
       })
@@ -490,7 +500,7 @@ export class AliasRulesService {
     const matchingOffers = allOffers.filter(
       (row) =>
         row.id === sourceOffer.id ||
-        normalizeAliasTitle(row.title) === normalizedTitle,
+        offerAliasTitleKey(row.title, row.description) === normalizedTitle,
     );
     const matchingOfferIds = matchingOffers.map((row) => row.id);
     const matchingOfferIdSet = new Set(matchingOfferIds);

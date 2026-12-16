@@ -9,7 +9,7 @@ import {
   DeterministicOfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
-  normalizeAliasTitle,
+  offerAliasTitleKey,
   type PersistedAliasRuleRecord,
 } from "./alias-rules-service.js";
 
@@ -76,7 +76,7 @@ export function hasCategoryReassignmentRule(
   if (rules.length === 0) {
     return false;
   }
-  const normalizedTitle = normalizeAliasTitle(title);
+  const normalizedTitle = offerAliasTitleKey(title, description);
   const { normalizedKey: computedKey } = computeOfferNormalizedKey(
     title,
     description,
@@ -116,7 +116,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     }
 
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
-    const normalizedTitle = normalizeAliasTitle(input.title);
+    const normalizedTitle = offerAliasTitleKey(input.title, input.description);
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
       input.title,
       input.description,

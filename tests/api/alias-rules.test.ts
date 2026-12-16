@@ -60,6 +60,103 @@ function makeOffer(
   };
 }
 
+function createMultiItemFixture() {
+  const clock = { now: new Date("2026-11-30T10:00:00.000Z") };
+  const db = createDatabase(":memory:");
+  const w49Window = {
+    validFrom: "2026-11-28T23:00:00.000Z",
+    validTo: "2026-12-05T22:59:59.000Z",
+    publishedAt: "2026-11-25T10:00:00.000Z",
+  };
+  const w50Window = {
+    validFrom: "2026-12-05T23:00:00.000Z",
+    validTo: "2026-12-12T22:59:59.000Z",
+    publishedAt: "2026-12-02T10:00:00.000Z",
+  };
+  let week: "w49" | "w50" = "w49";
+  const circular = (chainExternalId: string): ExternalCircular => ({
+    source: "fake",
+    externalId: `${chainExternalId}-${week}`,
+    chainExternalId,
+    label: week,
+    ...(week === "w49" ? w49Window : w50Window),
+    isNonFood: false,
+    offerCount: 2,
+    rawSnapshot: { id: `${chainExternalId}-${week}` },
+  });
+  const offersFor = (circularId: string): ExternalOffer[] => {
+    const window = week === "w49" ? w49Window : w50Window;
+    if (circularId.startsWith("lidl-")) {
+      return [
+        makeOffer({
+          externalId: `livarno-towels-${week}`,
+          circularExternalId: circularId,
+          chainExternalId: "lidl",
+          title: "LIVARNO",
+          description:
+            week === "w49"
+              ? "[ 1 ] Håndklæde: 50 x 100 cm.\n[ 2 ] Badehåndklæde: 70 x 140 cm."
+              : "[ 1 ] Badehåndklæde: 70 x 140 cm.\n[ 2 ] Håndklæde: 50 x 100 cm.",
+          totalPrice: 79,
+          ...window,
+        }),
+        makeOffer({
+          externalId: `livarno-bath-${week}`,
+          circularExternalId: circularId,
+          chainExternalId: "lidl",
+          title: "LIVARNO",
+          description: "[ 1 ] Badekåbe: S-XL.\n[ 2 ] Bademåtte: 50 x 80 cm.",
+          totalPrice: 149,
+          ...window,
+        }),
+      ];
+    }
+    if (circularId.startsWith("netto-")) {
+      return [
+        makeOffer({
+          externalId: `netto-towels-${week}`,
+          circularExternalId: circularId,
+          chainExternalId: "netto",
+          title: "Frottéhåndklæder",
+          totalPrice: 59,
+          ...window,
+        }),
+      ];
+    }
+    return [];
+  };
+  const app = createApp({
+    db,
+    dataSource: createFakeDataSource(
+      (chainId) => (chainId === "lidl" || chainId === "netto" ? [circular(chainId)] : []),
+      offersFor,
+    ),
+    clock: () => clock.now,
+  });
+  return {
+    app,
+    db,
+    nextWeek() {
+      week = "w50";
+      clock.now = new Date("2026-12-07T10:00:00.000Z");
+    },
+  };
+}
+
+async function syncAndListOffers(app: ReturnType<typeof createApp>) {
+  expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+  const body = (await (
+    await app.request("/api/offers?window=current&includeNonFood=true")
+  ).json()) as OffersResponse;
+  return body.groups.flatMap((g) =>
+    [g.bestOffer, ...g.alternativeOffers].map((o) => ({
+      id: o.id,
+      externalId: o.externalId,
+      productId: g.productId,
+    })),
+  );
+}
+
 describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
   it("merges two Products transactionally, persists an Alias Rule, collapses cards immediately, and unifies historical Offers", async () => {
     const now = new Date("2026-11-30T10:00:00.000Z");
@@ -680,85 +777,10 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
   });
 
   it("keeps applying a Product merge Alias Rule to a Multi-item Offer on the next sync (#83)", async () => {
-    let currentTime = new Date("2026-11-30T10:00:00.000Z");
-    const db = createDatabase(":memory:");
-    const w49Window = {
-      validFrom: "2026-11-28T23:00:00.000Z",
-      validTo: "2026-12-05T22:59:59.000Z",
-      publishedAt: "2026-11-25T10:00:00.000Z",
-    };
-    const w50Window = {
-      validFrom: "2026-12-05T23:00:00.000Z",
-      validTo: "2026-12-12T22:59:59.000Z",
-      publishedAt: "2026-12-02T10:00:00.000Z",
-    };
-    let week: "w49" | "w50" = "w49";
-    const circular = (chainExternalId: string): ExternalCircular => ({
-      source: "fake",
-      externalId: `${chainExternalId}-${week}`,
-      chainExternalId,
-      label: week,
-      ...(week === "w49" ? w49Window : w50Window),
-      isNonFood: false,
-      offerCount: 2,
-      rawSnapshot: { id: `${chainExternalId}-${week}` },
-    });
-    const offersFor = (circularId: string): ExternalOffer[] => {
-      const window = week === "w49" ? w49Window : w50Window;
-      if (circularId.startsWith("lidl-")) {
-        return [
-          makeOffer({
-            externalId: `livarno-towels-${week}`,
-            circularExternalId: circularId,
-            chainExternalId: "lidl",
-            title: "LIVARNO",
-            description:
-              week === "w49"
-                ? "[ 1 ] Håndklæde: 50 x 100 cm.\n[ 2 ] Badehåndklæde: 70 x 140 cm."
-                : "[ 1 ] Badehåndklæde: 70 x 140 cm.\n[ 2 ] Håndklæde: 50 x 100 cm.",
-            totalPrice: 79,
-            ...window,
-          }),
-          makeOffer({
-            externalId: `livarno-bath-${week}`,
-            circularExternalId: circularId,
-            chainExternalId: "lidl",
-            title: "LIVARNO",
-            description: "[ 1 ] Badekåbe: S-XL.\n[ 2 ] Bademåtte: 50 x 80 cm.",
-            totalPrice: 149,
-            ...window,
-          }),
-        ];
-      }
-      if (circularId.startsWith("netto-")) {
-        return [
-          makeOffer({
-            externalId: `netto-towels-${week}`,
-            circularExternalId: circularId,
-            chainExternalId: "netto",
-            title: "Frottéhåndklæder",
-            totalPrice: 59,
-            ...window,
-          }),
-        ];
-      }
-      return [];
-    };
-    const app = createApp({
-      db,
-      dataSource: createFakeDataSource(
-        (chainId) => (chainId === "lidl" || chainId === "netto" ? [circular(chainId)] : []),
-        offersFor,
-      ),
-      clock: () => currentTime,
-    });
-
-    await app.request("/api/sync", { method: "POST" });
-    const w49Body = (await (
-      await app.request("/api/offers?window=current&includeNonFood=true")
-    ).json()) as OffersResponse;
-    const towels = w49Body.groups.find((g) => g.bestOffer.externalId === "livarno-towels-w49")!;
-    const target = w49Body.groups.find((g) => g.bestOffer.externalId === "netto-towels-w49")!;
+    const { app, db, nextWeek } = createMultiItemFixture();
+    const w49 = await syncAndListOffers(app);
+    const towels = w49.find((o) => o.externalId === "livarno-towels-w49")!;
+    const target = w49.find((o) => o.externalId === "netto-towels-w49")!;
     expect(
       (
         await app.request("/api/alias-rules/merge-products", {
@@ -772,18 +794,38 @@ describe("Alias Rules HTTP API + SQLite seam (Ticket #6)", () => {
       ).status,
     ).toBe(201);
 
-    week = "w50";
-    currentTime = new Date("2026-12-07T10:00:00.000Z");
-    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
-    const w50Body = (await (
-      await app.request("/api/offers?window=current&includeNonFood=true")
-    ).json()) as OffersResponse;
-    const w50Offers = w50Body.groups.flatMap((g) =>
-      [g.bestOffer, ...g.alternativeOffers].map((o) => ({ externalId: o.externalId, productId: g.productId })),
-    );
+    nextWeek();
+    const w50 = await syncAndListOffers(app);
+    expect(w50.find((o) => o.externalId === "livarno-towels-w50")?.productId).toBe(target.productId);
+    expect(w50.find((o) => o.externalId === "livarno-bath-w50")?.productId).not.toBe(target.productId);
 
-    expect(w50Offers.find((o) => o.externalId === "livarno-towels-w50")?.productId).toBe(target.productId);
-    expect(w50Offers.find((o) => o.externalId === "livarno-bath-w50")?.productId).not.toBe(target.productId);
+    db.close();
+  });
+
+  it("reassigns one Multi-item Offer without moving other Offers that share its Brand-only title (#83)", async () => {
+    const { app, db, nextWeek } = createMultiItemFixture();
+    const w49 = await syncAndListOffers(app);
+    const towels = w49.find((o) => o.externalId === "livarno-towels-w49")!;
+    const bath = w49.find((o) => o.externalId === "livarno-bath-w49")!;
+    const target = w49.find((o) => o.externalId === "netto-towels-w49")!;
+    expect(
+      (
+        await app.request("/api/alias-rules/reassign", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ offerId: towels.id, targetProductId: target.productId }),
+        })
+      ).status,
+    ).toBe(201);
+
+    const afterRule = await syncAndListOffers(app);
+    expect(afterRule.find((o) => o.externalId === "livarno-towels-w49")?.productId).toBe(target.productId);
+    expect(afterRule.find((o) => o.externalId === "livarno-bath-w49")?.productId).toBe(bath.productId);
+
+    nextWeek();
+    const w50 = await syncAndListOffers(app);
+    expect(w50.find((o) => o.externalId === "livarno-towels-w50")?.productId).toBe(target.productId);
+    expect(w50.find((o) => o.externalId === "livarno-bath-w50")?.productId).not.toBe(target.productId);
 
     db.close();
   });

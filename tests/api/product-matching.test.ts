@@ -890,6 +890,7 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
       { id: "lyspanel", title: "LIVARNO LED-lyspanel", description: "[ A ] 98 x 20 cm, 30 W.\n[ B ] 60 x 60 cm, 36 W." },
       { id: "hjemmesko", title: "ESMARA/ ESMARA MEN Hjemmesko", description: "[1] 36/37-40/41\n[2] 41/42-45/46" },
       { id: "castello", title: "CASTELLO", description: "Ost i skiver. 150 g." },
+      { id: "tefal", title: "TEFAL Pander og gryder", description: "[ 1 ] Stegepande: Ø 24 cm.\n[ 2 ] Gryde: 3 l." },
     ];
     const app = await syncFixture(
       {
