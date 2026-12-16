@@ -44,6 +44,22 @@ export function isNonFoodCategory(categoryId: string): boolean {
   return categoryId === NONFOOD_CATEGORY_ID;
 }
 
+/**
+ * Returns true when an existing non-food Product category should be repaired
+ * using a grocery Category classified from a non-non-food Circular.
+ */
+export function shouldRepairNonFoodCategory(
+  isNonFoodCircular: boolean,
+  existingCategoryId: string,
+  classifiedCategoryId: string,
+): boolean {
+  return (
+    !isNonFoodCircular &&
+    isNonFoodCategory(existingCategoryId) &&
+    !isNonFoodCategory(classifiedCategoryId)
+  );
+}
+
 interface BrandEntry {
   canonical: string;
   aliases: readonly string[];
@@ -1163,12 +1179,13 @@ export class DeterministicOfferClassifier implements OfferClassifier {
       (p) => p.normalizedKey === normalizedKey,
     );
     if (exactMatch) {
-      const resolvedCategoryId =
-        !input.isNonFood &&
-        isNonFoodCategory(exactMatch.categoryId) &&
-        !isNonFoodCategory(categoryId)
-          ? categoryId
-          : exactMatch.categoryId;
+      const resolvedCategoryId = shouldRepairNonFoodCategory(
+        input.isNonFood,
+        exactMatch.categoryId,
+        categoryId,
+      )
+        ? categoryId
+        : exactMatch.categoryId;
       return {
         productId: exactMatch.id,
         productName: exactMatch.name,

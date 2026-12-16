@@ -53,7 +53,7 @@ function computeValidityDurationMs(validFrom: string, validTo: string): number {
   return Math.max(0, toMs - fromMs);
 }
 
-function comparePublishedAtAsc(a: string | null, b: string | null): number {
+function compareNullableTimestampAsc(a: string | null, b: string | null): number {
   const aMs = parseTimestampMs(a);
   const bMs = parseTimestampMs(b);
   if (aMs !== null && bMs !== null) {
@@ -75,6 +75,7 @@ function compareLexicographically(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+/** Compares two non-null ISO timestamp strings chronologically (falling back to lexicographical order). */
 export function compareTimestampAsc(a: string, b: string): number {
   const aMs = parseTimestampMs(a);
   const bMs = parseTimestampMs(b);
@@ -107,11 +108,11 @@ function compareIngestionPriority(
   if (durationDiff !== 0) {
     return durationDiff;
   }
-  const pubDiff = comparePublishedAtAsc(a.publishedAt, b.publishedAt);
+  const pubDiff = compareNullableTimestampAsc(a.publishedAt, b.publishedAt);
   if (pubDiff !== 0) {
     return pubDiff;
   }
-  const firstSyncedDiff = comparePublishedAtAsc(
+  const firstSyncedDiff = compareNullableTimestampAsc(
     a.firstSyncedAt ?? null,
     b.firstSyncedAt ?? null,
   );
@@ -133,6 +134,17 @@ export function sortCircularsForIngestion(
   );
 }
 
+/** Appends `item` to the array bucket stored at `key` in `map`. */
+export function pushToBucket<K, V>(map: Map<K, V[]>, key: K, item: V): void {
+  const bucket = map.get(key);
+  if (bucket) {
+    bucket.push(item);
+  } else {
+    map.set(key, [item]);
+  }
+}
+
+/** Builds the canonical deduplication key for an Offer within a Chain. */
 export function buildOfferDeduplicationKey(
   offer: OfferClusterCandidate,
 ): string {
@@ -148,6 +160,7 @@ export function buildOfferDeduplicationKey(
   return `${productPart}|${totalPriceOre}|${packSizePart}|${minBuyQuantity}`;
 }
 
+/** Returns true when two Offer validity windows overlap (inclusive of endpoints). */
 export function offersOverlap(
   a: Pick<OfferClusterCandidate, "validFrom" | "validTo">,
   b: Pick<OfferClusterCandidate, "validFrom" | "validTo">,
@@ -158,14 +171,34 @@ export function offersOverlap(
   );
 }
 
+/** Returns the earlier of two validity timestamps. */
 export function minValidityTimestamp(a: string, b: string): string {
   return compareTimestampAsc(a, b) <= 0 ? a : b;
 }
 
+/** Returns the later of two validity timestamps. */
 export function maxValidityTimestamp(a: string, b: string): string {
   return compareTimestampAsc(a, b) >= 0 ? a : b;
 }
 
+/** Returns the earlier of two nullable timestamps, preserving non-null values. */
+export function minNullableTimestamp(
+  a: string | null,
+  b: string | null,
+): string | null {
+  if (a === null) {
+    return b;
+  }
+  if (b === null) {
+    return a;
+  }
+  return minValidityTimestamp(a, b);
+}
+
+/**
+ * Compares two Offers by canonical ingestion priority (food before non-food,
+ * longest validity window, earliest publishedAt, earliest firstSyncedAt, id).
+ */
 export function compareOfferPriority(
   a: OfferPriorityFields & { id: string },
   b: OfferPriorityFields & { id: string },
@@ -181,6 +214,7 @@ export interface OfferClusterSummary<T extends OfferClusterCandidate> {
   redundant: T[];
 }
 
+/** Summarizes an overlapping Offer cluster into its winner, union bounds, and redundant rows. */
 export function summarizeOfferCluster<T extends OfferClusterCandidate>(
   cluster: readonly T[],
 ): OfferClusterSummary<T> {
@@ -231,13 +265,7 @@ export function clusterOverlappingOffers<T extends OfferClusterCandidate>(
 ): T[][] {
   const buckets = new Map<string, T[]>();
   for (const candidate of candidates) {
-    const key = buildOfferDeduplicationKey(candidate);
-    const list = buckets.get(key);
-    if (list) {
-      list.push(candidate);
-    } else {
-      buckets.set(key, [candidate]);
-    }
+    pushToBucket(buckets, buildOfferDeduplicationKey(candidate), candidate);
   }
 
   const clusters: T[][] = [];
@@ -280,9 +308,10 @@ export function clusterOverlappingOffers<T extends OfferClusterCandidate>(
 }
 
 /**
- * Deduplicates incoming Offers within a single Chain by clustering identical
- * deal signatures with overlapping (including transitively overlapping) validity
- * windows, selecting one canonical winner and expanding to the union window.
+ * Deduplicates incoming Offers within a single Chain by clustering Offers
+ * with matching Offer deduplication keys and overlapping (including transitively
+ * overlapping) validity windows, selecting one canonical winner and expanding
+ * to the union window.
  */
 export function deduplicateChainOffers<T extends OfferClusterCandidate>(
   candidates: readonly T[],
