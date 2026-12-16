@@ -1861,7 +1861,7 @@ function tokenizeNormalized(text: string): string[] {
     .split(/[\s-]+/)
     .map((tok) => tok.trim())
     .filter((tok) => {
-      if (tok.length < 2) {
+      if (!tok) {
         return false;
       }
       if (preserveFreshForPasta && tok === "frisk") {
@@ -2444,6 +2444,15 @@ function hasLowercaseLetter(title: string): boolean {
   return /\p{Ll}/u.test(title);
 }
 
+/**
+ * Splits a normalized key into its tokens. One-character tokens such as the
+ * `4` and `7` of `4-7%` or the `c` of `Vitamin C` are kept: they tell Products
+ * apart (#85).
+ */
+export function splitNormalizedKey(normalizedKey: string): string[] {
+  return normalizedKey.split("-").filter((t) => t.length > 0);
+}
+
 export function computeOfferNormalizedKey(
   title: string,
   description: string | null,
@@ -2506,6 +2515,22 @@ function hasDiscriminatorMismatch(
   return false;
 }
 
+/**
+ * Offers whose numbers differ (`75%` vs `60%`, `Faustino 1` vs `Faustino 7`)
+ * are different Products, however many other tokens they share (#85).
+ */
+function hasNumberMismatch(
+  tokensA: readonly string[],
+  tokensB: readonly string[],
+): boolean {
+  const numbersA = new Set(tokensA.filter((t) => /^\d+$/.test(t)));
+  const numbersB = new Set(tokensB.filter((t) => /^\d+$/.test(t)));
+  return (
+    numbersA.size !== numbersB.size ||
+    [...numbersA].some((n) => !numbersB.has(n))
+  );
+}
+
 function extractNonBrandTokens(
   normalizedKey: string,
   brand: string | null,
@@ -2517,7 +2542,7 @@ function extractNonBrandTokens(
       : brandSlug && normalizedKey === brandSlug
         ? ""
         : normalizedKey;
-  return strippedKey.split("-").filter((t) => t.length >= 2);
+  return splitNormalizedKey(strippedKey);
 }
 
 function hasCompoundSplitEquivalence(
@@ -2608,7 +2633,10 @@ export class DeterministicOfferClassifier implements OfferClassifier {
       );
       const inputTokens = extractNonBrandTokens(normalizedKey, brand);
 
-      if (hasDiscriminatorMismatch(inputTokens, candidateTokens)) {
+      if (
+        hasDiscriminatorMismatch(inputTokens, candidateTokens) ||
+        hasNumberMismatch(inputTokens, candidateTokens)
+      ) {
         continue;
       }
 

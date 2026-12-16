@@ -45,6 +45,7 @@ import {
   promoteProductCandidateToNonFood,
   shouldUpgradeFallbackCategory,
   slugifyDanish,
+  splitNormalizedKey,
 } from "../matching/offer-classifier.js";
 import {
   type MemberPricingColumns,
@@ -313,13 +314,6 @@ function unitPricesEqual(
   );
 }
 
-function tokenizeNormalizedKey(normalizedKey: string): string[] {
-  return normalizedKey
-    .split("-")
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
-}
-
 /**
  * Two same-Brand Products whose item tokens (everything beyond the Brand) are
  * disjoint are different items, not near-duplicates. A Brand-only Product has
@@ -331,7 +325,7 @@ function haveDisjointItemTokens(
 ): boolean {
   const brandTokens = new Set(
     [a.brand, b.brand].flatMap((brand) =>
-      brand ? tokenizeNormalizedKey(slugifyDanish(brand)) : [],
+      brand ? splitNormalizedKey(slugifyDanish(brand)) : [],
     ),
   );
   const itemTokensA = a.tokens.filter((t) => !brandTokens.has(t));
@@ -1788,7 +1782,7 @@ export class BackfillService {
       const list = productsByCategory.get(prod.categoryId) ?? [];
       list.push({
         ...prod,
-        tokens: tokenizeNormalizedKey(prod.normalizedKey),
+        tokens: splitNormalizedKey(prod.normalizedKey),
       });
       productsByCategory.set(prod.categoryId, list);
     }

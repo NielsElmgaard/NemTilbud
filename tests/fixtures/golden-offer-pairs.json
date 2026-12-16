@@ -257,5 +257,7 @@
   {"id": "known-hakket-oksekoed", "verdict": "different", "a": {"title": "Netto hakket oksekød 4-7%", "description": null, "chain": "netto"}, "b": {"title": "Netto hakket oksekød 8-12%", "description": null, "chain": "netto"}},
   {"id": "known-faustino", "verdict": "different", "a": {"title": "Faustino 1 Gran Reserva", "description": null, "chain": "meny"}, "b": {"title": "Faustino 7 Gran Reserva", "description": null, "chain": "meny"}},
   {"id": "known-vitamin", "verdict": "different", "a": {"title": "Vitamin C", "description": null, "chain": "netto"}, "b": {"title": "Vitamin D", "description": null, "chain": "netto"}},
-  {"id": "known-skrabeaeg", "verdict": "different", "a": {"title": "Skrabeæg M/L", "description": null, "chain": "netto"}, "b": {"title": "Skrabeæg S/M", "description": null, "chain": "netto"}}
+  {"id": "known-skrabeaeg", "verdict": "different", "a": {"title": "Skrabeæg M/L", "description": null, "chain": "netto"}, "b": {"title": "Skrabeæg S/M", "description": null, "chain": "netto"}},
+  {"id": "digit-lurpak-smoerbar", "verdict": "different", "a": {"title": "Lurpak smørbar letsaltet blødt smør 75%", "description": null, "chain": "meny"}, "b": {"title": "Lurpak smørbar letsaltet blødt smør 60%", "description": null, "chain": "meny"}},
+  {"id": "digit-arla-kaernemaelk", "verdict": "different", "a": {"title": "Arla Lærkevang økologisk kærnemælk fra danske gårde 0,5%", "description": null, "chain": "meny"}, "b": {"title": "Arla Lærkevang økologisk kærnemælk fra danske gårde 1,5%", "description": null, "chain": "meny"}}
 ]

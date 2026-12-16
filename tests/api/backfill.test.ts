@@ -1450,6 +1450,86 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
     expect(report.anomalies.potentialNearDuplicateProductsCount).toBe(2);
   });
 
+  it("does not report Products that differ only by a one-character token as near-duplicates (#85)", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+
+    await db.db.insert(schema.circulars).values({
+      id: "fake:lidl-w49",
+      chainId: "lidl",
+      source: "fake",
+      externalId: "lidl-w49",
+      label: "Uge 49",
+      validFrom: "2026-11-28T23:00:00.000Z",
+      validTo: "2026-12-05T22:59:59.000Z",
+      publishedAt: "2026-11-25T10:00:00.000Z",
+      isNonFood: false,
+      offerCount: 2,
+      rawSnapshot: "{}",
+      firstSyncedAt: "2026-11-29T08:00:00.000Z",
+      lastSyncedAt: "2026-11-29T08:00:00.000Z",
+    });
+
+    const items = [
+      { key: "vitamin-c", name: "Vitamin C", brand: null, categoryId: "kolonial-og-konserves" },
+      { key: "vitamin-d", name: "Vitamin D", brand: null, categoryId: "kolonial-og-konserves" },
+    ];
+
+    await db.db.insert(schema.products).values(
+      items.map((item) => ({
+        id: `prod:${item.key}`,
+        name: item.name,
+        normalizedKey: item.key,
+        brand: item.brand,
+        categoryId: item.categoryId,
+        createdAt: "2026-11-29T08:00:00.000Z",
+        updatedAt: "2026-11-29T08:00:00.000Z",
+      })),
+    );
+
+    await db.db.insert(schema.offers).values(
+      items.map((item, index) => ({
+        id: `lidl:fake:lidl-w49:n${index}`,
+        chainId: "lidl",
+        circularId: "fake:lidl-w49",
+        source: "fake",
+        externalId: `n${index}`,
+        title: item.name,
+        description: "1 stk.",
+        totalPrice: 50,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        circularPage: 1,
+        isNonFood: false,
+        productId: `prod:${item.key}`,
+        categoryId: item.categoryId,
+        brand: item.brand,
+        unitPriceMin: 50,
+        unitPriceMax: 50,
+        standardUnit: "stk",
+        minBuyQuantity: 1,
+        packSizeDisplay: "1 stk.",
+        rawQuantityJson: null,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:00:00.000Z",
+        lastSyncedAt: "2026-11-29T08:00:00.000Z",
+      })),
+    );
+
+    const service = new BackfillService({ db, clock: () => NOW });
+    const report = await service.run({ dryRun: true });
+
+    const reportedPairs = report.anomalies.potentialNearDuplicateProducts
+      .map((pair) => [pair.productA.name, pair.productB.name].sort().join(" <> "))
+      .sort();
+    expect(reportedPairs).toEqual([]);
+    expect(report.anomalies.potentialNearDuplicateProductsCount).toBe(0);
+  });
+
   it("re-normalizes Unit Price in non-food mode when a food-Circular Offer is promoted to nonfood-og-diverse via its Non-food Circular duplicate (#75)", async () => {
     const db = createDatabase(":memory:");
     closables.push(db);

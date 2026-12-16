@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import {
+  computeOfferNormalizedKey,
   DeterministicOfferClassifier,
   type OfferClassificationInput,
 } from "../../src/server/matching/offer-classifier.js";
@@ -163,5 +164,27 @@ describe("DeterministicOfferClassifier (#14)", () => {
       expect(second.matchedExistingProduct, `${firstTitle} vs ${secondTitle}`).toBe(true);
       expect(second.productId, `${firstTitle} vs ${secondTitle}`).toBe(first.productId);
     }
+  });
+});
+
+describe("computeOfferNormalizedKey keeps one-character tokens (#85)", () => {
+  const keyOf = (title: string) =>
+    computeOfferNormalizedKey(title, null).normalizedKey;
+
+  it.each([
+    ["Netto hakket oksekød 4-7%", "Netto hakket oksekød"],
+    ["Hakket oksekød 8-12%", "Hakket oksekød 10-12%"],
+    ["Vitamin C", "Vitamin D"],
+    ["Skrabeæg M/L", "Skrabeæg S/M"],
+  ])("gives %s and %s distinct keys", (a, b) => {
+    expect(keyOf(a)).not.toBe(keyOf(b));
+  });
+
+  it("keeps the whole fat-percentage range in the key", () => {
+    expect(keyOf("Hakket oksekød 8-12%")).toBe("hakket-oksekoed-8-12");
+  });
+
+  it("still drops one-character noise words", () => {
+    expect(keyOf("Flæsk i skiver")).toBe("flaesk-skiver");
   });
 });

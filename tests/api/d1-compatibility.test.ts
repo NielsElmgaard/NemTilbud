@@ -1284,7 +1284,9 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       circularId: "fake:rema-w49",
       source: "fake",
       externalId: `o-${idx + 1}`,
-      title: `Skiveost Variant ${idx + 1}`,
+      // The first nine Offers share one title, so the backfill merges eight of
+      // them away as duplicates of one Offer.
+      title: idx < 9 ? "Skiveost Variant" : `Skiveost Variant ${idx + 1}`,
       description: "500 g",
       totalPrice: 25,
       prePrice: null,
