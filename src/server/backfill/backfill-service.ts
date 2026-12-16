@@ -367,6 +367,27 @@ class ScopeKeyIndex {
   }
 }
 
+/**
+ * Merges are planned on projected rows, whose Non-food Circular listing already
+ * holds the planned value. The reconciler writes the winner only when its
+ * listing differs from the cluster's, so it must see the stored listing, or a
+ * merge that keeps the bounds never persists the listing (#77).
+ */
+function withStoredWinnerListing(
+  summaries: readonly OfferClusterSummary<OfferRow>[],
+  storedRows: readonly OfferRow[],
+): OfferClusterSummary<OfferRow>[] {
+  const storedById = new Map(storedRows.map((row) => [row.id, row]));
+  return summaries.map((summary) => ({
+    ...summary,
+    winner: {
+      ...summary.winner,
+      listedInNonFoodCircular:
+        storedById.get(summary.winner.id)?.listedInNonFoodCircular ?? false,
+    },
+  }));
+}
+
 function pickMajority<T extends string>(values: readonly T[], fallback: T): T {
   if (values.length === 0) {
     return fallback;
@@ -543,7 +564,10 @@ export class BackfillService {
         return {
           offerPlans,
           mutations,
-          duplicateMerges: this.planDuplicateOfferMerges(projectedRows),
+          duplicateMerges: withStoredWinnerListing(
+            this.planDuplicateOfferMerges(projectedRows),
+            inputs.allOfferRows,
+          ),
         };
       }
       for (const offerId of listedThroughDuplicates) {

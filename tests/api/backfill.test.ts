@@ -1501,4 +1501,128 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
     const secondReport = await service.run({ dryRun: true });
     expect(secondReport.summary.hasChanges).toBe(false);
   });
+
+  it.each([
+    {
+      bounds: "identical",
+      weeklyValidFrom: "2026-11-28T23:00:00.000Z",
+      nonFoodValidTo: "2026-12-05T22:59:59.000Z",
+    },
+    {
+      bounds: "widened",
+      weeklyValidFrom: "2026-11-25T23:00:00.000Z",
+      nonFoodValidTo: "2026-12-12T22:59:59.000Z",
+    },
+  ])(
+    "persists the Non-food Circular listing on the surviving Offer when apply merges a weekly and a Non-food Circular copy with $bounds bounds (#77)",
+    async ({ weeklyValidFrom, nonFoodValidTo }) => {
+      const db = createDatabase(":memory:");
+      closables.push(db);
+
+      const circularBase = {
+        chainId: "netto",
+        source: "fake",
+        validFrom: "2026-11-28T23:00:00.000Z",
+        validTo: "2026-12-05T22:59:59.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        offerCount: 1,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:00:00.000Z",
+        lastSyncedAt: "2026-11-29T08:00:00.000Z",
+      };
+      await db.db.insert(schema.circulars).values([
+        {
+          ...circularBase,
+          id: "fake:netto-weekly",
+          externalId: "netto-weekly",
+          label: "Uge 49",
+          validFrom: weeklyValidFrom,
+          isNonFood: false,
+        },
+        {
+          ...circularBase,
+          id: "fake:netto-nonfood",
+          externalId: "netto-nonfood",
+          label: "Non-food Uge 49",
+          validTo: nonFoodValidTo,
+          isNonFood: true,
+        },
+      ]);
+
+      await db.db.insert(schema.products).values({
+        id: "prod:luffer",
+        name: "Luffer",
+        normalizedKey: "luffer",
+        brand: null,
+        categoryId: "kolonial-og-konserves",
+        createdAt: "2026-11-29T08:00:00.000Z",
+        updatedAt: "2026-11-29T08:00:00.000Z",
+      });
+
+      const offerBase = {
+        chainId: "netto",
+        source: "fake",
+        title: "Luffer",
+        description: "Flere varianter",
+        totalPrice: 40,
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        validFrom: "2026-11-28T23:00:00.000Z",
+        publishedAt: "2026-11-25T10:00:00.000Z",
+        productId: "prod:luffer",
+        brand: null,
+        unitPriceMin: 40,
+        unitPriceMax: 40,
+        standardUnit: "stk",
+        minBuyQuantity: 1,
+        packSizeDisplay: null,
+        rawQuantityJson: null,
+        rawSnapshot: "{}",
+        firstSyncedAt: "2026-11-29T08:00:00.000Z",
+        lastSyncedAt: "2026-11-29T08:00:00.000Z",
+      };
+      await db.db.insert(schema.offers).values([
+        {
+          ...offerBase,
+          id: "netto:fake:netto-weekly:o1",
+          circularId: "fake:netto-weekly",
+          externalId: "o1",
+          validFrom: weeklyValidFrom,
+          validTo: "2026-12-05T22:59:59.000Z",
+          circularPage: 12,
+          isNonFood: false,
+          categoryId: "kolonial-og-konserves",
+        },
+        {
+          ...offerBase,
+          id: "netto:fake:netto-nonfood:o2",
+          circularId: "fake:netto-nonfood",
+          externalId: "o2",
+          validTo: nonFoodValidTo,
+          circularPage: 3,
+          isNonFood: true,
+          categoryId: "nonfood-og-diverse",
+        },
+      ]);
+
+      const service = new BackfillService({ db, clock: () => NOW });
+      const applyReport = await service.run({ dryRun: false });
+      expect(applyReport.summary.duplicateOffersMergedCount).toBe(1);
+
+      const surviving = await db.db.select().from(schema.offers);
+      expect(surviving).toHaveLength(1);
+      expect(surviving[0]).toMatchObject({
+        listedInNonFoodCircular: true,
+        categoryId: "nonfood-og-diverse",
+        validFrom: weeklyValidFrom,
+        validTo: nonFoodValidTo,
+      });
+
+      const secondReport = await service.run({ dryRun: true });
+      expect(secondReport.summary.offersUpdatedCount).toBe(0);
+      expect(secondReport.summary.duplicateOffersMergedCount).toBe(0);
+      expect(secondReport.summary.hasChanges).toBe(false);
+    },
+  );
 });
