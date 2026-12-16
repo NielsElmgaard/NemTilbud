@@ -45,6 +45,18 @@ export interface MemberPricingColumns {
   memberPriceUnparsed: boolean;
 }
 
+/** Copies only the {@link MemberPricingColumns} out of a wider Offer row. */
+export function pickMemberPricingColumns(
+  row: MemberPricingColumns,
+): MemberPricingColumns {
+  return {
+    nonMemberPrice: row.nonMemberPrice,
+    memberRequirementLabel: row.memberRequirementLabel,
+    memberMinBasketSpend: row.memberMinBasketSpend,
+    memberPriceUnparsed: row.memberPriceUnparsed,
+  };
+}
+
 /**
  * Recognizes one kind of Member Requirement (a chain app, coupon or
  * membership): decides whether a description carries it and extracts

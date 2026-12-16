@@ -37,6 +37,7 @@ import {
 } from "../matching/offer-classifier.js";
 import {
   type MemberPricingColumns,
+  pickMemberPricingColumns,
   toMemberPricingColumns,
 } from "../normalization/member-pricing.js";
 import { normalizeOfferPricing } from "../normalization/offer-pricing.js";
@@ -728,10 +729,7 @@ export class BackfillService {
         // Stored values until reconcileClustersAndUnitPrices re-derives them.
         pricing: {
           totalPrice: offer.totalPrice,
-          nonMemberPrice: offer.nonMemberPrice,
-          memberRequirementLabel: offer.memberRequirementLabel,
-          memberMinBasketSpend: offer.memberMinBasketSpend,
-          memberPriceUnparsed: offer.memberPriceUnparsed,
+          ...pickMemberPricingColumns(offer),
         },
         unitPrice: {
           unitPriceMin: null,
@@ -1150,16 +1148,12 @@ export class BackfillService {
     let productReassignmentsCount = 0;
     const offerUpdates: Array<{
       offerId: string;
-      set: {
+      set: MemberPricingColumns & {
         productId: string;
         categoryId: string;
         isNonFood: boolean;
         brand: string | null;
         totalPrice: number;
-        nonMemberPrice: number | null;
-        memberRequirementLabel: string | null;
-        memberMinBasketSpend: number | null;
-        memberPriceUnparsed: boolean;
         unitPriceMin: number | null;
         unitPriceMax: number | null;
         standardUnit: StandardUnit | null;

@@ -110,6 +110,8 @@ function makeOffer(
     standardUnit: "kg",
     minBuyQuantity: 1,
     packSizeDisplay: "200 g",
+    nonMemberPrice: null,
+    memberRequirement: null,
     priceVerdict: null,
     ...overrides,
   };

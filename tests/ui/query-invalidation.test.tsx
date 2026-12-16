@@ -105,6 +105,8 @@ function makeOffer(
     standardUnit: "kg",
     minBuyQuantity: 1,
     packSizeDisplay: "200 g",
+    nonMemberPrice: null,
+    memberRequirement: null,
     nextWeekWarning: null,
     ...overrides,
   };
@@ -674,6 +676,8 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
           standardUnit: "kg",
           minBuyQuantity: 1,
           packSizeDisplay: "200 g",
+          nonMemberPrice: null,
+          memberRequirement: null,
         },
         isSeen: false,
         seenAt: null,

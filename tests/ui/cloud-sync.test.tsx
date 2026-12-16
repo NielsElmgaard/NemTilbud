@@ -53,6 +53,8 @@ const initialOffer: OfferDto = {
   standardUnit: "l",
   minBuyQuantity: 1,
   packSizeDisplay: "1 l",
+  nonMemberPrice: null,
+  memberRequirement: null,
 };
 
 const syncedOffer: OfferDto = {
@@ -156,6 +158,8 @@ const lurpakMatch: WatchMatchDto = {
     standardUnit: syncedOffer.standardUnit,
     minBuyQuantity: syncedOffer.minBuyQuantity,
     packSizeDisplay: syncedOffer.packSizeDisplay,
+    nonMemberPrice: null,
+    memberRequirement: null,
   },
   isSeen: false,
   seenAt: null,

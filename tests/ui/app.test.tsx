@@ -45,6 +45,8 @@ const sampleOffers: OfferDto[] = [
     standardUnit: "kg",
     minBuyQuantity: 1,
     packSizeDisplay: "0,5 kg",
+    nonMemberPrice: null,
+    memberRequirement: null,
   },
 ];
 

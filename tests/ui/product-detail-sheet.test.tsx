@@ -104,6 +104,8 @@ function makeOffer(overrides: Partial<OfferDto> & Pick<OfferDto, "id" | "title">
     standardUnit: "kg",
     minBuyQuantity: 1,
     packSizeDisplay: "250 g",
+    nonMemberPrice: null,
+    memberRequirement: null,
     ...overrides,
   };
 }

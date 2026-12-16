@@ -6,8 +6,8 @@ import {
   formatValidityWindow,
   formatWatchCondition,
 } from "../format.js";
-import { OfferAddButton } from "./OfferAddButton.js";
 import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
+import { OfferAddButton } from "./OfferAddButton.js";
 
 export interface WatchMatchesViewProps {
   matches: WatchMatchDto[];

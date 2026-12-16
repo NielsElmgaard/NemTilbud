@@ -142,7 +142,14 @@ export interface MemberRequirementDto {
   memberPriceUnparsed: boolean;
 }
 
-export interface OfferDto {
+/** Member pricing fields shared by every DTO that renders an Offer (ADR-0009). */
+export interface MemberPricingFields {
+  /** Non-member promotional price when the Offer is dual-priced. */
+  nonMemberPrice: number | null;
+  memberRequirement: MemberRequirementDto | null;
+}
+
+export interface OfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
   chainName: string;
@@ -171,9 +178,6 @@ export interface OfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
-  /** Non-member promotional price when the Offer is dual-priced. */
-  nonMemberPrice?: number | null;
-  memberRequirement?: MemberRequirementDto | null;
   mergedOfferIds?: string[];
   priceVerdict?: PriceVerdictDto | null;
   nextWeekWarning?: NextWeekWarningDto | null;
@@ -334,7 +338,7 @@ export type ShoppingListEntryKind = "offer" | "free_text";
 
 export type ClearShoppingListScope = "checked" | "all";
 
-export interface ShoppingListEntryOfferDto {
+export interface ShoppingListEntryOfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
   chainName: string;
@@ -353,9 +357,6 @@ export interface ShoppingListEntryOfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
-  /** Non-member promotional price when the Offer is dual-priced. */
-  nonMemberPrice?: number | null;
-  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface ShoppingListEntryDto {
@@ -474,7 +475,7 @@ export interface DeleteWatchResponse {
   id: number;
 }
 
-export interface WatchMatchOfferDto {
+export interface WatchMatchOfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
   chainName: string;
@@ -498,9 +499,6 @@ export interface WatchMatchOfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
-  /** Non-member promotional price when the Offer is dual-priced. */
-  nonMemberPrice?: number | null;
-  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface WatchMatchDto {
@@ -554,7 +552,7 @@ export interface TripPlanChainRefDto {
   chainColor: string;
 }
 
-export interface TripPlanAssignedOfferDto {
+export interface TripPlanAssignedOfferDto extends MemberPricingFields {
   offerId: string;
   chainId: string;
   chainName: string;
@@ -568,9 +566,6 @@ export interface TripPlanAssignedOfferDto {
   packSizeDisplay: string | null;
   validFrom: string;
   validTo: string;
-  /** Non-member promotional price when the Offer is dual-priced. */
-  nonMemberPrice?: number | null;
-  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface TripPlanAssignedEntryDto {

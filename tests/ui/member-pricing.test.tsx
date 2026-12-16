@@ -107,6 +107,8 @@ function makeOffer(overrides: Partial<OfferDto> & Pick<OfferDto, "id" | "title">
     standardUnit: "kg",
     minBuyQuantity: 1,
     packSizeDisplay: "250 g",
+    nonMemberPrice: null,
+    memberRequirement: null,
     ...overrides,
   };
 }
@@ -600,7 +602,7 @@ describe("Ticket #72 Member Requirement on Shopping List, Trip Plan and Watch Ma
     ).toBeNull();
   });
 
-  it("marks Trip Plan checklist items that carry a Member Requirement", async () => {
+  it("marks Trip Plan checklist entries that carry a Member Requirement", async () => {
     const user = userEvent.setup();
     render(<App fetchImpl={createRowsStubFetch()} />);
 

@@ -1,5 +1,6 @@
 import { offers } from "../db/schema.js";
-import type { MemberRequirementDto } from "../../shared/types.js";
+import type { MemberPricingFields } from "../../shared/types.js";
+import type { MemberPricingColumns } from "../normalization/member-pricing.js";
 
 /**
  * Drizzle column selection for an Offer's Member Requirement metadata. Spread
@@ -12,17 +13,7 @@ export const memberPricingSelection = {
   memberPriceUnparsed: offers.memberPriceUnparsed,
 };
 
-export interface MemberPricingRow {
-  nonMemberPrice: number | null;
-  memberRequirementLabel: string | null;
-  memberMinBasketSpend: number | null;
-  memberPriceUnparsed: boolean;
-}
-
-export function toMemberPricingDto(row: MemberPricingRow): {
-  nonMemberPrice: number | null;
-  memberRequirement: MemberRequirementDto | null;
-} {
+export function toMemberPricingDto(row: MemberPricingColumns): MemberPricingFields {
   return {
     nonMemberPrice: row.nonMemberPrice,
     memberRequirement: row.memberRequirementLabel

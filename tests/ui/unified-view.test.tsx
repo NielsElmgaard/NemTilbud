@@ -124,6 +124,8 @@ function makeOffer(overrides: Partial<OfferDto> & Pick<OfferDto, "id" | "chainId
     standardUnit: null,
     minBuyQuantity: 1,
     packSizeDisplay: null,
+    nonMemberPrice: null,
+    memberRequirement: null,
     ...overrides,
   };
 }

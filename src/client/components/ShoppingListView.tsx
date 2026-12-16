@@ -5,9 +5,9 @@ import type {
   ShoppingListSummaryDto,
 } from "../../shared/types.js";
 import { formatDanishPrice, formatUnitPrice } from "../format.js";
+import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import { OverflowMenu } from "./OverflowMenu.js";
-import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 
 export interface ShoppingListViewProps {
   entries: ShoppingListEntryDto[];

@@ -238,7 +238,7 @@ describe("Ticket #72 Member Requirement downstream (HTTP API + SQLite seam)", ()
     }
   });
 
-  it("Trip Plan optimization uses the primary price and marks assigned items with the Member Requirement", async () => {
+  it("Trip Plan optimization uses the primary price and marks assigned entries with the Member Requirement", async () => {
     const { db, app, byExtId } = await setUp();
     try {
       const rema = byExtId.get("rema-agurk")!;

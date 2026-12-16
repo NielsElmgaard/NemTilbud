@@ -11,8 +11,8 @@ import {
   getChainBadgeStyle,
 } from "../format.js";
 import { useIsDesktopFilters } from "./FilterToolbar.js";
-import { SheetModal } from "./SheetModal.js";
 import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
+import { SheetModal } from "./SheetModal.js";
 
 export const TRIP_PLAN_PRIORITY_LABELS: Record<TripPlanPriorityMode, string> = {
   max_coverage_then_lowest_total:

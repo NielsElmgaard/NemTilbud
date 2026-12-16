@@ -1,5 +1,5 @@
 import type {
-  MemberRequirementDto,
+  MemberPricingFields,
   OptimizeTripPlanResponse,
   StandardUnit,
   TripPlanAssignedEntryDto,
@@ -26,7 +26,7 @@ export interface OptimizerChainInfo {
   sortOrder: number;
 }
 
-export interface OptimizerCandidateOffer {
+export interface OptimizerCandidateOffer extends MemberPricingFields {
   offerId: string;
   chainId: string;
   chainName: string;
@@ -41,8 +41,6 @@ export interface OptimizerCandidateOffer {
   packSizeDisplay: string | null;
   validFrom: string;
   validTo: string;
-  nonMemberPrice?: number | null;
-  memberRequirement?: MemberRequirementDto | null;
 }
 
 export interface OptimizerOfferEntry {
@@ -182,8 +180,8 @@ function toAssignedOfferDto(
     packSizeDisplay: offer.packSizeDisplay,
     validFrom: offer.validFrom,
     validTo: offer.validTo,
-    nonMemberPrice: offer.nonMemberPrice ?? null,
-    memberRequirement: offer.memberRequirement ?? null,
+    nonMemberPrice: offer.nonMemberPrice,
+    memberRequirement: offer.memberRequirement,
   };
 }
 

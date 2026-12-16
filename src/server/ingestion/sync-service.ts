@@ -35,7 +35,10 @@ import {
   type ExistingProductCandidate,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
-import { toMemberPricingColumns } from "../normalization/member-pricing.js";
+import {
+  pickMemberPricingColumns,
+  toMemberPricingColumns,
+} from "../normalization/member-pricing.js";
 import { normalizeOfferPricing } from "../normalization/offer-pricing.js";
 import { SettingsService } from "../settings/settings-service.js";
 import { WatchEvaluator } from "../watches/watch-evaluator.js";
@@ -210,10 +213,7 @@ function buildOfferUpdateSet(
     standardUnit: source.standardUnit,
     minBuyQuantity: source.minBuyQuantity,
     packSizeDisplay: source.packSizeDisplay,
-    nonMemberPrice: source.nonMemberPrice,
-    memberRequirementLabel: source.memberRequirementLabel,
-    memberMinBasketSpend: source.memberMinBasketSpend,
-    memberPriceUnparsed: source.memberPriceUnparsed,
+    ...pickMemberPricingColumns(source),
     rawQuantityJson: source.rawQuantityJson,
     rawSnapshot: source.rawSnapshot,
     lastSyncedAt,
