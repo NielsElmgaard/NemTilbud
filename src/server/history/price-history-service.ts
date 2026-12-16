@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
+import { deduplicateSameChainOffers } from "../../shared/offer-deduplication.js";
 import type {
   PriceVerdictDto,
   PriceVerdictStatus,
@@ -195,13 +196,21 @@ export class PriceHistoryService {
       const historicalRows = await queryInChunks(productIds, (chunk) =>
         this.db.db
           .select({
+            id: offers.id,
             chainId: offers.chainId,
             circularId: offers.circularId,
             externalId: offers.externalId,
             productId: offers.productId,
+            totalPrice: offers.totalPrice,
             unitPriceMin: offers.unitPriceMin,
             unitPriceMax: offers.unitPriceMax,
             standardUnit: offers.standardUnit,
+            packSizeDisplay: offers.packSizeDisplay,
+            minBuyQuantity: offers.minBuyQuantity,
+            validFrom: offers.validFrom,
+            validTo: offers.validTo,
+            imageUrl: offers.imageUrl,
+            description: offers.description,
           })
           .from(offers)
           .where(
@@ -217,6 +226,10 @@ export class PriceHistoryService {
       );
 
       const seenOfferKeys = new Set<string>();
+      const validHistoricalRows: Array<
+        (typeof historicalRows)[number] & { unitPrice: number }
+      > = [];
+
       for (const row of historicalRows) {
         if (!row.productId || !row.standardUnit) {
           continue;
@@ -235,12 +248,18 @@ export class PriceHistoryService {
           continue;
         }
 
-        const bucketKey = `${row.productId}::${row.standardUnit}`;
+        validHistoricalRows.push({ ...row, unitPrice });
+      }
+
+      for (const { representative } of deduplicateSameChainOffers(
+        validHistoricalRows,
+      )) {
+        const bucketKey = `${representative.productId}::${representative.standardUnit}`;
         const list = historyByProductAndUnit.get(bucketKey);
         if (list) {
-          list.push(unitPrice);
+          list.push(representative.unitPrice);
         } else {
-          historyByProductAndUnit.set(bucketKey, [unitPrice]);
+          historyByProductAndUnit.set(bucketKey, [representative.unitPrice]);
         }
       }
     }
@@ -311,7 +330,14 @@ export class PriceHistoryService {
       .all();
 
     const seenOfferKeys = new Set<string>();
-    const allPoints: ProductPriceHistoryPointDto[] = [];
+    const validCandidates: Array<
+      (typeof rows)[number]["offer"] & {
+        chain: (typeof rows)[number]["chain"];
+        circular: (typeof rows)[number]["circular"];
+        unitPrice: number;
+        resolvedUnit: StandardUnit;
+      }
+    > = [];
 
     for (const row of rows) {
       const dedupKey = `${row.offer.chainId}:${row.offer.circularId}:${row.offer.externalId}`;
@@ -329,30 +355,52 @@ export class PriceHistoryService {
         continue;
       }
 
-      const withinRolling12Months = row.offer.validTo >= windowStartIso;
-
-      allPoints.push({
-        offerId: row.offer.id,
-        chainId: row.chain.id,
-        chainName: row.chain.name,
-        chainColor: row.chain.color,
-        circularId: row.circular.id,
-        circularLabel: row.circular.label,
-        title: row.offer.title,
-        totalPrice: row.offer.totalPrice,
+      validCandidates.push({
+        ...row.offer,
+        chain: row.chain,
+        circular: row.circular,
         unitPrice,
-        unitPriceMin: row.offer.unitPriceMin,
-        unitPriceMax: row.offer.unitPriceMax,
-        standardUnit,
-        packSizeDisplay: row.offer.packSizeDisplay,
-        minBuyQuantity: row.offer.minBuyQuantity,
-        validFrom: row.offer.validFrom,
-        validTo: row.offer.validTo,
-        isUpcoming: row.offer.validFrom > windowEndIso,
-        isExpired: row.offer.validTo < windowEndIso,
-        withinRolling12Months,
+        resolvedUnit: standardUnit,
       });
     }
+
+    const deduplicatedPoints = deduplicateSameChainOffers(validCandidates)
+      .map((cluster) => cluster.representative)
+      .sort((a, b) => {
+        const validDiff = a.validFrom.localeCompare(b.validFrom);
+        if (validDiff !== 0) {
+          return validDiff;
+        }
+        const chainDiff = a.chain.name.localeCompare(b.chain.name);
+        if (chainDiff !== 0) {
+          return chainDiff;
+        }
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+
+    const allPoints: ProductPriceHistoryPointDto[] = deduplicatedPoints.map(
+      (offer) => ({
+        offerId: offer.id,
+        chainId: offer.chain.id,
+        chainName: offer.chain.name,
+        chainColor: offer.chain.color,
+        circularId: offer.circular.id,
+        circularLabel: offer.circular.label,
+        title: offer.title,
+        totalPrice: offer.totalPrice,
+        unitPrice: offer.unitPrice,
+        unitPriceMin: offer.unitPriceMin!,
+        unitPriceMax: offer.unitPriceMax,
+        standardUnit: offer.resolvedUnit,
+        packSizeDisplay: offer.packSizeDisplay,
+        minBuyQuantity: offer.minBuyQuantity,
+        validFrom: offer.validFrom,
+        validTo: offer.validTo,
+        isUpcoming: offer.validFrom > windowEndIso,
+        isExpired: offer.validTo < windowEndIso,
+        withinRolling12Months: offer.validTo >= windowStartIso,
+      }),
+    );
 
     // Determine primary StandardUnit among rolling 12-month points (fallback to all points)
     const rollingPoints = allPoints.filter((p) => p.withinRolling12Months);

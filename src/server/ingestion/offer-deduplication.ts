@@ -1,6 +1,7 @@
 import type { StandardUnit } from "../../shared/types.js";
 import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
-import type { ExternalCircular } from "./circular-data-source.js";
+import { normalizeUnitPrice } from "../normalization/unit-price.js";
+import type { ExternalCircular, ExternalQuantity } from "./circular-data-source.js";
 
 export interface OfferClusterCandidate {
   id: string;
@@ -144,6 +145,17 @@ export function pushToBucket<K, V>(map: Map<K, V[]>, key: K, item: V): void {
   }
 }
 
+function parseRawQuantity(rawQuantityJson: string | null): ExternalQuantity | null {
+  if (!rawQuantityJson) {
+    return null;
+  }
+  try {
+    return JSON.parse(rawQuantityJson) as ExternalQuantity;
+  } catch {
+    return null;
+  }
+}
+
 /** Builds the canonical deduplication key for an Offer within a Chain. */
 export function buildOfferDeduplicationKey(
   offer: OfferClusterCandidate,
@@ -152,11 +164,40 @@ export function buildOfferDeduplicationKey(
     ? `product:${offer.productId}`
     : `title:${normalizeAliasTitle(offer.title)}`;
   const totalPriceOre = Math.round(offer.totalPrice * 100);
+
+  let standardUnit = offer.standardUnit;
+  let unitPriceMin = offer.unitPriceMin;
+  let packSizeDisplay = offer.packSizeDisplay;
+  let minBuyQuantity = offer.minBuyQuantity || 1;
+
+  // Non-food Offers suppress text weight/volume unit-price parsing; recover
+  // the normalized pack signature so food + non-food copies still match.
+  if (
+    offer.isNonFood &&
+    (standardUnit === null || standardUnit === "stk")
+  ) {
+    const recovered = normalizeUnitPrice({
+      title: offer.title,
+      description: offer.description,
+      totalPrice: offer.totalPrice,
+      rawQuantity: parseRawQuantity(offer.rawQuantityJson),
+      isNonFood: false,
+    });
+    if (recovered.standardUnit && recovered.unitPriceMin !== null) {
+      standardUnit = recovered.standardUnit;
+      unitPriceMin = recovered.unitPriceMin;
+      packSizeDisplay = recovered.packSizeDisplay;
+      minBuyQuantity = recovered.minBuyQuantity || minBuyQuantity;
+    } else if (recovered.packSizeDisplay && !packSizeDisplay) {
+      packSizeDisplay = recovered.packSizeDisplay;
+      minBuyQuantity = recovered.minBuyQuantity || minBuyQuantity;
+    }
+  }
+
   const packSizePart =
-    offer.standardUnit && offer.unitPriceMin !== null
-      ? `unit:${offer.standardUnit}:${Math.round(offer.unitPriceMin * 100)}`
-      : `display:${offer.packSizeDisplay ? normalizeAliasTitle(offer.packSizeDisplay) : ""}`;
-  const minBuyQuantity = offer.minBuyQuantity || 1;
+    standardUnit && unitPriceMin !== null
+      ? `unit:${standardUnit}:${Math.round(unitPriceMin * 100)}`
+      : `display:${packSizeDisplay ? normalizeAliasTitle(packSizeDisplay) : ""}`;
   return `${productPart}|${totalPriceOre}|${packSizePart}|${minBuyQuantity}`;
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type {
   CategoryDto,
   OfferDto,
@@ -10,6 +10,7 @@ import {
   formatUnitPrice,
   formatValidityWindow,
   getChainBadgeStyle,
+  getOfferShoppingListQuantity,
 } from "../format.js";
 import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
@@ -226,6 +227,9 @@ export function ProductDetailSheet({
 }: ProductDetailSheetProps) {
   const [subView, setSubView] = useState<"details" | "correction">("details");
   const [activeTab, setActiveTab] = useState<"offers" | "history">("offers");
+  const [focusedOfferId, setFocusedOfferId] = useState<string>(
+    group.bestOffer.id,
+  );
   const safeIdSuffix = group.productId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const offersTabId = `detail-tab-offers-${safeIdSuffix}`;
   const historyTabId = `detail-tab-history-${safeIdSuffix}`;
@@ -233,10 +237,19 @@ export function ProductDetailSheet({
   const historyPanelId = `detail-panel-history-${safeIdSuffix}`;
 
   const resolvedFetcher = fetcher ?? defaultFetch;
-  const { bestOffer, alternativeOffers } = group;
-  const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
-  const nextWeekWarning =
-    group.nextWeekWarning ?? bestOffer.nextWeekWarning ?? null;
+  const allOffers = useMemo(
+    () => [group.bestOffer, ...group.alternativeOffers],
+    [group.bestOffer, group.alternativeOffers],
+  );
+  const focusedOffer =
+    allOffers.find((offer) => offer.id === focusedOfferId) ?? group.bestOffer;
+  const isFocusedBestOffer = focusedOffer.id === group.bestOffer.id;
+  const priceVerdict = isFocusedBestOffer
+    ? (focusedOffer.priceVerdict ?? group.priceVerdict ?? null)
+    : (focusedOffer.priceVerdict ?? null);
+  const nextWeekWarning = isFocusedBestOffer
+    ? (focusedOffer.nextWeekWarning ?? group.nextWeekWarning ?? null)
+    : (focusedOffer.nextWeekWarning ?? null);
   const hasCanonicalProduct =
     Boolean(group.productId) && !group.productId.startsWith("offer:");
   const resolvedTab = hasCanonicalProduct ? activeTab : "offers";
@@ -255,16 +268,19 @@ export function ProductDetailSheet({
   const hasOverflowActions = canOpenCorrectionEditor || canStartMerge;
 
   const formattedUnitPrice = formatUnitPrice(
-    bestOffer.unitPriceMin,
-    bestOffer.unitPriceMax,
-    bestOffer.standardUnit,
+    focusedOffer.unitPriceMin,
+    focusedOffer.unitPriceMax,
+    focusedOffer.standardUnit,
   );
   const showRawTitle =
-    bestOffer.title.trim().toLowerCase() !==
+    focusedOffer.title.trim().toLowerCase() !==
     group.productName.trim().toLowerCase();
 
-  const bestOfferQty = shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
-  const isAddingBestOffer = addingOfferId === bestOffer.id;
+  const focusedOfferQty = getOfferShoppingListQuantity(
+    focusedOffer,
+    shoppingListQuantitiesByOfferId,
+  );
+  const isAddingFocusedOffer = addingOfferId === focusedOffer.id;
 
   const handleOpenCorrection = useCallback(() => {
     onOpenCorrectionControls?.();
@@ -293,10 +309,10 @@ export function ProductDetailSheet({
   const subtitleContent = (
     <span className="detail-sheet-subtitle-row">
       <span className="category-pill">{group.categoryName}</span>
-      {bestOffer.isNonFood ? (
+      {focusedOffer.isNonFood ? (
         <span className="nonfood-badge">Nonfood</span>
       ) : null}
-      {bestOffer.isUpcoming ? (
+      {focusedOffer.isUpcoming ? (
         <span className="upcoming-badge">Kommende</span>
       ) : null}
     </span>
@@ -347,6 +363,7 @@ export function ProductDetailSheet({
         <div className="detail-sheet-correction-view">
           <OfferCorrectionControls
             group={group}
+            initialOfferId={focusedOffer.id}
             categories={resolvedCategories}
             availableTargetProducts={targetProducts}
             isSubmitting={isCorrectionSubmitting}
@@ -403,24 +420,24 @@ export function ProductDetailSheet({
               aria-labelledby={hasCanonicalProduct ? offersTabId : undefined}
               className="detail-sheet-content"
             >
-          {bestOffer.imageUrl ? (
+          {focusedOffer.imageUrl ? (
             <div className="detail-sheet-image-wrap">
               <img
                 className="detail-sheet-image"
-                src={bestOffer.imageUrl}
-                alt={bestOffer.title}
+                src={focusedOffer.imageUrl}
+                alt={focusedOffer.title}
               />
             </div>
           ) : null}
 
-          {showRawTitle || bestOffer.description ? (
+          {showRawTitle || focusedOffer.description ? (
             <div className="detail-sheet-copy">
               {showRawTitle ? (
-                <p className="detail-sheet-raw-title">{bestOffer.title}</p>
+                <p className="detail-sheet-raw-title">{focusedOffer.title}</p>
               ) : null}
-              {bestOffer.description ? (
+              {focusedOffer.description ? (
                 <p className="detail-sheet-description">
-                  {bestOffer.description}
+                  {focusedOffer.description}
                 </p>
               ) : null}
             </div>
@@ -431,27 +448,27 @@ export function ProductDetailSheet({
               <div className="detail-sheet-badges">
                 <span
                   className="chain-badge"
-                  style={getChainBadgeStyle(bestOffer.chainColor)}
+                  style={getChainBadgeStyle(focusedOffer.chainColor)}
                 >
-                  {bestOffer.chainName}
+                  {focusedOffer.chainName}
                 </span>
-                {bestOffer.packSizeDisplay ? (
-                  <span className="pack-size">{bestOffer.packSizeDisplay}</span>
+                {focusedOffer.packSizeDisplay ? (
+                  <span className="pack-size">{focusedOffer.packSizeDisplay}</span>
                 ) : null}
-                {bestOffer.minBuyQuantity > 1 ? (
+                {focusedOffer.minBuyQuantity > 1 ? (
                   <span className="multibuy-badge">
-                    Min. {bestOffer.minBuyQuantity} stk.
+                    Min. {focusedOffer.minBuyQuantity} stk.
                   </span>
                 ) : null}
               </div>
               <span className="offer-validity">
-                {formatValidityWindow(bestOffer.validFrom, bestOffer.validTo)}
+                {formatValidityWindow(focusedOffer.validFrom, focusedOffer.validTo)}
               </span>
             </div>
 
             <div className="detail-sheet-pricing">
               <span className="detail-sheet-price">
-                {formatDanishPrice(bestOffer.totalPrice)}
+                {formatDanishPrice(focusedOffer.totalPrice)}
               </span>
               {formattedUnitPrice ? (
                 <span className="unit-price-pill">{formattedUnitPrice}</span>
@@ -465,15 +482,15 @@ export function ProductDetailSheet({
                 <button
                   type="button"
                   className={`add-to-list-button${
-                    bestOfferQty > 0 ? " is-on-list" : ""
+                    focusedOfferQty > 0 ? " is-on-list" : ""
                   }`}
-                  disabled={isAddingBestOffer}
-                  onClick={() => void onAddOfferToShoppingList(bestOffer)}
+                  disabled={isAddingFocusedOffer}
+                  onClick={() => void onAddOfferToShoppingList(focusedOffer)}
                 >
-                  {isAddingBestOffer
+                  {isAddingFocusedOffer
                     ? "Tilføjer..."
-                    : bestOfferQty > 0
-                      ? `På indkøbslisten (${bestOfferQty}) · +1`
+                    : focusedOfferQty > 0
+                      ? `På indkøbslisten (${focusedOfferQty}) · +1`
                       : "Tilføj til indkøbsliste"}
                 </button>
               ) : null}
@@ -484,72 +501,94 @@ export function ProductDetailSheet({
             <NextWeekWarningBadge warning={nextWeekWarning} defaultExpanded />
           ) : null}
 
-          {alternativeOffers.length > 0 ? (
+          {allOffers.length > 1 ? (
             <section className="detail-sheet-alternatives">
               <h3 className="detail-sheet-section-title">
-                Andre tilbud ({alternativeOffers.length})
+                Alle tilbud ({allOffers.length})
               </h3>
               <ul className="alternatives-list">
-                {alternativeOffers.map((alt) => {
-                  const altUnitPrice = formatUnitPrice(
-                    alt.unitPriceMin,
-                    alt.unitPriceMax,
-                    alt.standardUnit,
+                {allOffers.map((offer) => {
+                  const offerUnitPrice = formatUnitPrice(
+                    offer.unitPriceMin,
+                    offer.unitPriceMax,
+                    offer.standardUnit,
                   );
-                  const altExistingQty =
-                    shoppingListQuantitiesByOfferId?.get(alt.id) ?? 0;
-                  const altIsAdding = addingOfferId === alt.id;
+                  const existingQty = getOfferShoppingListQuantity(
+                    offer,
+                    shoppingListQuantitiesByOfferId,
+                  );
+                  const isAdding = addingOfferId === offer.id;
+                  const isFocused = offer.id === focusedOffer.id;
+                  const isCheapest = offer.id === group.bestOffer.id;
                   return (
-                    <li key={alt.id} className="alternative-item">
-                      <div className="alternative-top">
-                        <span
-                          className="chain-badge chain-badge-sm"
-                          style={getChainBadgeStyle(alt.chainColor)}
-                        >
-                          {alt.chainName}
-                        </span>
-                        <span className="alternative-price">
-                          {formatDanishPrice(alt.totalPrice)}
-                        </span>
-                      </div>
-                      <div className="alternative-details">
-                        {altUnitPrice ? (
-                          <span className="alternative-unit-price">
-                            {altUnitPrice}
+                    <li
+                      key={offer.id}
+                      className={`alternative-item${isFocused ? " is-focused" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="alternative-inspect-button"
+                        aria-pressed={isFocused}
+                        onClick={() => setFocusedOfferId(offer.id)}
+                      >
+                        <div className="alternative-top">
+                          <div className="alternative-chain-group">
+                            <span
+                              className="chain-badge chain-badge-sm"
+                              style={getChainBadgeStyle(offer.chainColor)}
+                            >
+                              {offer.chainName}
+                            </span>
+                            {isCheapest ? (
+                              <span className="offer-best-badge">Billigst</span>
+                            ) : null}
+                          </div>
+                          <span className="alternative-price">
+                            {formatDanishPrice(offer.totalPrice)}
                           </span>
-                        ) : null}
-                        {alt.packSizeDisplay ? (
-                          <span className="alternative-pack">
-                            {alt.packSizeDisplay}
-                          </span>
-                        ) : null}
-                        {alt.minBuyQuantity > 1 ? (
-                          <span className="multibuy-badge multibuy-badge-sm">
-                            Min. {alt.minBuyQuantity} stk.
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="alternative-footer">
-                        <span className="alternative-validity">
-                          {formatValidityWindow(alt.validFrom, alt.validTo)}
-                        </span>
-                        {onAddOfferToShoppingList ? (
+                        </div>
+                        <div className="alternative-details">
+                          {offerUnitPrice ? (
+                            <span className="alternative-unit-price">
+                              {offerUnitPrice}
+                            </span>
+                          ) : null}
+                          {offer.packSizeDisplay ? (
+                            <span className="alternative-pack">
+                              {offer.packSizeDisplay}
+                            </span>
+                          ) : null}
+                          {offer.minBuyQuantity > 1 ? (
+                            <span className="multibuy-badge multibuy-badge-sm">
+                              Min. {offer.minBuyQuantity} stk.
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="alternative-validity">
+                          {formatValidityWindow(offer.validFrom, offer.validTo)}
+                        </div>
+                      </button>
+                      {onAddOfferToShoppingList ? (
+                        <div className="alternative-row-actions">
                           <button
                             type="button"
                             className={`add-to-list-button add-to-list-button-sm${
-                              altExistingQty > 0 ? " is-on-list" : ""
+                              existingQty > 0 ? " is-on-list" : ""
                             }`}
-                            disabled={altIsAdding}
-                            onClick={() => void onAddOfferToShoppingList(alt)}
+                            disabled={isAdding}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void onAddOfferToShoppingList(offer);
+                            }}
                           >
-                            {altIsAdding
+                            {isAdding
                               ? "Tilføjer..."
-                              : altExistingQty > 0
-                                ? `På liste (${altExistingQty}) · +1`
-                                : "Tilføj til indkøbsliste"}
+                              : existingQty > 0
+                                ? `På liste (${existingQty}) · +1`
+                                : "Tilføj"}
                           </button>
-                        ) : null}
-                      </div>
+                        </div>
+                      ) : null}
                     </li>
                   );
                 })}

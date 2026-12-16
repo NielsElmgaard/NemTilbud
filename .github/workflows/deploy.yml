@@ -12,6 +12,7 @@ on:
       - "skills-lock.json"
       - ".github/workflows/ci.yml"
       - ".github/workflows/sync.yml"
+      - ".github/workflows/backfill-d1.yml"
   workflow_dispatch:
 
 concurrency:

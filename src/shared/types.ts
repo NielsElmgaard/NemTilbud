@@ -158,6 +158,7 @@ export interface OfferDto {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  mergedOfferIds?: string[];
   priceVerdict?: PriceVerdictDto | null;
   nextWeekWarning?: NextWeekWarningDto | null;
 }

@@ -9,8 +9,14 @@ import type {
   SyncStatusResponse,
   SyncTrigger,
 } from "../../shared/types.js";
-import { AliasRuleOfferClassifier } from "../alias-rules/alias-rule-offer-classifier.js";
-import { AliasRulesService } from "../alias-rules/alias-rules-service.js";
+import {
+  AliasRuleOfferClassifier,
+  hasCategoryReassignmentRule,
+} from "../alias-rules/alias-rule-offer-classifier.js";
+import {
+  AliasRulesService,
+  type PersistedAliasRuleRecord,
+} from "../alias-rules/alias-rules-service.js";
 import {
   type AppDatabase,
   batchInChunks,
@@ -31,6 +37,7 @@ import {
 } from "../db/schema.js";
 import {
   DeterministicOfferClassifier,
+  NONFOOD_CATEGORY_ID,
   isNonFoodCategory,
   shouldRepairNonFoodCategory,
   type ExistingProductCandidate,
@@ -149,7 +156,9 @@ interface CanonicalOfferCluster {
 
 interface ChainSyncContext {
   classifier: OfferClassifier;
+  persistedAliasRules: readonly PersistedAliasRuleRecord[];
   allCategories: ReadonlyArray<{ id: string; name: string }>;
+  validCategoryIds: ReadonlySet<string>;
   existingProducts: ExistingProductCandidate[];
   productsByNormalizedKey: Map<string, ExistingProductCandidate>;
 }
@@ -727,6 +736,7 @@ export class SyncService {
       .from(categories)
       .orderBy(asc(categories.sortOrder))
       .all();
+    const validCategoryIds = new Set(allCategories.map((c) => c.id));
 
     const existingProducts: ExistingProductCandidate[] = await this.db.db
       .select({
@@ -748,7 +758,9 @@ export class SyncService {
       allChains,
       context: {
         classifier,
+        persistedAliasRules,
         allCategories,
+        validCategoryIds,
         existingProducts,
         productsByNormalizedKey,
       },
@@ -821,13 +833,6 @@ export class SyncService {
       productStatements,
     } = params;
 
-    const unitPrice = normalizeUnitPrice({
-      title: offer.title,
-      description: offer.description,
-      totalPrice: offer.totalPrice,
-      rawQuantity: offer.rawQuantity,
-    });
-
     const classification = context.classifier.classify({
       title: offer.title,
       description: offer.description,
@@ -835,6 +840,28 @@ export class SyncService {
       chainId,
       existingProducts: txProducts,
       categories: context.allCategories,
+    });
+
+    const hasCategoryOverride = hasCategoryReassignmentRule(
+      context.persistedAliasRules,
+      offer.title,
+      classification.normalizedKey,
+      context.validCategoryIds,
+    );
+    const resolvedCategoryId =
+      circular.isNonFood && !hasCategoryOverride
+        ? NONFOOD_CATEGORY_ID
+        : classification.categoryId;
+    const resolvedIsNonFood =
+      (circular.isNonFood && !hasCategoryOverride) ||
+      isNonFoodCategory(resolvedCategoryId);
+
+    const unitPrice = normalizeUnitPrice({
+      title: offer.title,
+      description: offer.description,
+      totalPrice: offer.totalPrice,
+      rawQuantity: offer.rawQuantity,
+      isNonFood: resolvedIsNonFood,
     });
 
     let resolvedProductId = classification.productId;
@@ -858,7 +885,7 @@ export class SyncService {
               name: classification.productName,
               normalizedKey: classification.normalizedKey,
               brand: classification.brand,
-              categoryId: classification.categoryId,
+              categoryId: resolvedCategoryId,
               createdAt: chainSyncTime,
               updatedAt: chainSyncTime,
             })
@@ -870,7 +897,7 @@ export class SyncService {
           name: classification.productName,
           normalizedKey: classification.normalizedKey,
           brand: classification.brand,
-          categoryId: classification.categoryId,
+          categoryId: resolvedCategoryId,
         };
         txProductsByNormalizedKey.set(created.normalizedKey, created);
         txProducts.push(created);
@@ -883,19 +910,19 @@ export class SyncService {
       shouldRepairNonFoodCategory(
         circular.isNonFood,
         existingProductToRepair.categoryId,
-        classification.categoryId,
+        resolvedCategoryId,
       )
     ) {
-      existingProductToRepair.categoryId = classification.categoryId;
+      existingProductToRepair.categoryId = resolvedCategoryId;
       repairedCategoryByProductId.set(
         existingProductToRepair.id,
-        classification.categoryId,
+        resolvedCategoryId,
       );
       productStatements.push(
         this.db.db
           .update(products)
           .set({
-            categoryId: classification.categoryId,
+            categoryId: resolvedCategoryId,
             updatedAt: chainSyncTime,
           })
           .where(eq(products.id, existingProductToRepair.id)),
@@ -918,10 +945,9 @@ export class SyncService {
       validTo: offer.validTo,
       publishedAt: offer.publishedAt,
       circularPage: offer.circularPage,
-      isNonFood:
-        circular.isNonFood || isNonFoodCategory(classification.categoryId),
+      isNonFood: resolvedIsNonFood,
       productId: resolvedProductId,
-      categoryId: classification.categoryId,
+      categoryId: resolvedCategoryId,
       brand: classification.brand,
       unitPriceMin: unitPrice.unitPriceMin,
       unitPriceMax: unitPrice.unitPriceMax,

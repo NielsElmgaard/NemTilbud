@@ -9,6 +9,7 @@ import {
   formatDanishPrice,
   formatSignedPercent,
   formatUnitPrice,
+  getOfferShoppingListQuantity,
 } from "../format.js";
 import { OfferAddButton } from "./OfferAddButton.js";
 
@@ -82,7 +83,7 @@ export const ProductOfferCard = memo(function ProductOfferCard({
   isCorrectionSubmitting = false,
   onConfirmMerge,
 }: ProductOfferCardProps) {
-  const { bestOffer, alternativeOffers } = group;
+  const { bestOffer } = group;
   const priceVerdict = group.priceVerdict ?? bestOffer.priceVerdict ?? null;
   const nextWeekWarning =
     group.nextWeekWarning ?? bestOffer.nextWeekWarning ?? null;
@@ -97,7 +98,7 @@ export const ProductOfferCard = memo(function ProductOfferCard({
     bestOffer.standardUnit,
   );
 
-  const altCount = alternativeOffers.length;
+  const otherChainCount = Math.max(0, group.chainCount - 1);
   const isMergeMode = mergeSourceProduct !== null;
   const isMergeSource = mergeSourceProduct?.productId === group.productId;
   const isMergeCandidate =
@@ -105,7 +106,10 @@ export const ProductOfferCard = memo(function ProductOfferCard({
     isMergeMode &&
     mergeSourceProduct.productId !== group.productId;
 
-  const bestOfferQty = shoppingListQuantitiesByOfferId?.get(bestOffer.id) ?? 0;
+  const bestOfferQty = getOfferShoppingListQuantity(
+    bestOffer,
+    shoppingListQuantitiesByOfferId,
+  );
   const isAddingBestOffer = addingOfferId === bestOffer.id;
 
   const handleOpenDetail = useCallback(() => {
@@ -217,9 +221,9 @@ export const ProductOfferCard = memo(function ProductOfferCard({
               Min. {bestOffer.minBuyQuantity} stk.
             </span>
           ) : null}
-          {altCount > 0 ? (
+          {otherChainCount > 0 ? (
             <span className="offer-alt-count">
-              +{altCount} {altCount === 1 ? "kæde" : "kæder"}
+              +{otherChainCount} {otherChainCount === 1 ? "kæde" : "kæder"}
             </span>
           ) : null}
         </div>
