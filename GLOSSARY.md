@@ -20,6 +20,10 @@ _Avoid_: Nonfood flyer, specialty catalog
 A single canonical promotional price for a **Product** (at a given pack size and total price) at a **Chain** within a validity period, deduplicated across overlapping **Circulars**, with a **Unit Price**, **Category**, and an optional **Member Requirement** (with a non-member promotional fallback price when both exist).
 _Avoid_: Deal, discount, promo, item
 
+**Multi-item Offer**:
+An **Offer** whose **Circular** title names only a **Brand** while its text lists several distinct items under the same promotion (e.g. `LIVARNO` covering a towel and a bath towel); its **Product** is named after all the listed items, not after the **Brand** alone.
+_Avoid_: Bundle, combo deal, brand-only offer
+
 **Member Requirement**:
 A **Chain** loyalty condition required to obtain an **Offer**'s primary price — such as using a chain app, activating a digital coupon, holding a paid membership, or meeting a minimum basket spend.
 _Avoid_: Loyalty tag, app-only flag, coupon badge, club condition

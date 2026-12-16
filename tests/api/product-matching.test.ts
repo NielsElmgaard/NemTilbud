@@ -775,4 +775,160 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
     expect(chefSelectGroup).toBeDefined();
     expect(chefSelectGroup?.offerCount).toBe(2);
   });
+  it("names and matches a Multi-item Offer by the numbered items in its description, not its Brand-only title (#83)", async () => {
+    const app = await syncFixture(
+      { lidl: [makeCircular("lidl", "lidl-w49")] },
+      {
+        "lidl-w49": [
+          makeOffer({
+            externalId: "livarno-towels",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "LIVARNO",
+            description: "[ 1 ] Håndklæde: 50 x 100 cm. 2-pak.\n[ 2 ] Badehåndklæde: 70 x 140 cm.",
+            totalPrice: 79,
+          }),
+          makeOffer({
+            externalId: "livarno-bath",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "LIVARNO",
+            description: "[ 1 ] Badekåbe: S-XL.\n[ 2 ] Bademåtte: 50 x 80 cm.",
+            totalPrice: 149,
+          }),
+        ],
+      },
+    );
+
+    const body = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+
+    const towels = body.groups.find((g) => g.bestOffer.externalId === "livarno-towels");
+    const bath = body.groups.find((g) => g.bestOffer.externalId === "livarno-bath");
+    expect(towels).toBeDefined();
+    expect(bath).toBeDefined();
+    expect(towels?.productId).not.toBe(bath?.productId);
+    expect(towels?.productName).not.toBe("LIVARNO HOME");
+    expect(towels?.productName).toContain("Håndklæde");
+    expect(towels?.productName).toContain("Badehåndklæde");
+    expect(bath?.productName).toContain("Badekåbe");
+    expect(bath?.productName).toContain("Bademåtte");
+  });
+  it("matches Multi-item Offers regardless of item order, reads items without a colon, and keeps unrecognized Brand words in front (#83)", async () => {
+    const app = await syncFixture(
+      {
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        netto: [makeCircular("netto", "netto-w49")],
+      },
+      {
+        "lidl-w49": [
+          makeOffer({
+            externalId: "esmara-men-a",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "ESMARA MEN",
+            description: "[ 1 ] Rullekravetrøje: S-XL.\n[ 2 ] Fløjlsbukser: 48-56.",
+            totalPrice: 99,
+          }),
+          makeOffer({
+            externalId: "ultimate-speed",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "ULTIMATE SPEED",
+            description: "[ 1 ] Heldække til bil\nBeskytter mod frost og sne.\n[ 2 ] Isskraber: Med handske.",
+            totalPrice: 129,
+          }),
+          makeOffer({
+            externalId: "parkside",
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: "ESSENTIALS/PARKSIDE",
+            description: "[ 1 ] Pandelampe: 3 lysfunktioner.\n[ 3 ] Batteridreven minihåndlampe",
+            totalPrice: 49,
+          }),
+        ],
+        "netto-w49": [
+          makeOffer({
+            externalId: "esmara-men-b",
+            circularExternalId: "netto-w49",
+            chainExternalId: "netto",
+            title: "ESMARA MEN",
+            description: "[ 1 ] Fløjlsbukser: 48-56.\n[ 2 ] Rullekravetrøje: S-XL.",
+            totalPrice: 109,
+          }),
+        ],
+      },
+    );
+
+    const body = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+
+    const esmara = body.groups.find((g) =>
+      g.bestOffer.externalId === "esmara-men-a" ||
+      g.bestOffer.externalId === "esmara-men-b",
+    );
+    expect(esmara?.offerCount).toBe(2);
+    expect(esmara?.productName).toMatch(/^esmara men /i);
+    expect(esmara?.productName).toContain("Rullekravetrøje");
+    expect(esmara?.productName).toContain("Fløjlsbukser");
+
+    const ultimateSpeed = body.groups.find((g) => g.bestOffer.externalId === "ultimate-speed");
+    expect(ultimateSpeed?.productName).toContain("Heldække til bil");
+    expect(ultimateSpeed?.productName).not.toContain("Beskytter");
+    expect(ultimateSpeed?.productName).toContain("Isskraber");
+
+    const parkside = body.groups.find((g) => g.bestOffer.externalId === "parkside");
+    expect(parkside?.brand).toBe("PARKSIDE");
+    expect(parkside?.productName).toContain("Pandelampe");
+    expect(parkside?.productName).toContain("Batteridreven minihåndlampe");
+  });
+
+  it("keys lettered variants, lowercase titles, and Brand-only titles without numbered items by their title alone (#83)", async () => {
+    const twins = [
+      { id: "lyspanel", title: "LIVARNO LED-lyspanel", description: "[ A ] 98 x 20 cm, 30 W.\n[ B ] 60 x 60 cm, 36 W." },
+      { id: "hjemmesko", title: "ESMARA/ ESMARA MEN Hjemmesko", description: "[1] 36/37-40/41\n[2] 41/42-45/46" },
+      { id: "castello", title: "CASTELLO", description: "Ost i skiver. 150 g." },
+      { id: "tefal", title: "TEFAL Pander og gryder", description: "[ 1 ] Stegepande: Ø 24 cm.\n[ 2 ] Gryde: 3 l." },
+    ];
+    const app = await syncFixture(
+      {
+        lidl: [makeCircular("lidl", "lidl-w49")],
+        netto: [makeCircular("netto", "netto-w49")],
+      },
+      {
+        "lidl-w49": twins.map((t) =>
+          makeOffer({
+            externalId: `${t.id}-described`,
+            circularExternalId: "lidl-w49",
+            chainExternalId: "lidl",
+            title: t.title,
+            description: t.description,
+          }),
+        ),
+        "netto-w49": twins.map((t) =>
+          makeOffer({
+            externalId: `${t.id}-plain`,
+            circularExternalId: "netto-w49",
+            chainExternalId: "netto",
+            title: t.title,
+            totalPrice: 25,
+          }),
+        ),
+      },
+    );
+
+    const body = (await (
+      await app.request("/api/offers?window=current&includeNonFood=true")
+    ).json()) as OffersResponse;
+
+    for (const t of twins) {
+      const group = body.groups.find((g) =>
+        g.bestOffer.externalId === `${t.id}-described` ||
+        g.bestOffer.externalId === `${t.id}-plain`,
+      );
+      expect(group?.offerCount, t.title).toBe(2);
+    }
+  });
 });

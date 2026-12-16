@@ -26,6 +26,7 @@ import {
 import type { Clock } from "../ingestion/circular-data-source.js";
 import {
   computeOfferNormalizedKey,
+  offerIdentityText,
   isNonFoodCategory,
 } from "../matching/offer-classifier.js";
 
@@ -45,6 +46,14 @@ export class AliasRuleNotFoundError extends Error {
 
 export function normalizeAliasTitle(title: string): string {
   return title.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** The key title-scoped Alias Rules match an Offer by. */
+export function offerAliasTitleKey(
+  title: string,
+  description: string | null,
+): string {
+  return normalizeAliasTitle(offerIdentityText(title, description));
 }
 
 function parseExtraKeys(raw: string): string[] {
@@ -215,18 +224,25 @@ export class AliasRulesService {
     }
 
     const sourceOffers = await this.db.db
-      .select({ id: offers.id, title: offers.title })
+      .select({
+        id: offers.id,
+        title: offers.title,
+        description: offers.description,
+      })
       .from(offers)
       .where(eq(offers.productId, sourceProduct.id))
       .all();
 
     const extraKeysSet = new Set<string>();
     for (const offer of sourceOffers) {
-      const normalizedTitle = normalizeAliasTitle(offer.title);
+      const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
       if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
         extraKeysSet.add(normalizedTitle);
       }
-      const computedKey = computeOfferNormalizedKey(offer.title).normalizedKey;
+      const computedKey = computeOfferNormalizedKey(
+        offer.title,
+        offer.description,
+      ).normalizedKey;
       if (computedKey && computedKey !== sourceProduct.normalizedKey) {
         extraKeysSet.add(computedKey);
       }
@@ -466,11 +482,15 @@ export class AliasRulesService {
       );
     }
 
-    const normalizedTitle = normalizeAliasTitle(sourceOffer.title);
+    const normalizedTitle = offerAliasTitleKey(
+      sourceOffer.title,
+      sourceOffer.description,
+    );
     const allOffers = await this.db.db
       .select({
         id: offers.id,
         title: offers.title,
+        description: offers.description,
         productId: offers.productId,
         categoryId: offers.categoryId,
       })
@@ -480,7 +500,7 @@ export class AliasRulesService {
     const matchingOffers = allOffers.filter(
       (row) =>
         row.id === sourceOffer.id ||
-        normalizeAliasTitle(row.title) === normalizedTitle,
+        offerAliasTitleKey(row.title, row.description) === normalizedTitle,
     );
     const matchingOfferIds = matchingOffers.map((row) => row.id);
     const matchingOfferIdSet = new Set(matchingOfferIds);

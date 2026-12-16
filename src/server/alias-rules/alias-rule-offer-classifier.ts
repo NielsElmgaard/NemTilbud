@@ -9,7 +9,7 @@ import {
   DeterministicOfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
-  normalizeAliasTitle,
+  offerAliasTitleKey,
   type PersistedAliasRuleRecord,
 } from "./alias-rules-service.js";
 
@@ -69,14 +69,18 @@ function resolveCategoryAliasRule(
 export function hasCategoryReassignmentRule(
   rules: readonly PersistedAliasRuleRecord[],
   title: string,
+  description: string | null,
   resolvedNormalizedKey: string,
   validCategoryIds: ReadonlySet<string>,
 ): boolean {
   if (rules.length === 0) {
     return false;
   }
-  const normalizedTitle = normalizeAliasTitle(title);
-  const { normalizedKey: computedKey } = computeOfferNormalizedKey(title);
+  const normalizedTitle = offerAliasTitleKey(title, description);
+  const { normalizedKey: computedKey } = computeOfferNormalizedKey(
+    title,
+    description,
+  );
   return rules.some(
     (r) =>
       r.ruleType === "category_reassignment" &&
@@ -112,9 +116,10 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     }
 
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
-    const normalizedTitle = normalizeAliasTitle(input.title);
+    const normalizedTitle = offerAliasTitleKey(input.title, input.description);
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
       input.title,
+      input.description,
     );
 
     // 1. Exact raw-title reassignment to a canonical Product (highest specificity)

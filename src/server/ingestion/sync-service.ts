@@ -580,6 +580,7 @@ export class SyncService {
     const hasCategoryOverride = hasCategoryReassignmentRule(
       context.persistedAliasRules,
       offer.title,
+      offer.description,
       classification.normalizedKey,
       context.validCategoryIds,
     );

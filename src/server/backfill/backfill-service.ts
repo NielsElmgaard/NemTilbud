@@ -7,7 +7,7 @@ import {
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
-  normalizeAliasTitle,
+  offerAliasTitleKey,
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
@@ -816,6 +816,7 @@ export class BackfillService {
       const hasCategoryOverride = hasCategoryReassignmentRule(
         persistedAliasRules,
         offer.title,
+        offer.description,
         classification.normalizedKey,
         validCategoryIdSet,
       );
@@ -830,7 +831,7 @@ export class BackfillService {
 
       // Preserve user-confirmed product_key Category reassignment even when
       // deterministic normalizedKey normalization updated a Product's key.
-      const normalizedTitle = normalizeAliasTitle(offer.title);
+      const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
       if (
         (!listedInNonFoodCircular || hasCategoryOverride) &&
         offer.productId &&
@@ -982,7 +983,7 @@ export class BackfillService {
         // Product's concrete food Category (#78).
         for (const p of cluster.offers) {
           if (
-            !titleRuleKeys.has(normalizeAliasTitle(p.offer.title)) &&
+            !titleRuleKeys.has(offerAliasTitleKey(p.offer.title, p.offer.description)) &&
             shouldUpgradeFallbackCategory(
               p.resolvedCategoryId,
               cluster.targetCategoryId,
@@ -1090,7 +1091,7 @@ export class BackfillService {
       }
       cluster.targetCategoryId = rule.targetCategoryId;
       for (const p of cluster.offers) {
-        if (!titleRuleKeys.has(normalizeAliasTitle(p.offer.title))) {
+        if (!titleRuleKeys.has(offerAliasTitleKey(p.offer.title, p.offer.description))) {
           p.resolvedCategoryId = rule.targetCategoryId;
           p.resolvedIsNonFood = isNonFoodCategory(rule.targetCategoryId);
         }

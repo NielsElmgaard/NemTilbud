@@ -2410,15 +2410,53 @@ function stripRedundantOriginClauses(text: string): string {
   );
 }
 
-export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
-  const cleanedTitle = cleanTitleText(rawTitle);
+const NUMBERED_ITEM_PATTERN = /\[\s*\d+\s*\]\s*(\p{L}[^:\r\n[]*)/gu;
+
+/**
+ * The text that identifies an Offer for keying, naming and title-scoped Alias
+ * Rules. A Multi-item Offer (see GLOSSARY.md) is identified by its title
+ * followed by its numbered items as an "eller" composite, sorted so the same
+ * items in any order give the same text; any other Offer by its title alone.
+ */
+export function offerIdentityText(
+  title: string,
+  description: string | null,
+): string {
+  const items = multiItemNames(title, description);
+  return items.length > 0 ? `${title} ${items.join(" eller ")}` : title;
+}
+
+/** Numbered item names of a Multi-item Offer, or none for any other Offer. */
+function multiItemNames(title: string, description: string | null): string[] {
+  if (!description || hasLowercaseLetter(title)) {
+    return [];
+  }
+  return Array.from(
+    description.matchAll(NUMBERED_ITEM_PATTERN),
+    (match) => (match[1] ?? "").trim(),
+  )
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, "da"));
+}
+
+/** A Circular title with no lowercase letter names only a Brand. */
+function hasLowercaseLetter(title: string): boolean {
+  return /\p{Ll}/u.test(title);
+}
+
+export function computeOfferNormalizedKey(
+  title: string,
+  description: string | null,
+): ComputedOfferKey {
+  const keyText = offerIdentityText(title, description);
+  const cleanedTitle = cleanTitleText(keyText);
   const { brand, remainder } = extractBrand(cleanedTitle);
   const expandedRemainder = stripRedundantOriginClauses(
     expandEllipticalCompounds(remainder),
   );
   const itemTokens = tokenizeNormalized(expandedRemainder);
   const sluggedItemTokens = itemTokens.map(slugifyDanish).filter(Boolean);
-  if (hasAlternativeConjunction(remainder, rawTitle)) {
+  if (hasAlternativeConjunction(remainder, keyText)) {
     sluggedItemTokens.sort();
   }
 
@@ -2429,7 +2467,7 @@ export function computeOfferNormalizedKey(rawTitle: string): ComputedOfferKey {
   const normalizedKey =
     keyTokens.length > 0
       ? keyTokens.join("-")
-      : slugifyDanish(cleanedTitle || rawTitle) || "ukendt-produkt";
+      : slugifyDanish(cleanedTitle || keyText) || "ukendt-produkt";
 
   return { cleanedTitle, brand, remainder, normalizedKey };
 }
@@ -2518,7 +2556,7 @@ export class DeterministicOfferClassifier implements OfferClassifier {
     );
 
     const { cleanedTitle, brand, remainder, normalizedKey } =
-      computeOfferNormalizedKey(input.title);
+      computeOfferNormalizedKey(input.title, input.description);
 
     // 1. Exact normalizedKey match against existing Products
     const exactMatch = input.existingProducts.find(
