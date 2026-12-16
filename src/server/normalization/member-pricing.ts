@@ -46,11 +46,11 @@ export interface MemberPricingColumns {
 }
 
 /**
- * A chain loyalty program the parser recognizes. Each program decides whether
- * a description carries its Member Requirement and extracts candidate member
- * and non-member prices from it.
+ * Recognizes one kind of Member Requirement (a chain app, coupon or
+ * membership): decides whether a description carries it and extracts
+ * candidate member and non-member prices from it.
  */
-interface MemberProgram {
+interface MemberRequirementRule {
   labelFor(chainId: string): string;
   appliesTo(chainId: string, text: string): boolean;
   /** Explicit member/app total price stated in the description, if any. */
@@ -65,6 +65,9 @@ interface MemberProgram {
   /** True when the description announces a separate member price (vs. app-only). */
   announcesMemberPrice(text: string): boolean;
 }
+
+/** Prices closer than half an øre are the same price. */
+const PRICE_TOLERANCE = 0.005;
 
 const PRICE_NUMBER = "(\\d{1,3}(?:\\.\\d{3})*(?:,\\d{1,2})?|\\d+(?:,\\d{1,2})?)";
 
@@ -107,7 +110,7 @@ const LIDL_WITHOUT_PLUS_PRICE = new RegExp(
   "i",
 );
 
-const LIDL_PLUS: MemberProgram = {
+const LIDL_PLUS: MemberRequirementRule = {
   labelFor: () => "Lidl Plus",
   appliesTo: (chainId, text) =>
     LIDL_PLUS_PATTERN.test(text) ||
@@ -130,7 +133,7 @@ const LIDL_PLUS: MemberProgram = {
 const NETTO_PLUS_PATTERN = /\bnetto\s*(?:\+|plus\b)/i;
 const NETTO_PLUS_PRICE_MARKER = /\+\s*pris\b/i;
 
-const NETTO_PLUS: MemberProgram = {
+const NETTO_PLUS: MemberRequirementRule = {
   labelFor: () => "Netto+",
   appliesTo: (chainId, text) =>
     NETTO_PLUS_PATTERN.test(text) ||
@@ -179,7 +182,7 @@ function matchAmount(pattern: RegExp, text: string): number | null {
  * Membership discounts (`Medlemsrabat`, `Medlemspris`, `Pris ikke-medlem`).
  * Labelled `Coop-medlem` at Coop Chains and generically elsewhere.
  */
-const MEMBERSHIP: MemberProgram = {
+const MEMBERSHIP: MemberRequirementRule = {
   labelFor: (chainId) => (COOP_CHAIN_IDS.has(chainId) ? "Coop-medlem" : "Medlem"),
   appliesTo: (_chainId, text) => MEMBERSHIP_PATTERN.test(text),
   extractMemberPrice: (text, upstreamPrice) => {
@@ -194,7 +197,7 @@ const MEMBERSHIP: MemberProgram = {
     const nonMemberPrice = matchAmount(NON_MEMBER_PRICE, text);
     // A stated non-member price above upstream means upstream already is
     // the member price: subtracting the discount again would double-count.
-    if (nonMemberPrice !== null && nonMemberPrice > upstreamPrice) {
+    if (nonMemberPrice !== null && nonMemberPrice > upstreamPrice + PRICE_TOLERANCE) {
       return null;
     }
     const memberPrice = upstreamPrice - discount;
@@ -205,7 +208,51 @@ const MEMBERSHIP: MemberProgram = {
   announcesMemberPrice: (text) => MEMBER_PRICE_ANNOUNCEMENT.test(text),
 };
 
-const MEMBER_PROGRAMS: readonly MemberProgram[] = [LIDL_PLUS, NETTO_PLUS, MEMBERSHIP];
+/** Up to two words naming the app, e.g. `Coop`, `Rema 1000`. */
+const APP_NAME = "(?:[\\p{L}\\p{N}+-]+\\s+){0,2}";
+const APP_WORD = "app(?:en)?(?![\\p{L}\\p{N}_])";
+
+/** `Kun med appen`, `Gælder kun i Coop app`, `Pris med Coop app`, `Coop app`, `App-pris`. */
+const CHAIN_APP_PATTERN = new RegExp(
+  `\\bkun\\s+(?:med|i|via)\\s+${APP_NAME}${APP_WORD}|\\bcoop[\\s-]*${APP_WORD}|\\bpris\\s+med\\s+${APP_NAME}${APP_WORD}|\\bapp-?pris\\b`,
+  "iu",
+);
+/** Announces a separate app price (vs. an app-only Offer). */
+const APP_PRICE_MARKER = new RegExp(
+  `\\bpris\\s+med\\s+${APP_NAME}${APP_WORD}|\\bapp-?pris\\b`,
+  "iu",
+);
+const APP_PRICE = new RegExp(
+  `(?:\\bpris\\s+med\\s+${APP_NAME}${APP_WORD}|\\bapp-?pris\\b)\\s*:?\\s*(?:kr\\.?\\s*)?${PRICE_NUMBER}(?![\\d%])`,
+  "iu",
+);
+const WITHOUT_APP_PRICE = new RegExp(
+  `\\bpris\\s+uden\\s+${APP_NAME}${APP_WORD}\\s*:?\\s*(?:kr\\.?\\s*)?${PRICE_NUMBER}(?![\\d%])`,
+  "iu",
+);
+
+/**
+ * Safe generic fallback for chain apps without a dedicated rule (Coop app,
+ * Rema 1000 app …). Reads a lower price only when it is explicitly labelled
+ * as the app price; anything else keeps the upstream price.
+ */
+const CHAIN_APP: MemberRequirementRule = {
+  labelFor: (chainId) => (COOP_CHAIN_IDS.has(chainId) ? "Coop app" : "App"),
+  appliesTo: (_chainId, text) => CHAIN_APP_PATTERN.test(text),
+  extractMemberPrice: (text) =>
+    MULTI_BUY_PATTERN.test(text) ? null : matchAmount(APP_PRICE, text),
+  extractNonMemberPrice: (text) =>
+    MULTI_BUY_PATTERN.test(text) ? null : matchAmount(WITHOUT_APP_PRICE, text),
+  memberUnitPriceMarker: null,
+  announcesMemberPrice: (text) => APP_PRICE_MARKER.test(text),
+};
+
+const MEMBER_REQUIREMENT_RULES: readonly MemberRequirementRule[] = [
+  LIDL_PLUS,
+  NETTO_PLUS,
+  MEMBERSHIP,
+  CHAIN_APP,
+];
 
 /**
  * Minimum basket spend clause, e.g. `Kuponpris ved køb på min. 200 kr.`.
@@ -409,23 +456,23 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
   }
 
   const text = stripFootnoteMarkers(description);
-  const program = MEMBER_PROGRAMS.find((candidate) =>
+  const rule = MEMBER_REQUIREMENT_RULES.find((candidate) =>
     candidate.appliesTo(chainId, text),
   );
-  if (!program) {
+  if (!rule) {
     return noMemberPricing;
   }
 
   const { minBasketSpend, priceText } = extractMinBasketSpend(text);
   const memberRequirement: MemberRequirement = {
-    label: program.labelFor(chainId),
+    label: rule.labelFor(chainId),
     minBasketSpend,
     memberPriceUnparsed: false,
   };
 
   // Dual-priced: the description states a member price below the upstream price.
-  const memberPrice = program.extractMemberPrice(priceText, upstreamPrice);
-  if (memberPrice !== null && memberPrice < upstreamPrice) {
+  const memberPrice = rule.extractMemberPrice(priceText, upstreamPrice);
+  if (memberPrice !== null && memberPrice < upstreamPrice - PRICE_TOLERANCE) {
     return {
       totalPrice: roundPrice(memberPrice),
       nonMemberPrice: upstreamPrice,
@@ -436,10 +483,11 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
   // Unit-price-only: derive the member total from pack size × member Unit Price.
   const derived = deriveFromMemberUnitPrice(
     priceText,
-    program.memberUnitPriceMarker,
+    rule.memberUnitPriceMarker,
     rawQuantity,
   );
-  if (derived.kind === "derived" &&
+  if (
+    derived.kind === "derived" &&
     derived.totalPrice < upstreamPrice - derived.tolerance
   ) {
     return {
@@ -449,10 +497,10 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
     };
   }
 
-  // App-only: the upstream price already requires the program; keep any
+  // App-only: the upstream price already carries the Member Requirement; keep any
   // stated non-member price when it is higher.
-  const nonMemberPrice = program.extractNonMemberPrice(priceText);
-  if (nonMemberPrice !== null && nonMemberPrice > upstreamPrice) {
+  const nonMemberPrice = rule.extractNonMemberPrice(priceText);
+  if (nonMemberPrice !== null && nonMemberPrice > upstreamPrice + PRICE_TOLERANCE) {
     return {
       totalPrice: upstreamPrice,
       nonMemberPrice: roundPrice(nonMemberPrice),
@@ -462,14 +510,15 @@ export function parseMemberPricing(input: MemberPricingInput): MemberPricing {
 
   // The stated member price equals the upstream price: app-only, confirmed.
   const confirmsUpstream =
-    (memberPrice !== null && Math.abs(memberPrice - upstreamPrice) < 0.005) ||
+    (memberPrice !== null &&
+      Math.abs(memberPrice - upstreamPrice) <= PRICE_TOLERANCE) ||
     (derived.kind === "derived" &&
       Math.abs(derived.totalPrice - upstreamPrice) <= derived.tolerance);
   // Otherwise a member price was announced but could not be read safely:
   // keep the upstream price without guessing and flag it for the detail view.
   const memberPriceUnparsed =
     !confirmsUpstream &&
-    (derived.kind !== "none" || program.announcesMemberPrice(priceText));
+    (derived.kind !== "none" || rule.announcesMemberPrice(priceText));
 
   return {
     totalPrice: upstreamPrice,

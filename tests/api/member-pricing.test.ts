@@ -642,4 +642,62 @@ describe("Member pricing review fixes (HTTP API + SQLite seam)", () => {
       standardUnit: "stk",
     });
   });
+
+  it("recognizes chain app Member Requirements at other Chains through the generic fallback", async () => {
+    const rema = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "rema-app",
+          title: "Kyllingebryst",
+          description: "Kun med appen. Pris 10.-",
+          totalPrice: 10,
+        }),
+        makeOffer({
+          externalId: "rema-plain",
+          title: "Rugbrød",
+          description: "Se flere tilbud i appen",
+          totalPrice: 15,
+        }),
+      ],
+      "rema-1000",
+    );
+    const coop = await syncAndFetchOffers(
+      [
+        makeOffer({
+          externalId: "coop-app-price",
+          title: "Kaffe",
+          description: "Pris med Coop app 20,00. Pris uden app 25,00",
+          totalPrice: 25,
+        }),
+        makeOffer({
+          externalId: "coop-app-unreadable",
+          title: "Ost",
+          description: "Pris med Coop app – se prisen i appen",
+          totalPrice: 30,
+        }),
+      ],
+      "365discount",
+    );
+
+    expect(rema.get("rema-app")).toMatchObject({
+      totalPrice: 10,
+      nonMemberPrice: null,
+      memberRequirement: {
+        label: "App",
+        minBasketSpend: null,
+        memberPriceUnparsed: false,
+      },
+    });
+    expect(rema.get("rema-plain")).toMatchObject({ memberRequirement: null });
+    expect(coop.get("coop-app-price")).toMatchObject({
+      totalPrice: 20,
+      nonMemberPrice: 25,
+      memberRequirement: { label: "Coop app", memberPriceUnparsed: false },
+    });
+    expect(coop.get("coop-app-unreadable")).toMatchObject({
+      totalPrice: 30,
+      nonMemberPrice: null,
+      memberRequirement: { label: "Coop app", memberPriceUnparsed: true },
+    });
+  });
 });
