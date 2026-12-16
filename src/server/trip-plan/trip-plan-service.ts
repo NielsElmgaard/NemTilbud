@@ -13,6 +13,7 @@ import {
   validateChainIdList,
 } from "../db/validation.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
+import { toMemberPricingDto } from "../offers/member-pricing-dto.js";
 import type { SettingsService } from "../settings/settings-service.js";
 import type { ShoppingListService } from "../shopping-list/shopping-list-service.js";
 import {
@@ -255,6 +256,7 @@ export class TripPlanService {
         packSizeDisplay: row.packSizeDisplay,
         validFrom: row.validFrom,
         validTo: row.validTo,
+        ...toMemberPricingDto(row),
       };
 
       offerById.set(candidate.offerId, candidate);

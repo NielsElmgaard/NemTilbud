@@ -12,6 +12,7 @@ import {
 } from "../format.js";
 import { useIsDesktopFilters } from "./FilterToolbar.js";
 import { SheetModal } from "./SheetModal.js";
+import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 
 export const TRIP_PLAN_PRIORITY_LABELS: Record<TripPlanPriorityMode, string> = {
   max_coverage_then_lowest_total:
@@ -121,6 +122,9 @@ function TripPlanChainGroups({ option }: { option: TripPlanOptionDto }) {
                       {unitPrice ? (
                         <span className="unit-price-pill">{unitPrice}</span>
                       ) : null}
+                      <MemberRequirementMarker
+                        requirement={entry.assignedOffer.memberRequirement}
+                      />
                       {entry.assignedOffer.minBuyQuantity > 1 ? (
                         <span className="trip-plan-bundle-detail">
                           {entry.bundleCount}{" "}

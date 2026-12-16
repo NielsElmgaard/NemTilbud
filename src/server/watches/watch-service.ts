@@ -24,6 +24,7 @@ import {
 } from "../db/schema.js";
 import { validateChainIdList } from "../db/validation.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
+import { toMemberPricingDto } from "../offers/member-pricing-dto.js";
 
 export class WatchValidationError extends Error {
   constructor(message: string) {
@@ -498,6 +499,7 @@ export class WatchService {
           standardUnit: (offer.standardUnit as StandardUnit | null) ?? null,
           minBuyQuantity: offer.minBuyQuantity,
           packSizeDisplay: offer.packSizeDisplay,
+          ...toMemberPricingDto(offer),
         },
         isSeen: match.isSeen,
         seenAt: match.seenAt,
