@@ -32,6 +32,14 @@ _Avoid_: Loyalty tag, app-only flag, coupon badge, club condition
 A canonical grocery item identified by **Brand** and specific item type or flavor line across pack sizes and **Chains** (e.g. Lurpak Smør across 200g and 250g packs, while Arla Letmælk and Arla Sødmælk — and chain private labels — remain distinct **Products** in the same **Category**), used to compare **Offers** and track price history via **Unit Price**.
 _Avoid_: SKU, article, vare
 
+**Wrong Merge**:
+Two **Offers** for different **Products** that are matched to the same **Product**.
+_Avoid_: False positive, over-merge, false match
+
+**Missed Merge**:
+Two **Offers** for the same **Product** that are matched to different **Products**.
+_Avoid_: False negative, under-merge, duplicate Product
+
 **Brand**:
 A product manufacturer or label (e.g. Arla, Lurpak, Änglamark) used to identify **Products** and as a target for a **Watch**.
 _Avoid_: Maker, producer, mærke
