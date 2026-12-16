@@ -2523,12 +2523,16 @@ function hasNumberMismatch(
   tokensA: readonly string[],
   tokensB: readonly string[],
 ): boolean {
-  const numbersA = new Set(tokensA.filter((t) => /^\d+$/.test(t)));
-  const numbersB = new Set(tokensB.filter((t) => /^\d+$/.test(t)));
+  const numbersA = numberTokens(tokensA);
+  const numbersB = numberTokens(tokensB);
   return (
     numbersA.size !== numbersB.size ||
     [...numbersA].some((n) => !numbersB.has(n))
   );
+}
+
+function numberTokens(tokens: readonly string[]): Set<string> {
+  return new Set(tokens.filter((t) => /^\d+$/.test(t)));
 }
 
 function extractNonBrandTokens(
