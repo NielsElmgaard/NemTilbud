@@ -35,6 +35,11 @@ import {
   type WatchMatchedListener,
 } from "../watches/watch-events.js";
 import type { CircularDataSource, Clock } from "./circular-data-source.js";
+import {
+  deduplicateChainOffers,
+  sortCircularsForIngestion,
+  type DeduplicationOfferCandidate,
+} from "./offer-deduplication.js";
 import type { SyncDispatcher } from "./sync-dispatcher.js";
 
 export interface ConfiguredSyncServiceOptions {
@@ -361,11 +366,15 @@ export class SyncService {
       for (const chain of allChains) {
         const chainSyncTime = this.clock().toISOString();
         try {
-          const fetchedCirculars = await this.dataSource.fetchCirculars([
-            chain.id,
-          ]);
+          const fetchedCirculars = sortCircularsForIngestion(
+            await this.dataSource.fetchCirculars([chain.id]),
+          );
 
-          let chainOffersCount = 0;
+          const circularStatements: BatchItem<"sqlite">[] = [];
+          const productStatements: BatchItem<"sqlite">[] = [];
+          const newlyCreatedProducts: ExistingProductCandidate[] = [];
+          const txProducts = [...existingProducts];
+          const candidateOffers: DeduplicationOfferCandidate[] = [];
 
           for (const circular of fetchedCirculars) {
             const circularId = `${circular.source}:${circular.externalId}`;
@@ -373,13 +382,7 @@ export class SyncService {
               circular.externalId,
             );
 
-            const newlyCreatedProducts: ExistingProductCandidate[] = [];
-            const circularOfferIds: string[] = [];
-            const txProducts = [...existingProducts];
-            const batchStatements: [
-              BatchItem<"sqlite">,
-              ...BatchItem<"sqlite">[],
-            ] = [
+            circularStatements.push(
               this.db.db
                 .insert(circulars)
                 .values({
@@ -410,7 +413,7 @@ export class SyncService {
                     lastSyncedAt: chainSyncTime,
                   },
                 }),
-            ];
+            );
 
             for (const offer of fetchedOffers) {
               const offerId = `${chain.id}:${circularId}:${offer.externalId}`;
@@ -439,7 +442,7 @@ export class SyncService {
                 if (byKey) {
                   resolvedProductId = byKey.id;
                 } else {
-                  batchStatements.push(
+                  productStatements.push(
                     this.db.db
                       .insert(products)
                       .values({
@@ -467,15 +470,58 @@ export class SyncService {
                 }
               }
 
-              batchStatements.push(
-                this.db.db
-                  .insert(offers)
-                  .values({
-                    id: offerId,
-                    chainId: chain.id,
-                    circularId,
-                    source: offer.source,
-                    externalId: offer.externalId,
+              candidateOffers.push({
+                id: offerId,
+                chainId: chain.id,
+                circularId,
+                source: offer.source,
+                externalId: offer.externalId,
+                title: offer.title,
+                description: offer.description,
+                totalPrice: offer.totalPrice,
+                prePrice: offer.prePrice,
+                currency: offer.currency,
+                imageUrl: offer.imageUrl,
+                validFrom: offer.validFrom,
+                validTo: offer.validTo,
+                publishedAt: offer.publishedAt,
+                circularPage: offer.circularPage,
+                isNonFood:
+                  circular.isNonFood ||
+                  isNonFoodCategory(classification.categoryId),
+                productId: resolvedProductId,
+                categoryId: classification.categoryId,
+                brand: classification.brand,
+                unitPriceMin: unitPrice.unitPriceMin,
+                unitPriceMax: unitPrice.unitPriceMax,
+                standardUnit: unitPrice.standardUnit,
+                minBuyQuantity: unitPrice.minBuyQuantity,
+                packSizeDisplay: unitPrice.packSizeDisplay,
+                rawQuantityJson: offer.rawQuantity
+                  ? JSON.stringify(offer.rawQuantity)
+                  : null,
+                rawSnapshot: JSON.stringify(offer.rawSnapshot),
+              });
+            }
+          }
+
+          const canonicalOffers = deduplicateChainOffers(candidateOffers);
+          const offerStatements: BatchItem<"sqlite">[] = canonicalOffers.map(
+            (offer) =>
+              this.db.db
+                .insert(offers)
+                .values({
+                  ...offer,
+                  firstSyncedAt: chainSyncTime,
+                  lastSyncedAt: chainSyncTime,
+                })
+                .onConflictDoUpdate({
+                  target: [
+                    offers.chainId,
+                    offers.circularId,
+                    offers.externalId,
+                  ],
+                  set: {
                     title: offer.title,
                     description: offer.description,
                     totalPrice: offer.totalPrice,
@@ -486,73 +532,43 @@ export class SyncService {
                     validTo: offer.validTo,
                     publishedAt: offer.publishedAt,
                     circularPage: offer.circularPage,
-                    isNonFood:
-                      circular.isNonFood ||
-                      isNonFoodCategory(classification.categoryId),
-                    productId: resolvedProductId,
-                    categoryId: classification.categoryId,
-                    brand: classification.brand,
-                    unitPriceMin: unitPrice.unitPriceMin,
-                    unitPriceMax: unitPrice.unitPriceMax,
-                    standardUnit: unitPrice.standardUnit,
-                    minBuyQuantity: unitPrice.minBuyQuantity,
-                    packSizeDisplay: unitPrice.packSizeDisplay,
-                    rawQuantityJson: offer.rawQuantity
-                      ? JSON.stringify(offer.rawQuantity)
-                      : null,
-                    rawSnapshot: JSON.stringify(offer.rawSnapshot),
-                    firstSyncedAt: chainSyncTime,
+                    isNonFood: offer.isNonFood,
+                    productId: offer.productId,
+                    categoryId: offer.categoryId,
+                    brand: offer.brand,
+                    unitPriceMin: offer.unitPriceMin,
+                    unitPriceMax: offer.unitPriceMax,
+                    standardUnit: offer.standardUnit,
+                    minBuyQuantity: offer.minBuyQuantity,
+                    packSizeDisplay: offer.packSizeDisplay,
+                    rawQuantityJson: offer.rawQuantityJson,
+                    rawSnapshot: offer.rawSnapshot,
                     lastSyncedAt: chainSyncTime,
-                  })
-                  .onConflictDoUpdate({
-                    target: [
-                      offers.chainId,
-                      offers.circularId,
-                      offers.externalId,
-                    ],
-                    set: {
-                      title: offer.title,
-                      description: offer.description,
-                      totalPrice: offer.totalPrice,
-                      prePrice: offer.prePrice,
-                      currency: offer.currency,
-                      imageUrl: offer.imageUrl,
-                      validFrom: offer.validFrom,
-                      validTo: offer.validTo,
-                      publishedAt: offer.publishedAt,
-                      circularPage: offer.circularPage,
-                      isNonFood:
-                        circular.isNonFood ||
-                        isNonFoodCategory(classification.categoryId),
-                      productId: resolvedProductId,
-                      categoryId: classification.categoryId,
-                      brand: classification.brand,
-                      unitPriceMin: unitPrice.unitPriceMin,
-                      unitPriceMax: unitPrice.unitPriceMax,
-                      standardUnit: unitPrice.standardUnit,
-                      minBuyQuantity: unitPrice.minBuyQuantity,
-                      packSizeDisplay: unitPrice.packSizeDisplay,
-                      rawQuantityJson: offer.rawQuantity
-                        ? JSON.stringify(offer.rawQuantity)
-                        : null,
-                      rawSnapshot: JSON.stringify(offer.rawSnapshot),
-                      lastSyncedAt: chainSyncTime,
-                    },
-                  }),
-              );
+                  },
+                }),
+          );
 
-              circularOfferIds.push(offerId);
-            }
-
-            await batchInChunks(this.db.db, batchStatements);
-
-            existingProducts.push(...newlyCreatedProducts);
-            for (const id of circularOfferIds) {
-              ingestedOfferIds.add(id);
-            }
-
-            chainOffersCount += fetchedOffers.length;
+          const batchStatements = [
+            ...circularStatements,
+            ...productStatements,
+            ...offerStatements,
+          ];
+          if (batchStatements.length > 0) {
+            await batchInChunks(
+              this.db.db,
+              batchStatements as [
+                BatchItem<"sqlite">,
+                ...BatchItem<"sqlite">[],
+              ],
+            );
           }
+
+          existingProducts.push(...newlyCreatedProducts);
+          for (const offer of canonicalOffers) {
+            ingestedOfferIds.add(offer.id);
+          }
+
+          const chainOffersCount = canonicalOffers.length;
 
           totalCircularsIngested += fetchedCirculars.length;
           totalOffersIngested += chainOffersCount;
