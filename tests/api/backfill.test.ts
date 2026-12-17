@@ -351,7 +351,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
       {
         id: "prod:jensens-sauce",
-        name: "JENSENS Ande- eller flæskestegssauce",
+        name: "JENSENS Ande- og flæskestegssauce",
         normalizedKey: "jensens-ande-flaeskestegssauce",
         brand: "Jensens",
         categoryId: "koed-og-fjerkrae",
@@ -360,7 +360,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
       {
         id: "prod:jensens-kokken-sauce",
-        name: "Jensens Køkken flæskestegs- eller andesauce",
+        name: "Jensens Køkken ande- og flæskestegssauce",
         normalizedKey: "jensens-koekken-flaeskestegs-andesauce",
         brand: "Jensens Køkken",
         categoryId: "kolonial-og-konserves",
@@ -463,7 +463,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         circularId: "fake:lidl-w49",
         source: "fake",
         externalId: "jensens1",
-        title: "JENSENS Ande- eller flæskestegssauce",
+        title: "JENSENS Ande- og flæskestegssauce",
         description: "300 ml",
         totalPrice: 12,
         prePrice: null,
@@ -493,7 +493,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         circularId: "fake:365-w49",
         source: "fake",
         externalId: "jensens2",
-        title: "Jensens Køkken flæskestegs- eller andesauce",
+        title: "Jensens Køkken ande- og flæskestegssauce",
         description: "300 ml",
         totalPrice: 15,
         prePrice: null,
@@ -553,7 +553,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         circularId: "fake:365-w49",
         source: "fake",
         externalId: "beer2",
-        title: "Carlsberg eller Tuborg Alkoholfri Øl",
+        title: "Carlsberg/Tuborg Alkoholfri Øl",
         description: "6 x 33 cl",
         totalPrice: 24,
         prePrice: null,
@@ -594,7 +594,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
       {
         kind: "offer",
-        label: "Carlsberg eller Tuborg Alkoholfri Øl",
+        label: "Carlsberg/Tuborg Alkoholfri Øl",
         quantity: 1,
         checked: false,
         selectedOfferId: "365discount:fake:365-w49:beer2",
@@ -730,7 +730,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
     expect(stryhnEntry?.productId).toBe("prod:stryhns-leverpostej");
 
     const alcoholFreeEntry = shoppingBody.entries.find(
-      (e) => e.label === "Carlsberg eller Tuborg Alkoholfri Øl",
+      (e) => e.label === "Carlsberg/Tuborg Alkoholfri Øl",
     );
     expect(alcoholFreeEntry?.productId).toBe(alcoholFreeOffer?.products[0]?.id);
 

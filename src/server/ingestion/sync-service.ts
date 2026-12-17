@@ -12,7 +12,7 @@ import type {
 import {
   AliasRuleOfferClassifier,
   hasCategoryReassignmentRule,
-  hasTitleReassignmentRule,
+  offerProductTitles,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
@@ -32,10 +32,7 @@ import {
   syncChainResults,
   syncRuns,
 } from "../db/schema.js";
-import {
-  alternativeTitles,
-  classifyAlternatives,
-} from "../matching/alternative-offers.js";
+import { classifyAlternatives } from "../matching/alternative-offers.js";
 import {
   makesProductNonFood,
   resolveOfferNonFood,
@@ -613,16 +610,12 @@ export class SyncService {
       isNonFood: resolvedCategory.isNonFood,
     });
 
-    // An Alternative Offer links to one Product per alternative (ADR-0010),
-    // unless a title-scoped Alias Rule assigns its whole title to one Product.
-    const titles = hasTitleReassignmentRule(
+    const titles = offerProductTitles(
       context.persistedAliasRules,
       offer.title,
       offer.description,
       txProducts,
-    )
-      ? [offer.title]
-      : alternativeTitles(offer.title, offer.description);
+    );
     const productIds =
       titles.length > 1
         ? classifyAlternatives(context.classifier, offerInput, titles).map(

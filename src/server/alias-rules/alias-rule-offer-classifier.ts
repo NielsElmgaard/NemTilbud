@@ -1,3 +1,4 @@
+import { alternativeTitles } from "../matching/alternative-offers.js";
 import type {
   ExistingProductCandidate,
   OfferClassificationInput,
@@ -116,7 +117,7 @@ function titleReassignmentTarget(
 }
 
 /** A title-scoped Alias Rule assigns the Offer's whole title to one Product. */
-export function hasTitleReassignmentRule(
+function hasTitleReassignmentRule(
   rules: readonly PersistedAliasRuleRecord[],
   title: string,
   description: string | null,
@@ -129,6 +130,22 @@ export function hasTitleReassignmentRule(
       existingProducts,
     ) !== null
   );
+}
+
+/**
+ * The titles an Offer is linked to one Product each for: an Alternative
+ * Offer's alternatives (see {@link alternativeTitles}), unless a title-scoped
+ * Alias Rule assigns its whole title to one Product (ADR-0010).
+ */
+export function offerProductTitles(
+  rules: readonly PersistedAliasRuleRecord[],
+  title: string,
+  description: string | null,
+  existingProducts: readonly ExistingProductCandidate[],
+): string[] {
+  return hasTitleReassignmentRule(rules, title, description, existingProducts)
+    ? [title]
+    : alternativeTitles(title, description);
 }
 
 /**
