@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, ne, notInArray, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
-import { chunkArray, type DrizzleDb } from "./database.js";
+import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE, type DrizzleDb } from "./database.js";
 import { offerProducts, offers } from "./schema.js";
 
 /**
@@ -42,6 +42,42 @@ export function mirrorOfferProductLinks(
   return chunkArray([...new Set(offerIds)]).flatMap((chunk) =>
     mirrorLinksOf(db, inArray(offers.id, chunk)),
   );
+}
+
+/**
+ * Links per multi-row insert: each row binds two parameters, so this many
+ * rows bind as many parameters as an `IN` clause of
+ * {@link D1_IN_CLAUSE_CHUNK_SIZE} items, below D1's limit.
+ */
+const LINK_ROWS_PER_INSERT = D1_IN_CLAUSE_CHUNK_SIZE / 2;
+
+/** The Products an Offer links to (ADR-0010). */
+export interface OfferProductSet {
+  offerId: string;
+  productIds: readonly string[];
+}
+
+/**
+ * Statements that make `offer_products` hold exactly the given Product set
+ * for each given Offer. Queue them after the statements that write those
+ * Offers and Products.
+ */
+export function replaceOfferProductLinks(
+  db: DrizzleDb,
+  productSets: readonly OfferProductSet[],
+): BatchItem<"sqlite">[] {
+  const rows = productSets.flatMap(({ offerId, productIds }) =>
+    [...new Set(productIds)].map((productId) => ({ offerId, productId })),
+  );
+  return [
+    ...chunkArray([...new Set(productSets.map((set) => set.offerId))]).map(
+      (chunk) =>
+        db.delete(offerProducts).where(inArray(offerProducts.offerId, chunk)),
+    ),
+    ...chunkArray(rows, LINK_ROWS_PER_INSERT).map((chunk) =>
+      db.insert(offerProducts).values(chunk),
+    ),
+  ];
 }
 
 const linkedToOther = alias(offerProducts, "linked_to_other");

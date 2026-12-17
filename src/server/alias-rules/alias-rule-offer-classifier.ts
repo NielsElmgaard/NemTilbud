@@ -93,6 +93,45 @@ export function hasCategoryReassignmentRule(
 }
 
 /**
+ * The Product a title-scoped Alias Rule assigns the Offer's whole title to,
+ * if that Product exists. Such a rule wins over splitting an Alternative
+ * Offer into its alternatives (ADR-0010).
+ */
+function titleReassignmentTarget(
+  rules: readonly PersistedAliasRuleRecord[],
+  normalizedTitle: string,
+  existingProducts: readonly ExistingProductCandidate[],
+): { rule: PersistedAliasRuleRecord; target: ExistingProductCandidate } | null {
+  const rule = rules.find(
+    (r) =>
+      r.ruleType === "offer_product_reassignment" &&
+      r.matchScope === "title" &&
+      r.matchKey === normalizedTitle &&
+      r.targetProductId !== null,
+  );
+  const target = rule
+    ? findExistingProduct(existingProducts, rule.targetProductId)
+    : undefined;
+  return rule && target ? { rule, target } : null;
+}
+
+/** A title-scoped Alias Rule assigns the Offer's whole title to one Product. */
+export function hasTitleReassignmentRule(
+  rules: readonly PersistedAliasRuleRecord[],
+  title: string,
+  description: string | null,
+  existingProducts: readonly ExistingProductCandidate[],
+): boolean {
+  return (
+    titleReassignmentTarget(
+      rules,
+      offerAliasTitleKey(title, description),
+      existingProducts,
+    ) !== null
+  );
+}
+
+/**
  * Decorator around OfferClassifier (ADR-0001) ensuring persisted Alias Rules
  * always execute with highest precedence before deterministic/fuzzy matching.
  */
@@ -123,36 +162,29 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     );
 
     // 1. Exact raw-title reassignment to a canonical Product (highest specificity)
-    const titleProductRule = rules.find(
-      (r) =>
-        r.ruleType === "offer_product_reassignment" &&
-        r.matchScope === "title" &&
-        r.matchKey === normalizedTitle &&
-        r.targetProductId !== null,
+    const titleReassignment = titleReassignmentTarget(
+      rules,
+      normalizedTitle,
+      input.existingProducts,
     );
-    if (titleProductRule) {
-      const target = findExistingProduct(
-        input.existingProducts,
-        titleProductRule.targetProductId,
+    if (titleReassignment) {
+      const { rule: titleProductRule, target } = titleReassignment;
+      const categoryId = resolveCategoryAliasRule(
+        rules,
+        normalizedTitle,
+        target.normalizedKey,
+        titleProductRule.targetCategoryId,
+        target.categoryId,
+        validCategoryIds,
       );
-      if (target) {
-        const categoryId = resolveCategoryAliasRule(
-          rules,
-          normalizedTitle,
-          target.normalizedKey,
-          titleProductRule.targetCategoryId,
-          target.categoryId,
-          validCategoryIds,
-        );
-        return {
-          productId: target.id,
-          productName: target.name,
-          normalizedKey: target.normalizedKey,
-          brand: target.brand,
-          categoryId,
-          matchedExistingProduct: true,
-        };
-      }
+      return {
+        productId: target.id,
+        productName: target.name,
+        normalizedKey: target.normalizedKey,
+        brand: target.brand,
+        categoryId,
+        matchedExistingProduct: true,
+      };
     }
 
     // 2. Persisted Product merge rule (by normalized product key or captured source offer keys/titles)

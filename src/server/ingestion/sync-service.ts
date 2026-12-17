@@ -12,13 +12,17 @@ import type {
 import {
   AliasRuleOfferClassifier,
   hasCategoryReassignmentRule,
+  hasTitleReassignmentRule,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import { mirrorOfferProductLinks } from "../db/offer-product-links.js";
+import {
+  primaryLinkedProduct,
+  replaceOfferProductLinks,
+} from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -29,6 +33,10 @@ import {
   syncRuns,
 } from "../db/schema.js";
 import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../matching/alternative-offers.js";
+import {
   makesProductNonFood,
   resolveOfferNonFood,
 } from "../matching/non-food-resolution.js";
@@ -38,6 +46,7 @@ import {
   shouldRepairNonFoodCategory,
   shouldUpgradeFallbackCategory,
   type ExistingProductCandidate,
+  type OfferClassificationResult,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
@@ -165,6 +174,24 @@ interface ChainSyncContext {
   validCategoryIds: ReadonlySet<string>;
   existingProducts: ExistingProductCandidate[];
   productsByNormalizedKey: Map<string, ExistingProductCandidate>;
+}
+
+/** The Products one Chain's sync sees and the statements it queues for them. */
+interface ChainProductState {
+  chainSyncTime: string;
+  txProducts: ExistingProductCandidate[];
+  txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
+  newlyCreatedProducts: ExistingProductCandidate[];
+  repairedCategoryByProductId: Map<string, string>;
+  productStatements: BatchItem<"sqlite">[];
+}
+
+/** The Category an Offer's text resolves to, and whether that makes it non-food. */
+interface ResolvedCategory {
+  categoryId: string;
+  isNonFood: boolean;
+  /** A user Category reassignment Alias Rule targets the text or its Product. */
+  hasCategoryOverride: boolean;
 }
 
 interface CollectedChainIngestionData {
@@ -542,67 +569,183 @@ export class SyncService {
   }
 
   /** Classifies one fetched Offer, queues Product creation/repair statements, and returns its candidate record. */
-  private classifyAndBuildCandidateOffer(params: {
-    chainId: string;
-    circularId: string;
-    offer: FetchedOffer;
-    chainSyncTime: string;
-    context: ChainSyncContext;
-    txProducts: ExistingProductCandidate[];
-    txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
-    newlyCreatedProducts: ExistingProductCandidate[];
-    repairedCategoryByProductId: Map<string, string>;
-    productStatements: BatchItem<"sqlite">[];
-    listedInNonFoodCircular: boolean;
-  }): DeduplicationOfferCandidate {
+  private classifyAndBuildCandidateOffer(
+    params: ChainProductState & {
+      chainId: string;
+      circularId: string;
+      offer: FetchedOffer;
+      context: ChainSyncContext;
+      listedInNonFoodCircular: boolean;
+    },
+  ): DeduplicationOfferCandidate {
     const {
       chainId,
       circularId,
       offer,
-      chainSyncTime,
       context,
       txProducts,
-      txProductsByNormalizedKey,
-      newlyCreatedProducts,
-      repairedCategoryByProductId,
-      productStatements,
       listedInNonFoodCircular,
     } = params;
 
-    const classification = context.classifier.classify({
+    const offerInput = {
       title: offer.title,
       description: offer.description,
       isNonFood: listedInNonFoodCircular,
       chainId,
       existingProducts: txProducts,
       categories: context.allCategories,
+    };
+    const classification = context.classifier.classify(offerInput);
+
+    const resolvedCategory = this.resolveCategory({
+      context,
+      title: offer.title,
+      description: offer.description,
+      listedInNonFoodCircular,
+      classification,
     });
-
-    const hasCategoryOverride = hasCategoryReassignmentRule(
-      context.persistedAliasRules,
-      offer.title,
-      offer.description,
-      classification.normalizedKey,
-      context.validCategoryIds,
-    );
-    const { categoryId: resolvedCategoryId, isNonFood: resolvedIsNonFood } =
-      resolveOfferNonFood({
-        title: offer.title,
-        description: offer.description,
-        listedInNonFoodCircular,
-        classifiedCategoryId: classification.categoryId,
-        hasCategoryOverride,
-        validCategoryIds: context.validCategoryIds,
-      });
-
     const { memberPricing, unitPrice } = normalizeOfferPricing({
       chainId,
       title: offer.title,
       description: offer.description,
       upstreamPrice: offer.totalPrice,
       rawQuantity: offer.rawQuantity,
-      isNonFood: resolvedIsNonFood,
+      isNonFood: resolvedCategory.isNonFood,
     });
+
+    // An Alternative Offer links to one Product per alternative (ADR-0010),
+    // unless a title-scoped Alias Rule assigns its whole title to one Product.
+    const titles = hasTitleReassignmentRule(
+      context.persistedAliasRules,
+      offer.title,
+      offer.description,
+      txProducts,
+    )
+      ? [offer.title]
+      : alternativeTitles(offer.title, offer.description);
+    const productIds =
+      titles.length > 1
+        ? classifyAlternatives(context.classifier, offerInput, titles).map(
+            ({ title, classification: alternativeClassification }) =>
+              this.resolveClassifiedProduct({
+                ...params,
+                classification: alternativeClassification,
+                resolvedCategory: this.resolveCategory({
+                  context,
+                  title,
+                  description: offer.description,
+                  listedInNonFoodCircular,
+                  classification: alternativeClassification,
+                }),
+              }),
+          )
+        : [
+            this.resolveClassifiedProduct({
+              ...params,
+              classification,
+              resolvedCategory,
+            }),
+          ];
+    const linkedProductIds = [...new Set(productIds)].sort();
+
+    return {
+      id: `${chainId}:${circularId}:${offer.externalId}`,
+      chainId,
+      circularId,
+      source: offer.source,
+      externalId: offer.externalId,
+      title: offer.title,
+      description: offer.description,
+      totalPrice: memberPricing.totalPrice,
+      prePrice: offer.prePrice,
+      currency: offer.currency,
+      imageUrl: offer.imageUrl,
+      validFrom: offer.validFrom,
+      validTo: offer.validTo,
+      publishedAt: offer.publishedAt,
+      circularPage: offer.circularPage,
+      isNonFood: resolvedCategory.isNonFood,
+      listedInNonFoodCircular,
+      productId: primaryLinkedProduct(linkedProductIds) ?? null,
+      productIds: linkedProductIds,
+      categoryId: resolvedCategory.categoryId,
+      brand: classification.brand,
+      unitPriceMin: unitPrice.unitPriceMin,
+      unitPriceMax: unitPrice.unitPriceMax,
+      standardUnit: unitPrice.standardUnit,
+      minBuyQuantity: unitPrice.minBuyQuantity,
+      packSizeDisplay: unitPrice.packSizeDisplay,
+      ...toMemberPricingColumns(memberPricing),
+      rawQuantityJson: offer.rawQuantity
+        ? JSON.stringify(offer.rawQuantity)
+        : null,
+      rawSnapshot: JSON.stringify(offer.rawSnapshot),
+    };
+  }
+
+  /**
+   * The Category an Offer's text resolves to: for an Alternative Offer, each
+   * alternative's own text, as for an Offer with that title.
+   */
+  private resolveCategory(params: {
+    context: ChainSyncContext;
+    title: string;
+    description: string | null;
+    listedInNonFoodCircular: boolean;
+    classification: OfferClassificationResult;
+  }): ResolvedCategory {
+    const {
+      context,
+      title,
+      description,
+      listedInNonFoodCircular,
+      classification,
+    } = params;
+    const hasCategoryOverride = hasCategoryReassignmentRule(
+      context.persistedAliasRules,
+      title,
+      description,
+      classification.normalizedKey,
+      context.validCategoryIds,
+    );
+    const { categoryId, isNonFood } = resolveOfferNonFood({
+      title,
+      description,
+      listedInNonFoodCircular,
+      classifiedCategoryId: classification.categoryId,
+      hasCategoryOverride,
+      validCategoryIds: context.validCategoryIds,
+    });
+    return { categoryId, isNonFood, hasCategoryOverride };
+  }
+
+  /**
+   * The Product a classification names: an existing one, whose Category is
+   * repaired when the Offer's resolved Category calls for it, or a new one,
+   * queued for creation. Returns its id.
+   */
+  private resolveClassifiedProduct(
+    params: ChainProductState & {
+      listedInNonFoodCircular: boolean;
+      classification: OfferClassificationResult;
+      resolvedCategory: ResolvedCategory;
+    },
+  ): string {
+    const {
+      chainSyncTime,
+      txProducts,
+      txProductsByNormalizedKey,
+      newlyCreatedProducts,
+      repairedCategoryByProductId,
+      productStatements,
+      listedInNonFoodCircular,
+      classification,
+      resolvedCategory: {
+        categoryId: resolvedCategoryId,
+        isNonFood: resolvedIsNonFood,
+        hasCategoryOverride,
+      },
+    } = params;
 
     let resolvedProductId = classification.productId;
     let existingProductToRepair: ExistingProductCandidate | undefined;
@@ -686,39 +829,7 @@ export class SyncService {
       );
     }
 
-    return {
-      id: `${chainId}:${circularId}:${offer.externalId}`,
-      chainId,
-      circularId,
-      source: offer.source,
-      externalId: offer.externalId,
-      title: offer.title,
-      description: offer.description,
-      totalPrice: memberPricing.totalPrice,
-      prePrice: offer.prePrice,
-      currency: offer.currency,
-      imageUrl: offer.imageUrl,
-      validFrom: offer.validFrom,
-      validTo: offer.validTo,
-      publishedAt: offer.publishedAt,
-      circularPage: offer.circularPage,
-      isNonFood: resolvedIsNonFood,
-      listedInNonFoodCircular,
-      productId: resolvedProductId,
-      productIds: resolvedProductId ? [resolvedProductId] : [],
-      categoryId: resolvedCategoryId,
-      brand: classification.brand,
-      unitPriceMin: unitPrice.unitPriceMin,
-      unitPriceMax: unitPrice.unitPriceMax,
-      standardUnit: unitPrice.standardUnit,
-      minBuyQuantity: unitPrice.minBuyQuantity,
-      packSizeDisplay: unitPrice.packSizeDisplay,
-      ...toMemberPricingColumns(memberPricing),
-      rawQuantityJson: offer.rawQuantity
-        ? JSON.stringify(offer.rawQuantity)
-        : null,
-      rawSnapshot: JSON.stringify(offer.rawSnapshot),
-    };
+    return resolvedProductId;
   }
 
   /**
@@ -998,9 +1109,15 @@ export class SyncService {
     }
 
     offerStatements.push(
-      ...mirrorOfferProductLinks(this.db.db, [
-        ...coalescedUpdates.keys(),
-        ...insertedOffers.map((offer) => offer.id),
+      ...replaceOfferProductLinks(this.db.db, [
+        ...[...coalescedUpdates].map(([offerId, update]) => ({
+          offerId,
+          productIds: update.metadataSource.productIds,
+        })),
+        ...insertedOffers.map((offer) => ({
+          offerId: offer.id,
+          productIds: offer.productIds,
+        })),
       ]),
     );
 

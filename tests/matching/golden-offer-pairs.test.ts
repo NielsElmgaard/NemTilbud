@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../../src/server/matching/alternative-offers.js";
+import {
   DeterministicOfferClassifier,
   type OfferClassificationInput,
   type OfferClassifier,
@@ -14,6 +18,8 @@ import goldenSetJson from "../fixtures/golden-offer-pairs.json" with { type: "js
  * review on 2026-12-16. Hand-written pairs: `known-*` were Wrong Merges until
  * one-character tokens were kept in the key (#85); `digit-*` are same-Brand
  * Offers that differ only by a number and must not be fuzzy-matched (#85).
+ * An Alternative Offer links to one Product per alternative (ADR-0010), so a
+ * pair is merged when both Offers link to the same set of Products.
  */
 
 const VERDICTS = ["same", "different", "undecided"] as const;
@@ -65,40 +71,50 @@ function classifyOffer(
   offer: GoldenOffer,
   existingProducts: OfferClassificationInput["existingProducts"],
 ) {
-  return classifier.classify({
-    title: offer.title,
-    description: offer.description,
-    isNonFood: false,
-    chainId: offer.chain,
-    existingProducts,
-    categories,
-  });
+  return classifyAlternatives(
+    classifier,
+    {
+      title: offer.title,
+      description: offer.description,
+      isNonFood: false,
+      chainId: offer.chain,
+      existingProducts,
+      categories,
+    },
+    alternativeTitles(offer.title, offer.description),
+  ).map((alternative) => alternative.classification);
 }
 
-/** Classify `second` with `first`'s Product as the only existing Product. */
-function landsOnSameProduct(
+function productSet(results: readonly { productId: string }[]): string {
+  return JSON.stringify([...new Set(results.map((r) => r.productId))].sort());
+}
+
+/** Classify `second` with `first`'s Products as the only existing Products. */
+function landsOnSameProducts(
   classifier: OfferClassifier,
   first: GoldenOffer,
   second: GoldenOffer,
 ): boolean {
-  const firstResult = classifyOffer(classifier, first, []);
-  const secondResult = classifyOffer(classifier, second, [
-    {
-      id: firstResult.productId,
-      name: firstResult.productName,
-      normalizedKey: firstResult.normalizedKey,
-      brand: firstResult.brand,
-      categoryId: firstResult.categoryId,
-    },
-  ]);
-  return secondResult.productId === firstResult.productId;
+  const firstResults = classifyOffer(classifier, first, []);
+  const secondResults = classifyOffer(
+    classifier,
+    second,
+    firstResults.map((result) => ({
+      id: result.productId,
+      name: result.productName,
+      normalizedKey: result.normalizedKey,
+      brand: result.brand,
+      categoryId: result.categoryId,
+    })),
+  );
+  return productSet(secondResults) === productSet(firstResults);
 }
 
-/** A pair is merged when it lands on one Product in either order. */
+/** A pair is merged when it lands on one Product set in either order. */
 function isMerged(classifier: OfferClassifier, pair: GoldenPair): boolean {
   return (
-    landsOnSameProduct(classifier, pair.a, pair.b) ||
-    landsOnSameProduct(classifier, pair.b, pair.a)
+    landsOnSameProducts(classifier, pair.a, pair.b) ||
+    landsOnSameProducts(classifier, pair.b, pair.a)
   );
 }
 
