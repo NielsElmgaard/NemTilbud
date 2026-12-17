@@ -474,7 +474,7 @@ export class ShoppingListService {
       .leftJoin(offers, eq(shoppingListEntries.selectedOfferId, offers.id))
       .leftJoin(chains, eq(offers.chainId, chains.id));
 
-    const rows =
+    const queriedRows =
       onlyEntryId !== undefined
         ? await baseQuery.where(eq(shoppingListEntries.id, onlyEntryId)).all()
         : await baseQuery
@@ -484,21 +484,18 @@ export class ShoppingListService {
             )
             .all();
 
-    if (rows.length === 0) {
+    if (queriedRows.length === 0) {
       return [];
     }
 
     // An entry stands for its Offer's one Product, or for the Product it was
     // added for when its Offer has several (ADR-0010).
-    const offerProductIdsByEntryId = new Map(
-      rows.map((row) => [
-        row.entry.id,
-        parseLinkedProductIds(row.offerProductIdsJson),
-      ]),
-    );
+    const rows = queriedRows.map(({ offerProductIdsJson, ...row }) => ({
+      ...row,
+      offerProductIds: parseLinkedProductIds(offerProductIdsJson),
+    }));
     const entryProductId = (row: (typeof rows)[number]): string | null =>
-      soleLinkedProduct(offerProductIdsByEntryId.get(row.entry.id) ?? []) ??
-      row.entry.productId;
+      soleLinkedProduct(row.offerProductIds) ?? row.entry.productId;
 
     const productIds = new Set<string>();
     const rawCategoryIds = new Set<string>();
@@ -527,7 +524,7 @@ export class ShoppingListService {
       }
       const offer = row.offer;
       if (!warningTargetsByOfferId.has(offer.id)) {
-        const offerProductIds = offerProductIdsByEntryId.get(row.entry.id) ?? [];
+        const offerProductIds = row.offerProductIds;
         const resolvedProductId = entryProductId(row);
         const product = resolvedProductId
           ? productsById.get(resolvedProductId)

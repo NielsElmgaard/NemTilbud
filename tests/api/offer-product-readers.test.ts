@@ -467,6 +467,33 @@ describe("The API uses an Offer's Product set (#104)", () => {
     ]);
   });
 
+  it("leaves an Alternative Offer's Category and card-added Shopping List entry alone when one of its Products is merged", async () => {
+    const { app, db } = setUp([ALTERNATIVE_OFFER]);
+    db.sqlite!
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES ('coca-cola', 'Coca-Cola', 'coca-cola', 'Coca-Cola', 'kolonial-og-konserves',
+           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+    const entry = await addOfferToShoppingList(app, ALTERNATIVE_OFFER.id);
+
+    await postAliasRule(app, "merge-products", {
+      sourceProductId: "cola",
+      targetProductId: "coca-cola",
+    });
+
+    const offer = await getOffer(app, ALTERNATIVE_OFFER.id);
+    expect(offer.categoryId).toBe("drikkevarer");
+    const list = (await (
+      await app.request("/api/shopping-list")
+    ).json()) as { entries: ShoppingListEntryDto[] };
+    expect(list.entries.find((e) => e.id === entry.id)).toMatchObject({
+      productId: null,
+      categoryId: "drikkevarer",
+    });
+  });
+
   it("reassigns a single-Product Offer to another Product and removes the Product it leaves without Offers", async () => {
     const { app } = setUp([
       { id: "netto-cola", chainId: "netto", title: "Cola light", productIds: ["cola"], unitPrice: 10, ...CURRENT_WEEK },

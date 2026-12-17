@@ -19,7 +19,7 @@ import {
   linkedProductIdsColumn,
   linkOffersOfProductTo,
   mirrorOfferProductLinks,
-  offersLinkedTo,
+  offersLinkedOnlyTo,
   parseLinkedProductIds,
   primaryLinkedProduct,
 } from "../db/offer-product-links.js";
@@ -238,7 +238,10 @@ export class AliasRulesService {
         description: offers.description,
       })
       .from(offers)
-      .where(inArray(offers.id, offersLinkedTo(this.db.db, sourceProduct.id)))
+      // An Alternative Offer is not moved, only relinked below (ADR-0010)
+      .where(
+        inArray(offers.id, offersLinkedOnlyTo(this.db.db, sourceProduct.id)),
+      )
       .all();
 
     const extraKeysSet = new Set<string>();
@@ -293,7 +296,7 @@ export class AliasRulesService {
           brand: targetProduct.brand,
         })
         .where(
-          inArray(offers.id, offersLinkedTo(this.db.db, sourceProduct.id)),
+          inArray(offers.id, offersLinkedOnlyTo(this.db.db, sourceProduct.id)),
         ),
       // Re-point any existing Alias Rules that targeted sourceProduct so transitive merges stay valid
       this.db.db
@@ -454,7 +457,7 @@ export class AliasRulesService {
             isNonFood: isNonFoodCategory(targetCategoryId),
           })
           .where(
-            inArray(offers.id, offersLinkedTo(this.db.db, sourceProduct.id)),
+            inArray(offers.id, offersLinkedOnlyTo(this.db.db, sourceProduct.id)),
           ),
         this.db.db
           .update(shoppingListEntries)

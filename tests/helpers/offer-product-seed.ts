@@ -1,6 +1,8 @@
+/**
+ * Seeds Products, and Offers linked to a Product set through
+ * `offer_products` (ADR-0010).
+ */
 import type Database from "better-sqlite3";
-
-/** Seeds Offers linked to a Product set through `offer_products` (ADR-0010). */
 
 export function insertProduct(
   sqlite: Database.Database,

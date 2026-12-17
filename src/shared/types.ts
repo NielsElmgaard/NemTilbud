@@ -175,7 +175,10 @@ export interface OfferDto extends MemberPricingFields {
   isNonFood: boolean;
   isUpcoming: boolean;
   isExpired: boolean;
-  /** The Products the Offer links to, sorted by id: one per alternative of an Alternative Offer, none when unmatched. */
+  /**
+   * The Products the Offer links to, sorted by id: one per alternative of an
+   * Alternative Offer, none when unmatched.
+   */
   products: OfferProductDto[];
   brand: string | null;
   categoryId: string | null;

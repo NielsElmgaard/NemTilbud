@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, notInArray, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import { chunkArray, type DrizzleDb } from "./database.js";
 import { offerProducts, offers } from "./schema.js";
@@ -43,13 +44,31 @@ export function mirrorOfferProductLinks(
   );
 }
 
-/** The ids of the Offers linked to `productId`, as a subquery. */
-export function offersLinkedTo(db: DrizzleDb, productId: string) {
+const linkedToOther = alias(offerProducts, "linked_to_other");
+
+/**
+ * The ids of the Offers linked to `productId` alone, as a subquery: the
+ * Offers that Product speaks for, where an Alternative Offer is for none of
+ * its Products (ADR-0010).
+ */
+export function offersLinkedOnlyTo(db: DrizzleDb, productId: string) {
   return db
     .select({ id: offerProducts.offerId })
     .from(offerProducts)
-    .where(eq(offerProducts.productId, productId));
+    .where(
+      and(
+        eq(offerProducts.productId, productId),
+        notInArray(
+          offerProducts.offerId,
+          db
+            .select({ id: sql`${linkedToOther.offerId}` })
+            .from(linkedToOther)
+            .where(ne(linkedToOther.productId, productId)),
+        ),
+      ),
+    );
 }
+
 
 /**
  * A statement that links every Offer linked to `fromProductId` to
