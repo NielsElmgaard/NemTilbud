@@ -10,6 +10,7 @@ import type {
   CreateWatchRequest,
   ItemTypesResponse,
   WatchDto,
+  WatchesResponse,
   WatchMatchesResponse,
 } from "../../src/shared/types.js";
 
@@ -208,6 +209,30 @@ describe("Watch on an Item Type (ADR-0011, #127)", () => {
       watchTargetType: "item_type",
       watchItemTypeName: "Appelsiner",
     });
+  });
+
+  it("keeps a Watch whose Item Type is no longer in the list, and it matches nothing", async () => {
+    const { app, db } = createFixture();
+    // An Item Type taken out of the code list keeps its row, but no Product
+    // gets it any more.
+    db.sqlite.exec(
+      "INSERT INTO item_types (id, name, sort_order, created_at) VALUES ('udgaaet', 'Udgået', 999, '2026-11-01T00:00:00.000Z')",
+    );
+    const watch = (await (
+      await createWatch(app, {
+        targetType: "item_type",
+        targetItemTypeId: "udgaaet",
+        conditionType: "any",
+      })
+    ).json()) as WatchDto;
+
+    await sync(app);
+
+    const watches = (await (
+      await app.request("/api/watches")
+    ).json()) as WatchesResponse;
+    expect(watches.watches.map((w) => w.id)).toContain(watch.id);
+    expect(await matchedOfferIds(app, watch.id)).toEqual([]);
   });
 
   it("lists the Item Types to pick from in list order", async () => {
