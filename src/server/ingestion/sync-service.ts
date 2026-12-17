@@ -19,7 +19,10 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import { replaceOfferProductLinks } from "../db/offer-product-links.js";
+import {
+  primaryLinkedProduct,
+  replaceOfferProductLinks,
+} from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -31,7 +34,6 @@ import {
 } from "../db/schema.js";
 import {
   alternativeTitles,
-  type ClassifiedAlternative,
   classifyAlternatives,
 } from "../matching/alternative-offers.js";
 import {
@@ -103,7 +105,8 @@ export function createConfiguredSyncService(
 ): SyncService {
   const clock: Clock = options.clock ?? (() => new Date());
   const settingsService =
-    options.settingsService ?? new SettingsService({ db: options.db, clock });
+    options.settingsService ??
+    new SettingsService({ db: options.db, clock });
   const watchEventBus = options.watchEventBus ?? new WatchEventBus();
   if (options.onWatchMatched) {
     watchEventBus.subscribe(options.onWatchMatched);
@@ -142,6 +145,7 @@ export type CloudSyncDispatchResult =
   | { httpStatus: 202; body: SyncRunResponse }
   | { httpStatus: 502; error: string; syncRunId: number };
 
+
 interface OfferMergeBounds {
   validFrom: string;
   validTo: string;
@@ -172,6 +176,24 @@ interface ChainSyncContext {
   productsByNormalizedKey: Map<string, ExistingProductCandidate>;
 }
 
+/** The Products one Chain's sync sees and the statements it queues for them. */
+interface ChainProductState {
+  chainSyncTime: string;
+  txProducts: ExistingProductCandidate[];
+  txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
+  newlyCreatedProducts: ExistingProductCandidate[];
+  repairedCategoryByProductId: Map<string, string>;
+  productStatements: BatchItem<"sqlite">[];
+}
+
+/** The Category an Offer's text resolves to, and whether that makes it non-food. */
+interface ResolvedCategory {
+  categoryId: string;
+  isNonFood: boolean;
+  /** A user Category reassignment Alias Rule targets the text or its Product. */
+  hasCategoryOverride: boolean;
+}
+
 interface CollectedChainIngestionData {
   fetchedCircularsCount: number;
   circularStatements: BatchItem<"sqlite">[];
@@ -181,9 +203,7 @@ interface CollectedChainIngestionData {
   repairedCategoryByProductId: Map<string, string>;
 }
 
-type FetchedOffer = Awaited<
-  ReturnType<CircularDataSource["fetchOffers"]>
->[number];
+type FetchedOffer = Awaited<ReturnType<CircularDataSource["fetchOffers"]>>[number];
 
 function externalTupleKey(circularId: string, externalId: string): string {
   return `${circularId}\0${externalId}`;
@@ -203,8 +223,7 @@ function shouldUseIncomingOfferMetadata(
     return true;
   }
   const sameNonFoodClass =
-    Boolean(currentMetadataSource.isNonFood) ===
-    Boolean(incomingOffer.isNonFood);
+    Boolean(currentMetadataSource.isNonFood) === Boolean(incomingOffer.isNonFood);
   return (
     (sameExternalTuple && sameNonFoodClass) ||
     compareOfferPriority(incomingOffer, currentMetadataSource) < 0
@@ -550,30 +569,21 @@ export class SyncService {
   }
 
   /** Classifies one fetched Offer, queues Product creation/repair statements, and returns its candidate record. */
-  private classifyAndBuildCandidateOffer(params: {
-    chainId: string;
-    circularId: string;
-    offer: FetchedOffer;
-    chainSyncTime: string;
-    context: ChainSyncContext;
-    txProducts: ExistingProductCandidate[];
-    txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
-    newlyCreatedProducts: ExistingProductCandidate[];
-    repairedCategoryByProductId: Map<string, string>;
-    productStatements: BatchItem<"sqlite">[];
-    listedInNonFoodCircular: boolean;
-  }): DeduplicationOfferCandidate {
+  private classifyAndBuildCandidateOffer(
+    params: ChainProductState & {
+      chainId: string;
+      circularId: string;
+      offer: FetchedOffer;
+      context: ChainSyncContext;
+      listedInNonFoodCircular: boolean;
+    },
+  ): DeduplicationOfferCandidate {
     const {
       chainId,
       circularId,
       offer,
-      chainSyncTime,
       context,
       txProducts,
-      txProductsByNormalizedKey,
-      newlyCreatedProducts,
-      repairedCategoryByProductId,
-      productStatements,
       listedInNonFoodCircular,
     } = params;
 
@@ -587,59 +597,55 @@ export class SyncService {
     };
     const classification = context.classifier.classify(offerInput);
 
-    const hasCategoryOverride = hasCategoryReassignmentRule(
-      context.persistedAliasRules,
-      offer.title,
-      offer.description,
-      classification.normalizedKey,
-      context.validCategoryIds,
-    );
-    const { categoryId: resolvedCategoryId, isNonFood: resolvedIsNonFood } =
-      resolveOfferNonFood({
-        title: offer.title,
-        description: offer.description,
-        listedInNonFoodCircular,
-        classifiedCategoryId: classification.categoryId,
-        hasCategoryOverride,
-        validCategoryIds: context.validCategoryIds,
-      });
-
+    const resolvedCategory = this.resolveCategory({
+      context,
+      title: offer.title,
+      description: offer.description,
+      listedInNonFoodCircular,
+      classification,
+    });
     const { memberPricing, unitPrice } = normalizeOfferPricing({
       chainId,
       title: offer.title,
       description: offer.description,
       upstreamPrice: offer.totalPrice,
       rawQuantity: offer.rawQuantity,
-      isNonFood: resolvedIsNonFood,
+      isNonFood: resolvedCategory.isNonFood,
     });
 
     // An Alternative Offer links to one Product per alternative (ADR-0010),
     // unless a title-scoped Alias Rule assigns its whole title to one Product.
-    const isSplit =
-      alternativeTitles(offer.title, offer.description).length > 1 &&
-      !hasTitleReassignmentRule(
-        context.persistedAliasRules,
-        offer.title,
-        offer.description,
-        txProducts,
-      );
-    const productIds = isSplit
-      ? classifyAlternatives(context.classifier, offerInput).map(
-          (alternative) =>
-            this.resolveAlternativeProduct({
+    const titles = hasTitleReassignmentRule(
+      context.persistedAliasRules,
+      offer.title,
+      offer.description,
+      txProducts,
+    )
+      ? [offer.title]
+      : alternativeTitles(offer.title, offer.description);
+    const productIds =
+      titles.length > 1
+        ? classifyAlternatives(context.classifier, offerInput, titles).map(
+            ({ title, classification: alternativeClassification }) =>
+              this.resolveClassifiedProduct({
+                ...params,
+                classification: alternativeClassification,
+                resolvedCategory: this.resolveCategory({
+                  context,
+                  title,
+                  description: offer.description,
+                  listedInNonFoodCircular,
+                  classification: alternativeClassification,
+                }),
+              }),
+          )
+        : [
+            this.resolveClassifiedProduct({
               ...params,
-              alternative,
+              classification,
+              resolvedCategory,
             }),
-        )
-      : [
-          this.resolveClassifiedProduct({
-            ...params,
-            classification,
-            resolvedCategoryId,
-            resolvedIsNonFood,
-            hasCategoryOverride,
-          }),
-        ];
+          ];
     const linkedProductIds = [...new Set(productIds)].sort();
 
     return {
@@ -658,11 +664,11 @@ export class SyncService {
       validTo: offer.validTo,
       publishedAt: offer.publishedAt,
       circularPage: offer.circularPage,
-      isNonFood: resolvedIsNonFood,
+      isNonFood: resolvedCategory.isNonFood,
       listedInNonFoodCircular,
-      productId: linkedProductIds[0] ?? null,
+      productId: primaryLinkedProduct(linkedProductIds) ?? null,
       productIds: linkedProductIds,
-      categoryId: resolvedCategoryId,
+      categoryId: resolvedCategory.categoryId,
       brand: classification.brand,
       unitPriceMin: unitPrice.unitPriceMin,
       unitPriceMax: unitPrice.unitPriceMax,
@@ -678,46 +684,39 @@ export class SyncService {
   }
 
   /**
-   * Resolves one alternative of an Alternative Offer to its Product: its
-   * Category and non-food status come from its own text, as they would for
-   * an Offer with that title.
+   * The Category an Offer's text resolves to: for an Alternative Offer, each
+   * alternative's own text, as for an Offer with that title.
    */
-  private resolveAlternativeProduct(params: {
-    offer: FetchedOffer;
-    chainSyncTime: string;
+  private resolveCategory(params: {
     context: ChainSyncContext;
-    txProducts: ExistingProductCandidate[];
-    txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
-    newlyCreatedProducts: ExistingProductCandidate[];
-    repairedCategoryByProductId: Map<string, string>;
-    productStatements: BatchItem<"sqlite">[];
+    title: string;
+    description: string | null;
     listedInNonFoodCircular: boolean;
-    alternative: ClassifiedAlternative;
-  }): string {
-    const { offer, context, listedInNonFoodCircular, alternative } = params;
-    const { classification, title } = alternative;
+    classification: OfferClassificationResult;
+  }): ResolvedCategory {
+    const {
+      context,
+      title,
+      description,
+      listedInNonFoodCircular,
+      classification,
+    } = params;
     const hasCategoryOverride = hasCategoryReassignmentRule(
       context.persistedAliasRules,
       title,
-      offer.description,
+      description,
       classification.normalizedKey,
       context.validCategoryIds,
     );
     const { categoryId, isNonFood } = resolveOfferNonFood({
       title,
-      description: offer.description,
+      description,
       listedInNonFoodCircular,
       classifiedCategoryId: classification.categoryId,
       hasCategoryOverride,
       validCategoryIds: context.validCategoryIds,
     });
-    return this.resolveClassifiedProduct({
-      ...params,
-      classification,
-      resolvedCategoryId: categoryId,
-      resolvedIsNonFood: isNonFood,
-      hasCategoryOverride,
-    });
+    return { categoryId, isNonFood, hasCategoryOverride };
   }
 
   /**
@@ -725,19 +724,13 @@ export class SyncService {
    * repaired when the Offer's resolved Category calls for it, or a new one,
    * queued for creation. Returns its id.
    */
-  private resolveClassifiedProduct(params: {
-    chainSyncTime: string;
-    txProducts: ExistingProductCandidate[];
-    txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
-    newlyCreatedProducts: ExistingProductCandidate[];
-    repairedCategoryByProductId: Map<string, string>;
-    productStatements: BatchItem<"sqlite">[];
-    listedInNonFoodCircular: boolean;
-    classification: OfferClassificationResult;
-    resolvedCategoryId: string;
-    resolvedIsNonFood: boolean;
-    hasCategoryOverride: boolean;
-  }): string {
+  private resolveClassifiedProduct(
+    params: ChainProductState & {
+      listedInNonFoodCircular: boolean;
+      classification: OfferClassificationResult;
+      resolvedCategory: ResolvedCategory;
+    },
+  ): string {
     const {
       chainSyncTime,
       txProducts,
@@ -747,9 +740,11 @@ export class SyncService {
       productStatements,
       listedInNonFoodCircular,
       classification,
-      resolvedCategoryId,
-      resolvedIsNonFood,
-      hasCategoryOverride,
+      resolvedCategory: {
+        categoryId: resolvedCategoryId,
+        isNonFood: resolvedIsNonFood,
+        hasCategoryOverride,
+      },
     } = params;
 
     let resolvedProductId = classification.productId;
@@ -1248,18 +1243,17 @@ export class SyncService {
         sameExternalTuple,
         isSameKeyOverlap,
       );
-      if (sortedMatches.some((row) => row.listedInNonFoodCircular)) {
+      if (
+        sortedMatches.some((row) => row.listedInNonFoodCircular)
+      ) {
         coalescedUpdates.get(winnerExisting.id)!.listedInNonFoodCircular = true;
       }
     }
 
     if (collisionMerges.length > 0) {
-      await this.duplicateReconciler.applyOfferDuplicateMerges(
-        collisionMerges,
-        {
-          updateWinnerBounds: false,
-        },
-      );
+      await this.duplicateReconciler.applyOfferDuplicateMerges(collisionMerges, {
+        updateWinnerBounds: false,
+      });
     }
 
     const offerStatements = this.buildOfferPersistStatements(

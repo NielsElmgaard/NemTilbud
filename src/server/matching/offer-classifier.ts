@@ -1820,10 +1820,18 @@ function stripPackSizes(text: string, patterns: readonly RegExp[]): string {
   return result;
 }
 
+/** A multi-buy price such as "2 for 30 kr.", with its trailing dot. */
+const MULTI_BUY_PRICE_PATTERN =
+  /\b\d{1,2}\s+for\s+\d+(?:[.,]\d{1,2})?\s*(?:kr\.|kr\b|,–|,-)?/gi;
+
 /** A title without its pack sizes and multi-buy prices ("1,5 l", "2 for 30 kr."). */
 export function stripTitlePackSizes(rawTitle: string): string {
-  return stripPackSizes(normalizeApostrophes(rawTitle), CLEAN_TITLE_PACK_PATTERNS)
-    .replace(/\b\d{1,2}\s+for\s+\d+(?:[.,]\d{1,2})?\s*(?:kr\.?|,–|,-)?\b/gi, " ")
+  const withoutPackSizes = stripPackSizes(
+    normalizeApostrophes(rawTitle),
+    CLEAN_TITLE_PACK_PATTERNS,
+  );
+  return withoutPackSizes
+    .replace(MULTI_BUY_PRICE_PATTERN, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
-import { classifyAlternatives } from "../../src/server/matching/alternative-offers.js";
+import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../../src/server/matching/alternative-offers.js";
 import {
   DeterministicOfferClassifier,
   type OfferClassificationInput,
@@ -68,14 +71,18 @@ function classifyOffer(
   offer: GoldenOffer,
   existingProducts: OfferClassificationInput["existingProducts"],
 ) {
-  return classifyAlternatives(classifier, {
-    title: offer.title,
-    description: offer.description,
-    isNonFood: false,
-    chainId: offer.chain,
-    existingProducts,
-    categories,
-  }).map((alternative) => alternative.classification);
+  return classifyAlternatives(
+    classifier,
+    {
+      title: offer.title,
+      description: offer.description,
+      isNonFood: false,
+      chainId: offer.chain,
+      existingProducts,
+      categories,
+    },
+    alternativeTitles(offer.title, offer.description),
+  ).map((alternative) => alternative.classification);
 }
 
 function productSet(results: readonly { productId: string }[]): string {

@@ -209,7 +209,7 @@ describe("Sync splits Alternative Offers (#105)", () => {
     expect(await productNamesOf("MILBONA")).toHaveLength(1);
   });
 
-  it("keeps an 'eller' Offer on the one Product a title-scoped Alias Rule assigns it to", async () => {
+  it("keeps an Alternative Offer on the one Product a title-scoped Alias Rule assigns it to", async () => {
     const { db, app, sync, offersByTitle } = setup({
       netto: [
         offer("netto", "cola-fanta", "Coca-Cola eller Fanta"),

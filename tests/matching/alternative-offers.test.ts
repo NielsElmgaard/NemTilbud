@@ -48,6 +48,36 @@ describe("alternativeTitles (#105)", () => {
     ).toEqual(["Grimbergen", "Jacobsen", "1664 Blanc"]);
   });
 
+  it("gives a Brand-only alternative the item type of a last alternative whose Brand is inherited", () => {
+    expect(alternativeTitles("Thise eller økologisk smør", null)).toEqual([
+      "Thise økologisk smør",
+      "Thise økologisk smør",
+    ]);
+  });
+
+  it("keeps a part after a comma that has no letters with the alternative before it", () => {
+    expect(
+      alternativeTitles("Hakket oksekød, 8-12% eller kyllingefars", null),
+    ).toEqual(["Hakket oksekød, 8-12%", "kyllingefars"]);
+  });
+
+  it("does not split a title with an elliptical compound it cannot expand", () => {
+    expect(alternativeTitles("Skinke- eller hamburgerryg", null)).toEqual([
+      "Skinke- eller hamburgerryg",
+    ]);
+    expect(alternativeTitles("Kyllingebryst eller -lår", null)).toEqual([
+      "Kyllingebryst eller -lår",
+    ]);
+  });
+
+  it("drops a multi-buy price before splitting", () => {
+    expect(
+      alternativeTitles("2 for 30 kr. Coca-Cola eller Fanta", null),
+    ).toEqual(["Coca-Cola", "Fanta"]);
+  });
+
+  // The existing elliptical-compound rule shares only a known head ("suppe");
+  // #98 tracks expanding compounds more fully ("Oksekødssuppe").
   it("expands elliptical compounds before splitting", () => {
     expect(alternativeTitles("Okse- eller hønsekødssuppe", null)).toEqual([
       "Oksesuppe",

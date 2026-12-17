@@ -1,20 +1,7 @@
-import {
-  and,
-  eq,
-  inArray,
-  isNotNull,
-  ne,
-  notInArray,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, notInArray, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
-import {
-  chunkArray,
-  D1_IN_CLAUSE_CHUNK_SIZE,
-  type DrizzleDb,
-} from "./database.js";
+import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE, type DrizzleDb } from "./database.js";
 import { offerProducts, offers } from "./schema.js";
 
 /**
@@ -57,6 +44,13 @@ export function mirrorOfferProductLinks(
   );
 }
 
+/**
+ * Links per multi-row insert: each row binds two parameters, so this many
+ * rows bind as many parameters as an `IN` clause of
+ * {@link D1_IN_CLAUSE_CHUNK_SIZE} items, below D1's limit.
+ */
+const LINK_ROWS_PER_INSERT = D1_IN_CLAUSE_CHUNK_SIZE / 2;
+
 /** The Products an Offer links to (ADR-0010). */
 export interface OfferProductSet {
   offerId: string;
@@ -80,8 +74,7 @@ export function replaceOfferProductLinks(
       (chunk) =>
         db.delete(offerProducts).where(inArray(offerProducts.offerId, chunk)),
     ),
-    // Two bound parameters per row keep each insert within D1's limit.
-    ...chunkArray(rows, D1_IN_CLAUSE_CHUNK_SIZE / 2).map((chunk) =>
+    ...chunkArray(rows, LINK_ROWS_PER_INSERT).map((chunk) =>
       db.insert(offerProducts).values(chunk),
     ),
   ];
@@ -111,6 +104,7 @@ export function offersLinkedOnlyTo(db: DrizzleDb, productId: string) {
       ),
     );
 }
+
 
 /**
  * A statement that links every Offer linked to `fromProductId` to
