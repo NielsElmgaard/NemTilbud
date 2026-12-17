@@ -1,8 +1,14 @@
-import type {
-  ItemTypeComparison,
-  ItemTypeComparisonEntry,
+import { useMemo } from "react";
+import {
+  compareItemTypeOffers,
+  type ItemTypeComparison,
+  type ItemTypeComparisonEntry,
 } from "../../shared/item-type-comparison.js";
-import type { StandardUnit } from "../../shared/types.js";
+import type {
+  OfferDto,
+  OfferProductDto,
+  StandardUnit,
+} from "../../shared/types.js";
 import {
   formatDanishPrice,
   formatUnitPrice,
@@ -17,7 +23,7 @@ function ComparisonRows({
   entries: readonly ItemTypeComparisonEntry[];
 }) {
   return (
-    <ul className="alternatives-list" aria-label={label}>
+    <ul className="item-type-comparison-list" aria-label={label}>
       {entries.map(({ offer, product }) => {
         const unitPrice = formatUnitPrice(
           offer.unitPriceMin,
@@ -25,9 +31,9 @@ function ComparisonRows({
           offer.standardUnit,
         );
         return (
-          <li key={offer.id} className="alternative-item">
-            <div className="alternative-shared-offer">
-              <p className="alternative-shared-title">{product.name}</p>
+          <li key={offer.id} className="item-type-comparison-item">
+            <div className="item-type-comparison-offer">
+              <p className="item-type-comparison-title">{product.name}</p>
               <div className="alternative-top">
                 <span
                   className="chain-badge chain-badge-sm"
@@ -97,6 +103,29 @@ export function ItemTypeComparisonList({
         </>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * An Offer compared with the other current Offers of its Product's Item Type
+ * (ADR-0011), or null when the Product has no Item Type.
+ */
+export function useItemTypeComparison(
+  currentOffers: readonly OfferDto[],
+  product: OfferProductDto | undefined,
+  offer: OfferDto,
+): { itemTypeName: string; comparison: ItemTypeComparison } | null {
+  const itemTypeId = product?.itemTypeId ?? null;
+  const itemTypeName = product?.itemTypeName ?? null;
+  return useMemo(
+    () =>
+      itemTypeId && itemTypeName
+        ? {
+            itemTypeName,
+            comparison: compareItemTypeOffers(currentOffers, itemTypeId, offer),
+          }
+        : null,
+    [currentOffers, itemTypeId, itemTypeName, offer],
   );
 }
 
