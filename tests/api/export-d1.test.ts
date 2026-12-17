@@ -331,17 +331,8 @@ describe("D1 SQL migration export", () => {
       const sourceRows = source.sqlite
         .prepare(`SELECT * FROM "${tableName}" ORDER BY rowid ASC`)
         .all();
-      // The local schema's columns: D1 may still hold a column the local
-      // schema has dropped (offers.product_id until it is dropped, #109).
-      const columns = (
-        source.sqlite.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{
-          name: string;
-        }>
-      )
-        .map((col) => `"${col.name}"`)
-        .join(", ");
       const targetRows = target
-        .prepare(`SELECT ${columns} FROM "${tableName}" ORDER BY rowid ASC`)
+        .prepare(`SELECT * FROM "${tableName}" ORDER BY rowid ASC`)
         .all();
       expect(targetRows).toEqual(sourceRows);
       expect(targetRows.length).toBeGreaterThan(0);

@@ -22,6 +22,7 @@ import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
 const OFFER_PRODUCTS_MIGRATION = "0004_offer_products.sql";
 const CLEAR_PRODUCT_ID_MIGRATION = "0005_clear_offers_product_id.sql";
+const DROP_PRODUCT_ID_MIGRATION = "0006_drop_offers_product_id.sql";
 
 /** The one Product an Offer links to. */
 function productOf(sqlite: Database.Database, offerId: string): string {
@@ -168,7 +169,7 @@ describe("offer_products as the only Offer→Product link (#102, #109)", () => {
     }
   });
 
-  it("fills one link per Offer with a Product, and none for an Offer without one, when the D1 migrations run over existing data, then clear offers.product_id and keep the links", async () => {
+  it("fills one link per Offer with a Product, and none for an Offer without one, when the D1 migrations run over existing data, then clear and drop offers.product_id and keep the links", async () => {
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
     sqlite.pragma("foreign_keys = ON");
@@ -196,11 +197,17 @@ describe("offer_products as the only Offer→Product link (#102, #109)", () => {
     expect(storedOfferProductLinks(sqlite)).toEqual(filledLinks);
 
     await fakeD1.exec!(
-      readAllD1MigrationsSql((name) => name >= CLEAR_PRODUCT_ID_MIGRATION),
+      readAllD1MigrationsSql((name) => name === CLEAR_PRODUCT_ID_MIGRATION),
     );
     expect(
       sqlite.prepare("SELECT COUNT(*) AS n FROM offers WHERE product_id IS NOT NULL").get(),
     ).toEqual({ n: 0 });
+    expect(storedOfferProductLinks(sqlite)).toEqual(filledLinks);
+
+    await fakeD1.exec!(
+      readAllD1MigrationsSql((name) => name >= DROP_PRODUCT_ID_MIGRATION),
+    );
+    expect(offerColumns(sqlite)).not.toContain("product_id");
     expect(storedOfferProductLinks(sqlite)).toEqual(filledLinks);
     expect(sqlite.pragma("foreign_key_check")).toEqual([]);
   });
