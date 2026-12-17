@@ -6,6 +6,7 @@ import {
   findItemTypeAliasRule,
   hasCategoryReassignmentRule,
   offerProductTitles,
+  resolveProductItemType,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
@@ -56,7 +57,6 @@ import {
   NONFOOD_CATEGORY_ID,
   type OfferClassificationResult,
   type OfferClassifier,
-  productItemType,
   promoteProductCandidateToNonFood,
   shouldUpgradeFallbackCategory,
   slugifyDanish,
@@ -1482,23 +1482,22 @@ export class BackfillService {
         }
       }
     }
-    const clusterItemType = (cluster: ProductCluster, name: string) => {
-      const rule =
-        itemTypeRuleByProductId.get(cluster.survivingProductId) ??
-        findItemTypeAliasRule(inputs.persistedAliasRules, cluster.normalizedKey);
-      if (rule) {
-        return rule.targetItemTypeId;
-      }
-      return productItemType(
-        name,
-        cluster.targetCategoryId,
-        cluster.offers.some(
+    const clusterItemType = (cluster: ProductCluster, name: string) =>
+      resolveProductItemType({
+        itemTypeRule:
+          itemTypeRuleByProductId.get(cluster.survivingProductId) ??
+          findItemTypeAliasRule(
+            inputs.persistedAliasRules,
+            cluster.normalizedKey,
+          ),
+        productName: name,
+        categoryId: cluster.targetCategoryId,
+        fromMultiItemOffer: cluster.offers.some(
           (member) =>
             !member.isAlternative &&
             isMultiItemOffer(member.offer.title, member.offer.description),
         ),
-      );
-    };
+      });
     let itemTypeChangesCount = 0;
 
     const productsToInsert: ProductCluster[] = [];

@@ -8,6 +8,7 @@ import type {
 import {
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
+  productItemType,
 } from "../matching/offer-classifier.js";
 import {
   offerAliasTitleKey,
@@ -76,6 +77,28 @@ export function findItemTypeAliasRule(
       r.ruleType === "item_type_assignment" &&
       r.matchScope === "item_type_product_key" &&
       r.matchKey === productNormalizedKey,
+  );
+}
+
+/**
+ * The Item Type a Product gets (ADR-0011): its `item_type_assignment` Alias
+ * Rule's, which wins over the keywords even for a non-food Product, else the
+ * keywords' (none for non-food or the Product of a Multi-item Offer). Sync
+ * and backfill both decide here, so they agree.
+ */
+export function resolveProductItemType(params: {
+  itemTypeRule: PersistedAliasRuleRecord | undefined;
+  productName: string;
+  categoryId: string;
+  fromMultiItemOffer: boolean;
+}): string | null {
+  if (params.itemTypeRule) {
+    return params.itemTypeRule.targetItemTypeId;
+  }
+  return productItemType(
+    params.productName,
+    params.categoryId,
+    params.fromMultiItemOffer,
   );
 }
 
