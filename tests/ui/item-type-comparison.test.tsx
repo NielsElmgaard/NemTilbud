@@ -3,6 +3,7 @@ import {
   cleanup,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,7 +16,7 @@ import { insertOffer, insertProduct } from "../helpers/offer-product-seed.js";
 
 /**
  * The Offer detail view compares the Offer with other current Offers of the
- * same Item Type, from every Chain and Brand (ADR-0011, #126).
+ * same Item Type, from every selected Chain and every Brand (ADR-0011, #126).
  */
 
 afterEach(() => {
@@ -222,7 +223,7 @@ function rowsOf(list: HTMLElement): string[] {
 }
 
 describe("Item Type comparison in the Offer detail view (#126)", () => {
-  it("lists the other current flæskesteg Offers from every Chain, kr/kg ranked by Unit Price and kr/stk after, unranked", async () => {
+  it("lists the other current flæskesteg Offers from every selected Chain, kr/kg ranked by Unit Price and kr/stk after, unranked", async () => {
     renderAppAgainstServer();
     const dialog = await openDetail("Flæskesteg Af Dansk Gris");
 
@@ -249,6 +250,49 @@ describe("Item Type comparison in the Offer detail view (#126)", () => {
 
     // The viewed Offer and next week's Offer are not listed.
     expect(within(comparison).queryByText(/Netto|MENY/)).not.toBeInTheDocument();
+  });
+
+  it("lists no Offers from a Chain the user has deselected", async () => {
+    renderAppAgainstServer();
+    const user = userEvent.setup();
+    await screen.findByRole(
+      "button",
+      { name: "Flæskesteg Af Dansk Gris" },
+      { timeout: 3000 },
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Filtre$/i }));
+    const filterDialog = await screen.findByRole("dialog", { name: "Filtre" });
+    await user.click(within(filterDialog).getByRole("button", { name: "Lidl" }));
+    await user.click(
+      within(filterDialog).getByRole("button", { name: /Vis \d+ tilbud/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: "MADVÆRKET Flæskesteg" }),
+      ).not.toBeInTheDocument();
+    });
+
+    const dialog = await openDetail("Flæskesteg Af Dansk Gris");
+    const comparison = within(dialog).getByRole("region", {
+      name: /Flæskesteg på tilbud/,
+    });
+    const rankedRows = rowsOf(
+      within(comparison).getByRole("list", { name: "Pris pr. kg" }),
+    );
+    expect(rankedRows).toHaveLength(1);
+    expect(rankedRows[0]).toContain("Coop ovnklar flæskesteg");
+    expect(rankedRows[0]).toContain("365discount");
+    const unrankedRows = rowsOf(
+      within(comparison).getByRole("list", {
+        name: "Kan ikke sammenlignes (anden enhed)",
+      }),
+    );
+    expect(unrankedRows).toHaveLength(1);
+    expect(unrankedRows[0]).toContain("REMA 1000 Færdigstegt flæskesteg");
+    expect(
+      within(comparison).queryByText(/MADVÆRKET|Lidl/),
+    ).not.toBeInTheDocument();
   });
 
   it("compares an Offer from next week's Circular with the current Offers only", async () => {
