@@ -1,0 +1,345 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp } from "../../src/server/app.js";
+import {
+  BackfillService,
+  formatBackfillReportText,
+} from "../../src/server/backfill/backfill-service.js";
+import { runCliBackfill } from "../../src/server/cli/backfill.js";
+import { runD1CliBackfill } from "../../src/server/cli/backfill-d1.js";
+import { type AppDatabase, createDatabase } from "../../src/server/db/client.js";
+import type { CircularDataSource } from "../../src/server/ingestion/circular-data-source.js";
+import type {
+  AliasRulesResponse,
+  OffersResponse,
+  ProductsResponse,
+  ShoppingListResponse,
+  WatchesResponse,
+} from "../../src/shared/types.js";
+
+/**
+ * The backfill splits stored Alternative Offers the way sync does, and keeps
+ * a combined Product that a Watch, Shopping List entry or Alias Rule points
+ * at (#107, ADR-0010).
+ */
+
+const NOW = new Date("2026-11-30T10:00:00.000Z");
+const SYNCED_AT = "2026-11-29T08:00:00.000Z";
+
+const EMPTY_DATA_SOURCE: CircularDataSource = {
+  sourceName: "fake",
+  async fetchCirculars() {
+    return [];
+  },
+  async fetchOffers() {
+    return [];
+  },
+};
+
+/** A combined Product, as sync made one for the whole "eller" title before #105. */
+const COMBINED = [
+  {
+    chainId: "netto",
+    offerKey: "cola",
+    productId: "prod:coca-cola-fanta",
+    normalizedKey: "coca-cola-fanta",
+    title: "Coca-Cola eller Fanta",
+    brand: "Coca-Cola",
+    categoryId: "drikkevarer",
+  },
+  {
+    chainId: "rema-1000",
+    offerKey: "beer",
+    productId: "prod:tuborg-carlsberg-groen-pilsner",
+    normalizedKey: "tuborg-carlsberg-groen-pilsner",
+    title: "Tuborg Grøn eller Carlsberg Pilsner",
+    brand: "Tuborg",
+    categoryId: "oel-vin-og-spiritus",
+  },
+  {
+    chainId: "lidl",
+    offerKey: "pepsi",
+    productId: "prod:pepsi-faxe-kondi",
+    normalizedKey: "pepsi-faxe-kondi",
+    title: "Pepsi eller Faxe Kondi",
+    brand: "Pepsi",
+    categoryId: "drikkevarer",
+  },
+] as const;
+
+function offerId(combined: (typeof COMBINED)[number]): string {
+  return `${combined.chainId}:fake:${combined.chainId}-w49:${combined.offerKey}`;
+}
+
+/**
+ * Three Alternative Offers, each linked to its combined Product. A Watch and
+ * a Shopping List entry point at the Coca-Cola/Fanta Product, an Alias Rule
+ * is keyed on the Tuborg/Carlsberg Product, and nothing points at the
+ * Pepsi/Faxe Kondi Product.
+ */
+function seedCombinedProducts(db: AppDatabase): void {
+  const sqlite = db.sqlite!;
+  for (const combined of COMBINED) {
+    const circularId = `fake:${combined.chainId}-w49`;
+    sqlite
+      .prepare(
+        `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
+           valid_to, published_at, is_non_food, offer_count, raw_snapshot,
+           first_synced_at, last_synced_at)
+         VALUES (?, ?, 'fake', ?, 'Uge 49', '2026-11-28T23:00:00.000Z',
+           '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 0, 1, '{}', ?, ?)`,
+      )
+      .run(circularId, combined.chainId, `${combined.chainId}-w49`, SYNCED_AT, SYNCED_AT);
+    sqlite
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        combined.productId,
+        combined.title,
+        combined.normalizedKey,
+        combined.brand,
+        combined.categoryId,
+        SYNCED_AT,
+        SYNCED_AT,
+      );
+    sqlite
+      .prepare(
+        `INSERT INTO offers (id, chain_id, circular_id, source, external_id, title,
+           description, total_price, valid_from, valid_to, published_at,
+           circular_page, is_non_food, product_id, category_id, brand,
+           unit_price_min, unit_price_max, standard_unit, min_buy_quantity,
+           pack_size_display, raw_snapshot, first_synced_at, last_synced_at)
+         VALUES (?, ?, ?, 'fake', ?, ?, '1,5 l', 15, '2026-11-28T23:00:00.000Z',
+           '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 1, 0, ?, ?, ?,
+           10, 10, 'l', 1, '1,5 l', '{}', ?, ?)`,
+      )
+      .run(
+        offerId(combined),
+        combined.chainId,
+        circularId,
+        combined.offerKey,
+        combined.title,
+        combined.productId,
+        combined.categoryId,
+        combined.brand,
+        SYNCED_AT,
+        SYNCED_AT,
+      );
+    sqlite
+      .prepare(`INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)`)
+      .run(offerId(combined), combined.productId);
+  }
+
+  sqlite
+    .prepare(
+      `INSERT INTO watches (name, target_type, target_product_id, condition_type,
+         is_active, created_at, updated_at)
+       VALUES ('Cola eller Fanta', 'product', 'prod:coca-cola-fanta', 'any', 1, ?, ?)`,
+    )
+    .run(SYNCED_AT, SYNCED_AT);
+  sqlite
+    .prepare(
+      `INSERT INTO shopping_list_entries (kind, label, quantity, checked,
+         selected_offer_id, product_id, category_id, created_at, updated_at)
+       VALUES ('offer', 'Coca-Cola eller Fanta', 1, 0, ?, 'prod:coca-cola-fanta',
+         'drikkevarer', ?, ?)`,
+    )
+    .run(offerId(COMBINED[0]), SYNCED_AT, SYNCED_AT);
+  sqlite
+    .prepare(
+      `INSERT INTO alias_rules (rule_type, match_scope, match_key, source_label,
+         source_product_id, target_product_id, target_category_id, created_at, updated_at)
+       VALUES ('category_reassignment', 'product_key', 'tuborg-carlsberg-groen-pilsner',
+         'Tuborg Grøn eller Carlsberg Pilsner', 'prod:tuborg-carlsberg-groen-pilsner',
+         'prod:tuborg-carlsberg-groen-pilsner', 'oel-vin-og-spiritus', ?, ?)`,
+    )
+    .run(SYNCED_AT, SYNCED_AT);
+}
+
+async function readThroughApi(db: AppDatabase) {
+  const app = createApp({ db, dataSource: EMPTY_DATA_SOURCE, clock: () => NOW });
+  const get = async <T>(url: string) => (await (await app.request(url)).json()) as T;
+  const offersBody = await get<OffersResponse>("/api/offers?includeNonFood=true");
+  const productNamesByOfferTitle = new Map<string, string[]>();
+  for (const group of offersBody.groups) {
+    for (const offer of [group.bestOffer, ...group.alternativeOffers]) {
+      productNamesByOfferTitle.set(
+        offer.title,
+        offer.products.map((p) => p.name).sort(),
+      );
+    }
+  }
+  return {
+    productNamesByOfferTitle,
+    productIds: (await get<ProductsResponse>("/api/products")).products
+      .map((p) => p.id)
+      .sort(),
+    watches: (await get<WatchesResponse>("/api/watches")).watches,
+    shoppingList: (await get<ShoppingListResponse>("/api/shopping-list")).entries,
+    aliasRules: (await get<AliasRulesResponse>("/api/alias-rules")).rules,
+  };
+}
+
+describe("Backfill splits stored Alternative Offers (#107)", () => {
+  const closables: Array<{ close(): void }> = [];
+  afterEach(() => {
+    while (closables.length > 0) closables.pop()?.close();
+  });
+
+  function setup() {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    seedCombinedProducts(db);
+    return { db, service: new BackfillService({ db, clock: () => NOW }) };
+  }
+
+  it("a dry-run reports the split and every reference to a combined Product, and writes nothing", async () => {
+    const { db, service } = setup();
+    const before = await readThroughApi(db);
+
+    const report = await service.run({ dryRun: true });
+
+    expect(report.summary.alternativeOffersSplitCount).toBe(3);
+    expect(report.summary.productsCreatedCount).toBe(6);
+    expect(report.summary.combinedProductsDeletedCount).toBe(1);
+    expect(report.combinedProductReferences.watches).toEqual([
+      expect.objectContaining({
+        name: "Cola eller Fanta",
+        productId: "prod:coca-cola-fanta",
+      }),
+    ]);
+    expect(report.combinedProductReferences.shoppingListEntries).toEqual([
+      expect.objectContaining({
+        label: "Coca-Cola eller Fanta",
+        productId: "prod:coca-cola-fanta",
+      }),
+    ]);
+    expect(report.combinedProductReferences.aliasRules).toEqual([
+      expect.objectContaining({
+        ruleType: "category_reassignment",
+        matchScope: "product_key",
+        matchKey: "tuborg-carlsberg-groen-pilsner",
+        targetProductId: "prod:tuborg-carlsberg-groen-pilsner",
+      }),
+    ]);
+
+    expect(await readThroughApi(db)).toEqual(before);
+  });
+
+  it("an apply splits the Offers and leaves what pointed at a combined Product pointing at it; a second apply changes nothing", async () => {
+    const { db, service } = setup();
+
+    await service.run({ dryRun: false });
+
+    expect(db.sqlite.pragma("foreign_key_check")).toEqual([]);
+    const after = await readThroughApi(db);
+    expect(after.productNamesByOfferTitle).toEqual(
+      new Map([
+        ["Coca-Cola eller Fanta", ["Coca-Cola", "Fanta"]],
+        ["Tuborg Grøn eller Carlsberg Pilsner", ["Carlsberg Pilsner", "Tuborg Grøn"]],
+        ["Pepsi eller Faxe Kondi", ["Faxe Kondi", "Pepsi"]],
+      ]),
+    );
+    expect(after.productIds).toContain("prod:coca-cola-fanta");
+    expect(after.productIds).toContain("prod:tuborg-carlsberg-groen-pilsner");
+    expect(after.productIds).not.toContain("prod:pepsi-faxe-kondi");
+    expect(after.watches.map((w) => w.targetProductId)).toEqual([
+      "prod:coca-cola-fanta",
+    ]);
+    expect(after.shoppingList.map((e) => e.productId)).toEqual([
+      "prod:coca-cola-fanta",
+    ]);
+    expect(after.aliasRules).toEqual([
+      expect.objectContaining({
+        matchKey: "tuborg-carlsberg-groen-pilsner",
+        targetProductId: "prod:tuborg-carlsberg-groen-pilsner",
+      }),
+    ]);
+
+    const second = await service.run({ dryRun: false });
+    expect(second.summary.hasChanges).toBe(false);
+    expect(await readThroughApi(db)).toEqual(after);
+  });
+
+  it("the local CLI and the D1 CLI report the same split", async () => {
+    const local = createDatabase(":memory:");
+    const remote = createDatabase(":memory:");
+    closables.push(local, remote);
+    seedCombinedProducts(local);
+    seedCombinedProducts(remote);
+
+    const localReport = await runCliBackfill({
+      db: local,
+      dryRun: true,
+      clock: () => NOW,
+      silent: true,
+    });
+    const d1Report = await runD1CliBackfill({
+      accountId: "acc",
+      databaseId: "db",
+      apiToken: "tok",
+      fetchImpl: d1HttpApiBackedBy(remote),
+      dryRun: true,
+      clock: () => NOW,
+      silent: true,
+    });
+
+    expect(d1Report.summary).toEqual(localReport.summary);
+    expect(d1Report.combinedProductReferences).toEqual(
+      localReport.combinedProductReferences,
+    );
+  });
+
+  it("the text report shows the split counts and lists each reference to a combined Product", async () => {
+    const { service } = setup();
+
+    const text = formatBackfillReportText(await service.run({ dryRun: true }));
+
+    expect(text).toContain(
+      "Alternative tilbud: 3 splittet, -1 kombinerede produkter slettet",
+    );
+    expect(text).toContain("Peger på kombinerede produkter (beholdes uden tilbud):");
+    expect(text).toContain('  - Watch "Cola eller Fanta" -> prod:coca-cola-fanta');
+    expect(text).toContain(
+      '  - Indkøbsliste "Coca-Cola eller Fanta" -> prod:coca-cola-fanta',
+    );
+    expect(text).toContain(
+      "  - Aliasregel category_reassignment product_key:tuborg-carlsberg-groen-pilsner -> prod:tuborg-carlsberg-groen-pilsner",
+    );
+  });
+});
+
+/** A Cloudflare D1 HTTP API, as the D1 CLI calls it, over a local database. */
+function d1HttpApiBackedBy(db: AppDatabase): typeof fetch {
+  const sqlite = db.sqlite!;
+  return async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      sql?: string;
+      params?: unknown[];
+      batch?: Array<{ sql: string; params?: unknown[] }>;
+    };
+    const execQuery = (sqlText: string, params: unknown[] = []) => {
+      const stmt = sqlite.prepare(sqlText);
+      if (url.endsWith("/raw")) {
+        const rows = stmt.reader ? (stmt.raw(true).all(...params) as unknown[][]) : [];
+        return { success: true, results: { rows }, meta: { changes: 0 } };
+      }
+      if (stmt.reader) {
+        return { success: true, results: stmt.all(...params), meta: { changes: 0 } };
+      }
+      const info = stmt.run(...params);
+      return { success: true, results: [], meta: { changes: info.changes } };
+    };
+    const result = body.batch
+      ? sqlite.transaction(() =>
+          body.batch!.map((item) => execQuery(item.sql, item.params ?? [])),
+        )()
+      : [execQuery(body.sql ?? "", body.params ?? [])];
+    return new Response(JSON.stringify({ success: true, result }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+}

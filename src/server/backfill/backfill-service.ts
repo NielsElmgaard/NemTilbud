@@ -4,6 +4,7 @@ import type { StandardUnit } from "../../shared/types.js";
 import {
   AliasRuleOfferClassifier,
   hasCategoryReassignmentRule,
+  hasTitleReassignmentRule,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
@@ -13,9 +14,9 @@ import {
 import { type AppDatabase, batchInChunks } from "../db/database.js";
 import {
   linkedProductIdsColumn,
-  mirrorOfferProductLinks,
   parseLinkedProductIds,
   primaryLinkedProduct,
+  replaceOfferProductLinks,
 } from "../db/offer-product-links.js";
 import {
   aliasRules,
@@ -37,6 +38,10 @@ import {
   type ExistingOfferRow,
   OfferDuplicateReconciler,
 } from "../ingestion/offer-duplicate-reconciler.js";
+import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../matching/alternative-offers.js";
 import {
   makesProductNonFood,
   resolveOfferNonFood,
@@ -175,7 +180,34 @@ export interface BackfillAuditSummary {
   shoppingListEntriesUpdatedCount: number;
   watchesUpdatedCount: number;
   aliasRulesUpdatedCount: number;
+  /** Alternative Offers newly linked to one Product per alternative (ADR-0010). */
+  alternativeOffersSplitCount: number;
+  /** Combined Products deleted because nothing points at them any more. */
+  combinedProductsDeletedCount: number;
   hasChanges: boolean;
+}
+
+/**
+ * A Watch, Shopping List entry or Alias Rule that points at a combined
+ * Product: one made for an Alternative Offer's whole title. The backfill does
+ * not move it to one of the alternatives, so it keeps that Product, without
+ * Offers (ADR-0010).
+ */
+export interface BackfillCombinedProductReferences {
+  watches: Array<{ watchId: number; name: string; productId: string }>;
+  shoppingListEntries: Array<{
+    entryId: number;
+    label: string;
+    productId: string;
+  }>;
+  /** Rules keyed on a combined Product's key or targeting a combined Product. */
+  aliasRules: Array<{
+    ruleId: number;
+    ruleType: string;
+    matchScope: string;
+    matchKey: string;
+    targetProductId: string | null;
+  }>;
 }
 
 export interface BackfillAuditReport {
@@ -184,6 +216,7 @@ export interface BackfillAuditReport {
   categoryChanges: BackfillCategoryChangeExample[];
   productMerges: BackfillProductMergeExample[];
   productSplits: BackfillProductSplitExample[];
+  combinedProductReferences: BackfillCombinedProductReferences;
   anomalies: {
     wideUnitPriceRangesCount: number;
     wideUnitPriceRanges: BackfillWideUnitPriceAnomaly[];
@@ -206,30 +239,47 @@ interface ExistingProductRow {
   updatedAt: string;
 }
 
-type OfferRow = typeof offers.$inferSelect;
+/**
+ * A stored Offer. `productId` is its primary linked Product and
+ * `storedProductIds` every Product `offer_products` links it to (ADR-0010).
+ */
+type OfferRow = typeof offers.$inferSelect & {
+  storedProductIds: readonly string[];
+};
 
 /** Primary price and Member Requirement columns re-derived from stored raw data. */
 interface OfferPricingPlan extends MemberPricingColumns {
   totalPrice: number;
 }
 
-interface ComputedOfferPlan {
+/**
+ * What a Product cluster is planned from: an Offer, or one alternative of an
+ * Alternative Offer the backfill splits (ADR-0010).
+ */
+interface ClusterMember {
   offer: OfferRow;
   /** Listed in a Non-food Circular, directly or through a merged duplicate (#75). */
   listedInNonFoodCircular: boolean;
-  rawQuantity: ExternalQuantity | null;
-  pricing: OfferPricingPlan;
-  unitPrice: BackfillUnitPriceSnapshot;
   classification: OfferClassificationResult;
   resolvedCategoryId: string;
   resolvedIsNonFood: boolean;
   resolvedBrand: string | null;
   aliasTargetProductId: string | null;
+  /** An alternative of an Offer linked to one Product per alternative. */
+  isAlternative: boolean;
+}
+
+interface ComputedOfferPlan extends ClusterMember {
+  rawQuantity: ExternalQuantity | null;
+  pricing: OfferPricingPlan;
+  unitPrice: BackfillUnitPriceSnapshot;
+  /** One per alternative of an Alternative Offer; empty for any other Offer. */
+  alternatives: ClusterMember[];
 }
 
 interface ProductCluster {
   normalizedKey: string;
-  offers: ComputedOfferPlan[];
+  offers: ClusterMember[];
   survivingProductId: string;
   isNewProduct: boolean;
   targetName: string;
@@ -298,6 +348,10 @@ function memberPricingEqual(offer: OfferRow, pricing: OfferPricingPlan): boolean
     numbersEqual(offer.memberMinBasketSpend, pricing.memberMinBasketSpend) &&
     Boolean(offer.memberPriceUnparsed) === pricing.memberPriceUnparsed
   );
+}
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
 }
 
 function numbersEqual(a: number | null, b: number | null): boolean {
@@ -553,12 +607,15 @@ export class BackfillService {
         shoppingListEntriesUpdatedCount: mutations.shoppingListUpdates.length,
         watchesUpdatedCount: mutations.watchUpdates.length,
         aliasRulesUpdatedCount: mutations.aliasRuleUpdates.length,
+        alternativeOffersSplitCount: mutations.alternativeOffersSplitCount,
+        combinedProductsDeletedCount: mutations.combinedProductsDeletedCount,
         hasChanges,
       },
       unitPriceChanges: mutations.unitPriceChanges,
       categoryChanges: mutations.categoryChanges,
       productMerges: mutations.productMerges,
       productSplits: mutations.productSplits,
+      combinedProductReferences: mutations.combinedProductReferences,
       anomalies,
     };
   }
@@ -649,6 +706,7 @@ export class BackfillService {
       this.db.db
         .select({
           id: shoppingListEntries.id,
+          label: shoppingListEntries.label,
           selectedOfferId: shoppingListEntries.selectedOfferId,
           productId: shoppingListEntries.productId,
           categoryId: shoppingListEntries.categoryId,
@@ -659,6 +717,7 @@ export class BackfillService {
       this.db.db
         .select({
           id: watches.id,
+          name: watches.name,
           targetProductId: watches.targetProductId,
         })
         .from(watches)
@@ -698,12 +757,8 @@ export class BackfillService {
     };
   }
 
-  /**
-   * Every Offer, with the Product it is linked to now read from
-   * `offer_products` (ADR-0010). The backfill still plans one Product per
-   * Offer, so an Offer stands for its first linked Product.
-   */
-  private async loadOfferRows(): Promise<(typeof offers.$inferSelect)[]> {
+  /** Every Offer, with the Products `offer_products` links it to (ADR-0010). */
+  private async loadOfferRows(): Promise<OfferRow[]> {
     const { productId: _legacyProductId, ...offerColumns } =
       getTableColumns(offers);
     const rows = await this.db.db
@@ -711,12 +766,14 @@ export class BackfillService {
       .from(offers)
       .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
       .all();
-    return rows.map(({ linkedProductIdsJson, ...row }) => ({
-      ...row,
-      productId:
-        primaryLinkedProduct(parseLinkedProductIds(linkedProductIdsJson)) ??
-        null,
-    }));
+    return rows.map(({ linkedProductIdsJson, ...row }) => {
+      const storedProductIds = parseLinkedProductIds(linkedProductIdsJson);
+      return {
+        ...row,
+        productId: primaryLinkedProduct(storedProductIds) ?? null,
+        storedProductIds,
+      };
+    });
   }
 
   private replayClassification(
@@ -780,21 +837,27 @@ export class BackfillService {
     // Pass 2: Classify using AliasRuleOfferClassifier backed by an isolated
     // fresh-products-only base classifier, so Alias Rules execute with full
     // precedence without stale DB products polluting deterministic matching.
+    // An Alternative Offer's whole title is classified without becoming a
+    // fresh Product, as on sync: only its alternatives become Products.
     const pass2FreshProducts: ExistingProductCandidate[] = [];
-    const freshOnlyBaseClassifier: OfferClassifier = {
-      classify: (input) => {
-        const res = this.baseClassifier.classify({
-          ...input,
-          existingProducts: pass2FreshProducts,
-        });
-        trackFreshClassification(pass2FreshProducts, res, input.isNonFood);
-        return res;
-      },
-    };
-    const effectiveClassifier = new AliasRuleOfferClassifier({
-      loadRules: () => persistedAliasRules,
-      baseClassifier: freshOnlyBaseClassifier,
-    });
+    const freshOnlyClassifier = (track: boolean) =>
+      new AliasRuleOfferClassifier({
+        loadRules: () => persistedAliasRules,
+        baseClassifier: {
+          classify: (input) => {
+            const res = this.baseClassifier.classify({
+              ...input,
+              existingProducts: pass2FreshProducts,
+            });
+            if (track) {
+              trackFreshClassification(pass2FreshProducts, res, input.isNonFood);
+            }
+            return res;
+          },
+        },
+      });
+    const effectiveClassifier = freshOnlyClassifier(true);
+    const untrackedClassifier = freshOnlyClassifier(false);
 
     const titleRuleKeys = new Set(
       persistedAliasRules
@@ -824,14 +887,65 @@ export class BackfillService {
       const listedInNonFoodCircular = listedOfferIds.has(offer.id);
       const rawQuantity = parseRawQuantity(offer.rawQuantityJson);
 
-      const classification = effectiveClassifier.classify({
+      // As on sync, an Alternative Offer links to one Product per
+      // alternative, unless a title-scoped Alias Rule assigns its whole
+      // title to one Product (ADR-0010).
+      const titles = hasTitleReassignmentRule(
+        persistedAliasRules,
+        offer.title,
+        offer.description,
+        aliasTargetCandidates,
+      )
+        ? [offer.title]
+        : alternativeTitles(offer.title, offer.description);
+      const classificationInput = {
         title: offer.title,
         description: offer.description,
         isNonFood: listedInNonFoodCircular,
         chainId: offer.chainId,
         existingProducts: aliasTargetCandidates,
         categories: allCategories,
-      });
+      };
+      const classification = (
+        titles.length > 1 ? untrackedClassifier : effectiveClassifier
+      ).classify(classificationInput);
+      const alternatives: ClusterMember[] =
+        titles.length > 1
+          ? classifyAlternatives(
+              effectiveClassifier,
+              classificationInput,
+              titles,
+            ).map(({ title, classification: alternative }) => {
+              const { categoryId } = resolveOfferNonFood({
+                title,
+                description: offer.description,
+                listedInNonFoodCircular,
+                classifiedCategoryId: alternative.categoryId,
+                hasCategoryOverride: hasCategoryReassignmentRule(
+                  persistedAliasRules,
+                  title,
+                  offer.description,
+                  alternative.normalizedKey,
+                  validCategoryIdSet,
+                ),
+                validCategoryIds: validCategoryIdSet,
+              });
+              return {
+                offer,
+                listedInNonFoodCircular,
+                classification: alternative,
+                resolvedCategoryId: categoryId,
+                resolvedIsNonFood: isNonFoodCategory(categoryId),
+                resolvedBrand: alternative.brand,
+                aliasTargetProductId:
+                  alternative.matchedExistingProduct &&
+                  aliasTargetIds.has(alternative.productId)
+                    ? alternative.productId
+                    : null,
+                isAlternative: true,
+              };
+            })
+          : [];
 
       const hasCategoryOverride = hasCategoryReassignmentRule(
         persistedAliasRules,
@@ -892,23 +1006,28 @@ export class BackfillService {
         resolvedIsNonFood,
         resolvedBrand: classification.brand,
         aliasTargetProductId,
+        isAlternative: false,
+        alternatives,
       };
       offerPlans.push(plan);
 
-      let cluster = clustersByNormalizedKey.get(classification.normalizedKey);
-      if (!cluster) {
-        cluster = {
-          normalizedKey: classification.normalizedKey,
-          offers: [],
-          survivingProductId: "",
-          isNewProduct: false,
-          targetName: classification.productName,
-          targetBrand: classification.brand,
-          targetCategoryId: resolvedCategoryId,
-        };
-        clustersByNormalizedKey.set(classification.normalizedKey, cluster);
+      for (const member of alternatives.length > 0 ? alternatives : [plan]) {
+        const { normalizedKey, productName, brand } = member.classification;
+        let cluster = clustersByNormalizedKey.get(normalizedKey);
+        if (!cluster) {
+          cluster = {
+            normalizedKey,
+            offers: [],
+            survivingProductId: "",
+            isNewProduct: false,
+            targetName: productName,
+            targetBrand: brand,
+            targetCategoryId: member.resolvedCategoryId,
+          };
+          clustersByNormalizedKey.set(normalizedKey, cluster);
+        }
+        cluster.offers.push(member);
       }
-      cluster.offers.push(plan);
     }
 
     return {
@@ -1047,7 +1166,10 @@ export class BackfillService {
 
       const candidateCounts = new Map<string, number>();
       for (const p of cluster.offers) {
+        // An alternative does not claim its Offer's combined Product: a Watch
+        // on that Product would then silently watch this one alternative.
         if (
+          !p.isAlternative &&
           p.offer.productId &&
           existingProductsById.has(p.offer.productId) &&
           !claimedExistingIds.has(p.offer.productId)
@@ -1171,14 +1293,22 @@ export class BackfillService {
     const oldProductOffersCount = new Map<string, number>();
     const oldToNewOfferCounts = new Map<string, Map<string, number>>();
     const newToOldOfferCounts = new Map<string, Map<string, number>>();
-    const offerPlanByOfferId = new Map<string, ComputedOfferPlan>();
-    const newProductIdByOfferId = new Map<string, string>();
+    const offerPlanByOfferId = new Map(
+      offerPlans.map((plan) => [plan.offer.id, plan]),
+    );
+    const newProductIdsByOfferId = new Map<string, string[]>();
 
     for (const cluster of clusters) {
       for (const plan of cluster.offers) {
-        offerPlanByOfferId.set(plan.offer.id, plan);
-        newProductIdByOfferId.set(plan.offer.id, cluster.survivingProductId);
-        const oldProdId = plan.offer.productId;
+        const productIds = newProductIdsByOfferId.get(plan.offer.id) ?? [];
+        if (!productIds.includes(cluster.survivingProductId)) {
+          productIds.push(cluster.survivingProductId);
+          productIds.sort();
+        }
+        newProductIdsByOfferId.set(plan.offer.id, productIds);
+        // An alternative's Product is not its combined Product's successor:
+        // provenance never moves a reference from one to the other.
+        const oldProdId = plan.isAlternative ? null : plan.offer.productId;
         if (oldProdId) {
           oldProductOffersCount.set(
             oldProdId,
@@ -1219,11 +1349,42 @@ export class BackfillService {
       }
     }
 
+    // A combined Product is one an Alternative Offer the backfill splits was
+    // linked to and that none of its alternatives keeps (ADR-0010).
+    const combinedProductIds = new Set<string>();
+    for (const plan of offerPlans) {
+      if (plan.alternatives.length === 0) {
+        continue;
+      }
+      for (const productId of plan.offer.storedProductIds) {
+        if (!claimedExistingIds.has(productId)) {
+          combinedProductIds.add(productId);
+        }
+      }
+    }
+    const productIdsPointedAtByUser = new Set<string>(
+      [
+        ...existingWatchRows.map((row) => row.targetProductId),
+        ...existingShoppingListRows.map((row) => row.productId),
+        ...existingAliasRuleRows.map((row) => row.targetProductId),
+      ].filter((id): id is string => id !== null),
+    );
+
     const remapDeletedProductId = new Map<string, string>();
     const productsToDelete: ExistingProductRow[] = [];
+    let combinedProductsDeletedCount = 0;
 
     for (const oldProd of existingProductRows) {
       if (claimedExistingIds.has(oldProd.id)) {
+        continue;
+      }
+      // A combined Product keeps whatever points at it, without Offers; it
+      // never passes a reference on to the Product with most of its Offers.
+      if (combinedProductIds.has(oldProd.id)) {
+        if (!productIdsPointedAtByUser.has(oldProd.id)) {
+          productsToDelete.push(oldProd);
+          combinedProductsDeletedCount += 1;
+        }
         continue;
       }
       const hadOffers = (oldProductOffersCount.get(oldProd.id) ?? 0) > 0;
@@ -1302,8 +1463,11 @@ export class BackfillService {
     const categoryChanges: BackfillCategoryChangeExample[] = [];
     let categoryChangesCount = 0;
     let productReassignmentsCount = 0;
+    let alternativeOffersSplitCount = 0;
     const offerUpdates: Array<{
       offerId: string;
+      /** The Products the Offer links to, sorted. */
+      productIds: string[];
       set: MemberPricingColumns & {
         productId: string;
         categoryId: string;
@@ -1319,12 +1483,15 @@ export class BackfillService {
     }> = [];
 
     for (const plan of offerPlans) {
-      const newProductId = newProductIdByOfferId.get(plan.offer.id)!;
+      const newProductIds = newProductIdsByOfferId.get(plan.offer.id)!;
       const beforeUnitPrice = storedUnitPrice(plan.offer);
 
       const unitChanged = !unitPricesEqual(beforeUnitPrice, plan.unitPrice);
       const categoryChanged = plan.offer.categoryId !== plan.resolvedCategoryId;
-      const productChanged = plan.offer.productId !== newProductId;
+      const productChanged = !sameIds(
+        plan.offer.storedProductIds,
+        newProductIds,
+      );
       const brandChanged = plan.offer.brand !== plan.resolvedBrand;
       const nonFoodChanged = plan.offer.isNonFood !== plan.resolvedIsNonFood;
       const pricingChanged = !memberPricingEqual(plan.offer, plan.pricing);
@@ -1362,6 +1529,9 @@ export class BackfillService {
 
       if (productChanged) {
         productReassignmentsCount += 1;
+        if (newProductIds.length > 1) {
+          alternativeOffersSplitCount += 1;
+        }
       }
 
       if (
@@ -1374,8 +1544,9 @@ export class BackfillService {
       ) {
         offerUpdates.push({
           offerId: plan.offer.id,
+          productIds: newProductIds,
           set: {
-            productId: newProductId,
+            productId: primaryLinkedProduct(newProductIds)!,
             categoryId: plan.resolvedCategoryId,
             isNonFood: plan.resolvedIsNonFood,
             brand: plan.resolvedBrand,
@@ -1440,7 +1611,7 @@ export class BackfillService {
                   .filter(
                     (p) =>
                       p.offer.productId === oldProdId &&
-                      newProductIdByOfferId.get(p.offer.id) === newProdId,
+                      newProductIdsByOfferId.get(p.offer.id)?.includes(newProdId),
                   )
                   .slice(0, 3)
                   .map((p) => p.offer.title);
@@ -1473,7 +1644,16 @@ export class BackfillService {
         offerPlanByOfferId.has(entry.selectedOfferId)
       ) {
         const plan = offerPlanByOfferId.get(entry.selectedOfferId)!;
-        nextProductId = newProductIdByOfferId.get(entry.selectedOfferId)!;
+        const offerProductIds = newProductIdsByOfferId.get(
+          entry.selectedOfferId,
+        )!;
+        // An entry for an Alternative Offer keeps its own Product, or none:
+        // the Offer is not for any one of its Products (ADR-0010).
+        nextProductId =
+          offerProductIds.length === 1
+            ? offerProductIds[0]!
+            : entry.productId &&
+              (remapDeletedProductId.get(entry.productId) ?? entry.productId);
         nextCategoryId = plan.resolvedCategoryId;
       } else if (entry.productId) {
         const mapped =
@@ -1547,7 +1727,55 @@ export class BackfillService {
       }
     }
 
+    const combinedProductKeys = new Set(
+      existingProductRows
+        .filter((p) => combinedProductIds.has(p.id))
+        .map((p) => p.normalizedKey),
+    );
+    const combinedProductReferences: BackfillCombinedProductReferences = {
+      watches: existingWatchRows.flatMap((watch) =>
+        watch.targetProductId && combinedProductIds.has(watch.targetProductId)
+          ? [
+              {
+                watchId: watch.id,
+                name: watch.name,
+                productId: watch.targetProductId,
+              },
+            ]
+          : [],
+      ),
+      shoppingListEntries: existingShoppingListRows.flatMap((entry) =>
+        entry.productId && combinedProductIds.has(entry.productId)
+          ? [
+              {
+                entryId: entry.id,
+                label: entry.label,
+                productId: entry.productId,
+              },
+            ]
+          : [],
+      ),
+      aliasRules: existingAliasRuleRows
+        .filter(
+          (rule) =>
+            (rule.matchScope === "product_key" &&
+              combinedProductKeys.has(rule.matchKey)) ||
+            (rule.targetProductId !== null &&
+              combinedProductIds.has(rule.targetProductId)),
+        )
+        .map((rule) => ({
+          ruleId: rule.id,
+          ruleType: rule.ruleType,
+          matchScope: rule.matchScope,
+          matchKey: rule.matchKey,
+          targetProductId: rule.targetProductId,
+        })),
+    };
+
     return {
+      combinedProductReferences,
+      combinedProductsDeletedCount,
+      alternativeOffersSplitCount,
       finalProductById,
       productsToDelete,
       productsToInsert,
@@ -1577,13 +1805,13 @@ export class BackfillService {
     >["offerUpdates"],
     listedOfferIds: ReadonlySet<string>,
   ): ExistingOfferRow[] {
-    const setByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u.set]));
-    return allOfferRows.map((row) => {
-      const projected = { ...row, ...setByOfferId.get(row.id) };
+    const updateByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u]));
+    return allOfferRows.map(({ storedProductIds, ...row }) => {
+      const update = updateByOfferId.get(row.id);
       return {
-        ...projected,
-        // The backfill links each Offer to the one Product it writes.
-        productIds: projected.productId ? [projected.productId] : [],
+        ...row,
+        ...update?.set,
+        productIds: update?.productIds ?? [...storedProductIds],
         listedInNonFoodCircular: listedOfferIds.has(row.id),
       };
     });
@@ -1674,9 +1902,12 @@ export class BackfillService {
       );
     }
     statements.push(
-      ...mirrorOfferProductLinks(
+      ...replaceOfferProductLinks(
         this.db.db,
-        mutations.offerUpdates.map((update) => update.offerId),
+        mutations.offerUpdates.map(({ offerId, productIds }) => ({
+          offerId,
+          productIds,
+        })),
       ),
     );
     for (const update of mutations.shoppingListUpdates) {
@@ -1900,7 +2131,29 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     `Flettede dublet-tilbud: ${summary.duplicateOffersMergedCount}`,
     `Produkter: +${summary.productsCreatedCount} oprettet, ${summary.productsUpdatedCount} opdateret, ${summary.productsMergedCount} flettet, ${summary.productsSplitCount} splittet, -${summary.orphanedProductsDeletedCount} forældreløse slettet`,
     `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, watches=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
+    `Alternative tilbud: ${summary.alternativeOffersSplitCount} splittet, -${summary.combinedProductsDeletedCount} kombinerede produkter slettet`,
   ];
+
+  const references = report.combinedProductReferences;
+  const referenceLines = [
+    ...references.watches.map(
+      (watch) => `  - Watch "${watch.name}" -> ${watch.productId}`,
+    ),
+    ...references.shoppingListEntries.map(
+      (entry) => `  - Indkøbsliste "${entry.label}" -> ${entry.productId}`,
+    ),
+    ...references.aliasRules.map(
+      (rule) =>
+        `  - Aliasregel ${rule.ruleType} ${rule.matchScope}:${rule.matchKey} -> ${rule.targetProductId ?? "ingen"}`,
+    ),
+  ];
+  if (referenceLines.length > 0) {
+    lines.push(
+      "",
+      "Peger på kombinerede produkter (beholdes uden tilbud):",
+      ...referenceLines,
+    );
+  }
 
   if (report.unitPriceChanges.length > 0) {
     lines.push("", `Ændrede enhedspriser (${report.unitPriceChanges.length} af ${summary.unitPriceChangesCount}):`);
