@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, getTableColumns } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { StandardUnit } from "../../shared/types.js";
 import {
@@ -11,7 +11,12 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import { mirrorOfferProductLinks } from "../db/offer-product-links.js";
+import {
+  linkedProductIdsColumn,
+  mirrorOfferProductLinks,
+  parseLinkedProductIds,
+  primaryLinkedProduct,
+} from "../db/offer-product-links.js";
 import {
   aliasRules,
   categories,
@@ -639,11 +644,7 @@ export class BackfillService {
         .from(products)
         .orderBy(asc(products.createdAt), asc(products.id))
         .all(),
-      this.db.db
-        .select()
-        .from(offers)
-        .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
-        .all(),
+      this.loadOfferRows(),
       this.aliasRulesService.getPersistedRules(),
       this.db.db
         .select({
@@ -695,6 +696,27 @@ export class BackfillService {
         existingProductRows.map((p) => [p.normalizedKey, p]),
       ),
     };
+  }
+
+  /**
+   * Every Offer, with the Product it is linked to now read from
+   * `offer_products` (ADR-0010). The backfill still plans one Product per
+   * Offer, so an Offer stands for its first linked Product.
+   */
+  private async loadOfferRows(): Promise<(typeof offers.$inferSelect)[]> {
+    const { productId: _legacyProductId, ...offerColumns } =
+      getTableColumns(offers);
+    const rows = await this.db.db
+      .select({ ...offerColumns, linkedProductIdsJson: linkedProductIdsColumn })
+      .from(offers)
+      .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
+      .all();
+    return rows.map(({ linkedProductIdsJson, ...row }) => ({
+      ...row,
+      productId:
+        primaryLinkedProduct(parseLinkedProductIds(linkedProductIdsJson)) ??
+        null,
+    }));
   }
 
   private replayClassification(

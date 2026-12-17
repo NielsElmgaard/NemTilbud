@@ -43,15 +43,36 @@ export function mirrorOfferProductLinks(
   );
 }
 
+/** The ids of the Offers linked to `productId`, as a subquery. */
+export function offersLinkedTo(db: DrizzleDb, productId: string) {
+  return db
+    .select({ id: offerProducts.offerId })
+    .from(offerProducts)
+    .where(eq(offerProducts.productId, productId));
+}
+
 /**
- * Like {@link mirrorOfferProductLinks}, for every Offer whose `product_id` is
- * `productId` once the preceding statements have run.
+ * A statement that links every Offer linked to `fromProductId` to
+ * `toProductId` as well, keeping the Offer's other links (ADR-0010). The
+ * link to `fromProductId` goes when that Product is deleted.
  */
-export function mirrorOfferProductLinksForProduct(
+export function linkOffersOfProductTo(
   db: DrizzleDb,
-  productId: string,
-): BatchItem<"sqlite">[] {
-  return mirrorLinksOf(db, eq(offers.productId, productId));
+  fromProductId: string,
+  toProductId: string,
+): BatchItem<"sqlite"> {
+  return db
+    .insert(offerProducts)
+    .select(
+      db
+        .select({
+          offerId: offerProducts.offerId,
+          productId: sql<string>`${toProductId}`.as("product_id"),
+        })
+        .from(offerProducts)
+        .where(eq(offerProducts.productId, fromProductId)),
+    )
+    .onConflictDoNothing();
 }
 
 /** A Product linked to an Offer, as readers need it. */
@@ -111,4 +132,14 @@ export function parseLinkedProducts(value: string | null): LinkedProduct[] {
  */
 export function primaryLinkedProduct<T>(linked: readonly T[]): T | undefined {
   return linked[0];
+}
+
+/**
+ * The one Product an Offer links to, or `undefined` for an unmatched Offer
+ * and for an Alternative Offer, which is not for any one of its Products
+ * (ADR-0010): a Shopping List entry added from it links to the Offer and
+ * its Category only.
+ */
+export function soleLinkedProduct<T>(linked: readonly T[]): T | undefined {
+  return linked.length === 1 ? linked[0] : undefined;
 }

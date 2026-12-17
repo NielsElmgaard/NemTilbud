@@ -12,10 +12,11 @@ import type {
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/database.js";
 import {
-  linkedProductIdsColumn,
-  parseLinkedProductIds,
+  linkedProductsColumn,
+  parseLinkedProducts,
+  primaryLinkedProduct,
 } from "../db/offer-product-links.js";
-import { categories, chains, circulars, offers, products } from "../db/schema.js";
+import { categories, chains, circulars, offers } from "../db/schema.js";
 import { PriceHistoryService } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import { NextWeekWarningService } from "../warnings/next-week-warning-service.js";
@@ -121,7 +122,6 @@ export class OffersService {
           validFrom: offers.validFrom,
           validTo: offers.validTo,
           isNonFood: offers.isNonFood,
-          productId: offers.productId,
           brand: offers.brand,
           categoryId: offers.categoryId,
           unitPriceMin: offers.unitPriceMin,
@@ -131,7 +131,7 @@ export class OffersService {
           packSizeDisplay: offers.packSizeDisplay,
           ...memberPricingSelection,
         },
-        productIdsJson: linkedProductIdsColumn,
+        linkedProductsJson: linkedProductsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
@@ -141,16 +141,10 @@ export class OffersService {
           id: circulars.id,
           label: circulars.label,
         },
-        product: {
-          name: products.name,
-          brand: products.brand,
-          categoryId: products.categoryId,
-        },
       })
       .from(offers)
       .innerJoin(chains, eq(offers.chainId, chains.id))
-      .innerJoin(circulars, eq(offers.circularId, circulars.id))
-      .leftJoin(products, eq(offers.productId, products.id));
+      .innerJoin(circulars, eq(offers.circularId, circulars.id));
 
     const rows = await (
       conditions.length > 0 ? baseQuery.where(and(...conditions)) : baseQuery
@@ -166,8 +160,10 @@ export class OffersService {
     }> = [];
 
     for (const row of rows) {
+      const linkedProducts = parseLinkedProducts(row.linkedProductsJson);
+      const primaryProduct = primaryLinkedProduct(linkedProducts);
       const resolvedCategoryId =
-        row.offer.categoryId ?? row.product?.categoryId ?? null;
+        row.offer.categoryId ?? primaryProduct?.categoryId ?? null;
       const resolvedCategory = resolvedCategoryId
         ? categoriesById.get(resolvedCategoryId)
         : undefined;
@@ -191,9 +187,12 @@ export class OffersService {
         isNonFood: row.offer.isNonFood,
         isUpcoming: row.offer.validFrom > nowIso,
         isExpired: row.offer.validTo < nowIso,
-        productId: row.offer.productId,
-        productName: row.product?.name ?? null,
-        brand: row.offer.brand ?? row.product?.brand ?? null,
+        products: linkedProducts.map(({ id, name, brand }) => ({
+          id,
+          name,
+          brand,
+        })),
+        brand: row.offer.brand ?? primaryProduct?.brand ?? null,
         categoryId: resolvedCategoryId,
         categoryName: resolvedCategory?.name ?? null,
         unitPriceMin: row.offer.unitPriceMin,
@@ -206,7 +205,7 @@ export class OffersService {
 
       mappedRows.push({
         offer: dto,
-        productIds: parseLinkedProductIds(row.productIdsJson),
+        productIds: linkedProducts.map((p) => p.id),
         categorySortOrder: resolvedCategory?.sortOrder ?? 999,
       });
     }

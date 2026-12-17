@@ -1,4 +1,5 @@
 import { memo, useCallback, type MouseEvent } from "react";
+import { isProductGroupKey } from "../../shared/offer-filtering.js";
 import type {
   NextWeekWarningDto,
   OfferDto,
@@ -91,7 +92,7 @@ export const ProductOfferCard = memo(function ProductOfferCard({
   const signal = resolveOfferCardSignal(nextWeekWarning, priceVerdict);
 
   const hasCanonicalProduct =
-    Boolean(group.productId) && !group.productId.startsWith("offer:");
+    isProductGroupKey(group.productId);
 
   const formattedUnitPrice = formatUnitPrice(
     bestOffer.unitPriceMin,

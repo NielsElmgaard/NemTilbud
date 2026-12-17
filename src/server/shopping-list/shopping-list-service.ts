@@ -13,6 +13,11 @@ import type {
 import { type AppDatabase, getAffectedRows } from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+  soleLinkedProduct,
+} from "../db/offer-product-links.js";
+import {
   chains,
   offers,
   shoppingListEntries,
@@ -174,7 +179,7 @@ export class ShoppingListService {
       .select({
         id: offers.id,
         title: offers.title,
-        productId: offers.productId,
+        linkedProductIdsJson: linkedProductIdsColumn,
         categoryId: offers.categoryId,
       })
       .from(offers)
@@ -187,6 +192,9 @@ export class ShoppingListService {
       );
     }
 
+    const productId =
+      soleLinkedProduct(parseLinkedProductIds(offerRow.linkedProductIdsJson)) ??
+      null;
     const nowIso = this.clock().toISOString();
 
     const existing = await this.db.db
@@ -206,7 +214,7 @@ export class ShoppingListService {
         .update(shoppingListEntries)
         .set({
           quantity: existing.quantity + quantity,
-          productId: offerRow.productId,
+          productId,
           categoryId: offerRow.categoryId,
           updatedAt: nowIso,
         })
@@ -225,7 +233,7 @@ export class ShoppingListService {
         quantity,
         checked: false,
         selectedOfferId: offerRow.id,
-        productId: offerRow.productId,
+        productId,
         categoryId: offerRow.categoryId,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -439,7 +447,6 @@ export class ShoppingListService {
         entry: shoppingListEntries,
         offer: {
           id: offers.id,
-          productId: offers.productId,
           categoryId: offers.categoryId,
           brand: offers.brand,
           title: offers.title,
@@ -456,6 +463,7 @@ export class ShoppingListService {
           packSizeDisplay: offers.packSizeDisplay,
           ...memberPricingSelection,
         },
+        offerProductIdsJson: linkedProductIdsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
@@ -480,10 +488,22 @@ export class ShoppingListService {
       return [];
     }
 
+    // An entry stands for its Offer's one Product, or for the Product it was
+    // added for when its Offer has several (ADR-0010).
+    const offerProductIdsByEntryId = new Map(
+      rows.map((row) => [
+        row.entry.id,
+        parseLinkedProductIds(row.offerProductIdsJson),
+      ]),
+    );
+    const entryProductId = (row: (typeof rows)[number]): string | null =>
+      soleLinkedProduct(offerProductIdsByEntryId.get(row.entry.id) ?? []) ??
+      row.entry.productId;
+
     const productIds = new Set<string>();
     const rawCategoryIds = new Set<string>();
     for (const row of rows) {
-      const resolvedProductId = row.offer?.productId ?? row.entry.productId;
+      const resolvedProductId = entryProductId(row);
       if (resolvedProductId) {
         productIds.add(resolvedProductId);
       }
@@ -507,7 +527,8 @@ export class ShoppingListService {
       }
       const offer = row.offer;
       if (!warningTargetsByOfferId.has(offer.id)) {
-        const resolvedProductId = offer.productId ?? row.entry.productId;
+        const offerProductIds = offerProductIdsByEntryId.get(row.entry.id) ?? [];
+        const resolvedProductId = entryProductId(row);
         const product = resolvedProductId
           ? productsById.get(resolvedProductId)
           : undefined;
@@ -516,7 +537,12 @@ export class ShoppingListService {
 
         warningTargetsByOfferId.set(offer.id, {
           id: offer.id,
-          productIds: resolvedProductId ? [resolvedProductId] : [],
+          productIds:
+            offerProductIds.length > 0
+              ? offerProductIds
+              : resolvedProductId
+                ? [resolvedProductId]
+                : [],
           categoryId: resolvedCategoryId,
           unitPriceMin: offer.unitPriceMin,
           standardUnit: (offer.standardUnit as StandardUnit | null) ?? null,
@@ -569,7 +595,7 @@ export class ShoppingListService {
             }
           : null;
 
-      const resolvedProductId = offer?.productId ?? entry.productId;
+      const resolvedProductId = entryProductId(row);
       const product = resolvedProductId
         ? productsById.get(resolvedProductId)
         : undefined;

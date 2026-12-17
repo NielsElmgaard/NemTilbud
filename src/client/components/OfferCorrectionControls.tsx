@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { isProductGroupKey } from "../../shared/offer-filtering.js";
 import type { CategoryDto, ProductOfferGroupDto } from "../../shared/types.js";
 
 export interface TargetProductOption {
@@ -41,7 +42,7 @@ export function OfferCorrectionControls({
   onClose,
 }: OfferCorrectionControlsProps) {
   const hasCanonicalProduct =
-    Boolean(group.productId) && !group.productId.startsWith("offer:");
+    isProductGroupKey(group.productId);
 
   const otherProducts = useMemo(
     () =>
