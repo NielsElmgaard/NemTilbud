@@ -135,8 +135,8 @@ export interface ProductSummaryDto {
   categoryName: string;
   standardUnit: StandardUnit | null;
   /** The Product's Item Type (ADR-0011), or null when it has none. */
-  itemTypeId?: string | null;
-  itemTypeName?: string | null;
+  itemTypeId: string | null;
+  itemTypeName: string | null;
 }
 
 export interface ProductsResponse {

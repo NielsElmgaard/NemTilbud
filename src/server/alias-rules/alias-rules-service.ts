@@ -294,6 +294,7 @@ export class AliasRulesService {
       sourceProductId: sourceProduct.id,
       targetProductId: targetProduct.id,
       targetCategoryId: null,
+      targetItemTypeId: null,
       nowIso,
     });
 
@@ -485,6 +486,7 @@ export class AliasRulesService {
           sourceProductId: sourceProduct.id,
           targetProductId: sourceProduct.id,
           targetCategoryId,
+          targetItemTypeId: null,
           nowIso,
         }),
       ];
@@ -627,6 +629,7 @@ export class AliasRulesService {
           sourceProductId,
           targetProductId: targetProduct.id,
           targetCategoryId: targetCategoryId || null,
+          targetItemTypeId: null,
           nowIso,
         }),
         ...orphanCleanupStatements,
@@ -695,6 +698,7 @@ export class AliasRulesService {
         sourceProductId,
         targetProductId: null,
         targetCategoryId,
+        targetItemTypeId: null,
         nowIso,
       }),
       ...productCategoryUpdates,
@@ -790,7 +794,7 @@ export class AliasRulesService {
     sourceProductId: string | null;
     targetProductId: string | null;
     targetCategoryId: string | null;
-    targetItemTypeId?: string | null;
+    targetItemTypeId: string | null;
     nowIso: string;
   }): BatchItem<"sqlite"> {
     const extraMatchKeysJson = params.extraMatchKeysJson ?? "[]";
