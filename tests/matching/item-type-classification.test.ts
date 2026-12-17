@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
+import { classifyAlternatives } from "../../src/server/matching/alternative-offers.js";
+import {
+  DeterministicOfferClassifier,
+  type OfferClassificationInput,
+} from "../../src/server/matching/offer-classifier.js";
+
+function input(
+  title: string,
+  overrides: Partial<OfferClassificationInput> = {},
+): OfferClassificationInput {
+  return {
+    title,
+    description: null,
+    isNonFood: false,
+    chainId: "netto",
+    existingProducts: [],
+    categories: INITIAL_CATEGORIES.map((category) => ({
+      id: category.id,
+      name: category.name,
+    })),
+    ...overrides,
+  };
+}
+
+function classify(title: string, overrides: Partial<OfferClassificationInput> = {}) {
+  return new DeterministicOfferClassifier().classify(input(title, overrides));
+}
+
+describe("Item Type classification (ADR-0011, #125)", () => {
+  it("gives Flæskesteg to an unbranded item, a chain private label and MADVÆRKET while they stay three Products", () => {
+    const results = [
+      classify("Flæskesteg Af Dansk Gris"),
+      classify("Coop ovnklar flæskesteg", { chainId: "365discount" }),
+      classify("MADVÆRKET Flæskesteg", { chainId: "lidl" }),
+    ];
+
+    expect(results.map((r) => r.itemTypeId)).toEqual([
+      "flaeskesteg",
+      "flaeskesteg",
+      "flaeskesteg",
+    ]);
+    expect(new Set(results.map((r) => r.productId)).size).toBe(3);
+  });
+
+  it("gives Hel kylling to Netto's Hel dansk kylling and REMA 1000 Hel dansk kylling while they stay two Products", () => {
+    const netto = classify("Hel dansk kylling");
+    const rema = classify("REMA 1000 Hel dansk kylling", {
+      chainId: "rema-1000",
+    });
+
+    expect(netto.itemTypeId).toBe("hel-kylling");
+    expect(rema.itemTypeId).toBe("hel-kylling");
+    expect(netto.productId).not.toBe(rema.productId);
+  });
+
+  it("gives no Item Type to a broad range or a Multi-item Offer", () => {
+    expect(classify("PÅLÆKKER Pålæg").itemTypeId).toBeNull();
+    expect(
+      classify("GESTUS", {
+        description: "1. Røget laks 2. Gravad laks",
+      }).itemTypeId,
+    ).toBeNull();
+  });
+
+  it("does not take a compound or a processed item for the fresh item", () => {
+    const cases = [
+      "Jensens Køkken flæskestegssauce",
+      "Appelsinjuice",
+      "Coop flødekartofler",
+      "Gestus Kartofler På Glas",
+      "KiMs Franske Kartofler",
+      "Peka brunede kartofler",
+      "Løgismose æble & ribsgele",
+      "Stryhns røget medister",
+      "REMA 1000 Hakket dansk oksekød med grønt",
+      "purløg",
+    ];
+    for (const title of cases) {
+      expect(classify(title).itemTypeId, title).toBeNull();
+    }
+  });
+
+  it("finds the Item Type in the main clause and in compound variety names", () => {
+    expect(classify("Gestus Danske Æbler Fra Ørskov").itemTypeId).toBe("aebler");
+    expect(classify("Coop lammefjordskartofler fra Storøhage").itemTypeId).toBe(
+      "kartofler",
+    );
+    expect(classify("Brystfilet Af Dansk Kylling").itemTypeId).toBe(
+      "kyllingebrystfilet",
+    );
+    expect(classify("Rødløg").itemTypeId).toBe("roedloeg");
+    expect(classify("Løg").itemTypeId).toBe("loeg");
+    expect(classify("Salling Princip varmrøget laks").itemTypeId).toBe(
+      "varmroeget-laks",
+    );
+    expect(classify("Salling røget laks").itemTypeId).toBe("roeget-laks");
+  });
+
+  it("gives no Item Type to a non-food Product", () => {
+    expect(classify("Løg", { isNonFood: true }).itemTypeId).toBeNull();
+  });
+
+  it("gives each Product of an Alternative Offer its own Item Type", () => {
+    const classifier = new DeterministicOfferClassifier();
+    const alternatives = classifyAlternatives(
+      classifier,
+      input("Gravad eller røget laks"),
+      ["Gravad laks", "røget laks"],
+    );
+
+    expect(alternatives.map((a) => a.classification.itemTypeId)).toEqual([
+      "gravad-laks",
+      "roeget-laks",
+    ]);
+  });
+});
