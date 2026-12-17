@@ -33,8 +33,12 @@ A **Chain** loyalty condition required to obtain an **Offer**'s primary price �
 _Avoid_: Loyalty tag, app-only flag, coupon badge, club condition
 
 **Product**:
-A canonical grocery item identified by **Brand** and specific item type or flavor line across pack sizes and **Chains** (e.g. Lurpak Smør across 200g and 250g packs, while Arla Letmælk and Arla Sødmælk — and chain private labels — remain distinct **Products** in the same **Category**), used to compare **Offers** and track price history via **Unit Price**.
+A canonical grocery item identified by **Brand** and specific item type or flavor line across pack sizes and **Chains** (e.g. Lurpak Smør across 200g and 250g packs, while Arla Letmælk and Arla Sødmælk — and chain private labels — remain distinct **Products** in the same **Category**); an item sold without a **Brand** (e.g. Kartofler) is one **Product** across **Chains**, separate from any chain private label of the same item, used to compare **Offers** and track price history via **Unit Price**.
 _Avoid_: SKU, article, vare
+
+**Item Type**:
+A generic kind of grocery item (e.g. Flæskesteg, Hel kylling, Appelsiner) grouping **Products** across **Brands**, chain private labels and items without a **Brand**, so that like items can be compared across **Chains**; it sits between **Product** and **Category**. A **Product** belongs to at most one **Item Type**; one that fits none, such as a broad range or a non-food item, has none.
+_Avoid_: Commodity, product group, varetype
 
 **Wrong Merge**:
 Two **Offers** for different **Products** that are matched to the same **Product**.
@@ -65,7 +69,7 @@ A notice on a current **Offer** (or **Shopping List** entry) indicating that a c
 _Avoid_: Future alert, wait banner
 
 **Watch**:
-A user-defined monitoring rule targeting a **Product**, **Brand**, **Category**, or free-text keyword, triggered when a matching **Offer** appears in selected **Chains** (optionally under a max total price or max **Unit Price**).
+A user-defined monitoring rule targeting a **Product**, **Brand**, **Item Type**, **Category**, or free-text keyword, triggered when a matching **Offer** appears in selected **Chains** (optionally under a max total price or max **Unit Price**).
 _Avoid_: Alert rule, tracker, subscription, overvågning
 
 **Watch Match**:
