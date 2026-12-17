@@ -123,6 +123,9 @@ export interface ProductSummaryDto {
   categoryId: string;
   categoryName: string;
   standardUnit: StandardUnit | null;
+  /** The Product's Item Type (ADR-0011), or null when it has none. */
+  itemTypeId?: string | null;
+  itemTypeName?: string | null;
 }
 
 export interface ProductsResponse {
@@ -299,9 +302,19 @@ export interface SyncRunResponse {
 export type AliasRuleType =
   | "product_merge"
   | "offer_product_reassignment"
-  | "category_reassignment";
+  | "category_reassignment"
+  | "item_type_assignment";
 
-export type AliasRuleMatchScope = "product_key" | "title";
+/**
+ * What an Alias Rule's match key holds. `item_type_product_key` is a Product
+ * key, like `product_key`, kept apart so that an Item Type rule and a
+ * Category rule on the same Product coexist under the unique
+ * (match_scope, match_key) index.
+ */
+export type AliasRuleMatchScope =
+  | "product_key"
+  | "title"
+  | "item_type_product_key";
 
 export interface AliasRuleDto {
   id: number;
@@ -314,6 +327,9 @@ export interface AliasRuleDto {
   targetProductName: string | null;
   targetCategoryId: string | null;
   targetCategoryName: string | null;
+  /** An `item_type_assignment` rule's Item Type; null clears it (ADR-0011). */
+  targetItemTypeId?: string | null;
+  targetItemTypeName?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -332,6 +348,12 @@ export interface ReassignAliasRuleRequest {
   productId?: string;
   targetProductId?: string;
   targetCategoryId?: string;
+}
+
+/** Assigns a Product an Item Type, or none with `itemTypeId: null` (ADR-0011). */
+export interface AssignItemTypeRequest {
+  productId: string;
+  itemTypeId: string | null;
 }
 
 export interface AliasRuleMutationResponse {

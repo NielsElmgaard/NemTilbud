@@ -64,6 +64,22 @@ function resolveCategoryAliasRule(
 }
 
 /**
+ * The `item_type_assignment` Alias Rule on a Product key, if any: its Item
+ * Type, or none, wins over the Item Type keywords (ADR-0011).
+ */
+export function findItemTypeAliasRule(
+  rules: readonly PersistedAliasRuleRecord[],
+  productNormalizedKey: string,
+): PersistedAliasRuleRecord | undefined {
+  return rules.find(
+    (r) =>
+      r.ruleType === "item_type_assignment" &&
+      r.matchScope === "item_type_product_key" &&
+      r.matchKey === productNormalizedKey,
+  );
+}
+
+/**
  * Checks whether an explicit user `category_reassignment` Alias Rule targets
  * the given Offer title or canonical Product normalizedKey.
  */
@@ -170,6 +186,17 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     if (rules.length === 0) {
       return this.baseClassifier.classify(input);
     }
+    const result = this.classifyWithRules(input, rules);
+    const itemTypeRule = findItemTypeAliasRule(rules, result.normalizedKey);
+    return itemTypeRule
+      ? { ...result, itemTypeId: itemTypeRule.targetItemTypeId }
+      : result;
+  }
+
+  private classifyWithRules(
+    input: OfferClassificationInput,
+    rules: readonly PersistedAliasRuleRecord[],
+  ): OfferClassificationResult {
 
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
     const normalizedTitle = offerAliasTitleKey(input.title, input.description);

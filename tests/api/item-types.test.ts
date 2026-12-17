@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import { createApp } from "../../src/server/app.js";
+import { createDatabase } from "../../src/server/db/client.js";
+import type {
+  CircularDataSource,
+  ExternalCircular,
+  ExternalOffer,
+} from "../../src/server/ingestion/circular-data-source.js";
+import type {
+  AliasRuleMutationResponse,
+  ProductsResponse,
+  ProductSummaryDto,
+} from "../../src/shared/types.js";
+
+const WINDOW = {
+  validFrom: "2026-11-28T23:00:00.000Z",
+  validTo: "2026-12-05T22:59:59.000Z",
+  publishedAt: "2026-11-25T10:00:00.000Z",
+};
+
+function circular(chainExternalId: string): ExternalCircular {
+  return {
+    source: "fake",
+    externalId: `${chainExternalId}-w49`,
+    chainExternalId,
+    label: "Uge 49",
+    ...WINDOW,
+    isNonFood: false,
+    offerCount: 1,
+    rawSnapshot: {},
+  };
+}
+
+function offer(
+  chainExternalId: string,
+  externalId: string,
+  title: string,
+  description: string | null = null,
+): ExternalOffer {
+  return {
+    source: "fake",
+    externalId,
+    circularExternalId: `${chainExternalId}-w49`,
+    chainExternalId,
+    title,
+    description,
+    totalPrice: 50,
+    prePrice: null,
+    currency: "DKK",
+    imageUrl: null,
+    ...WINDOW,
+    circularPage: 1,
+    rawQuantity: null,
+    rawSnapshot: { id: externalId },
+  };
+}
+
+const OFFERS: Record<string, ExternalOffer[]> = {
+  netto: [
+    offer("netto", "n1", "Flæskesteg Af Dansk Gris"),
+    offer("netto", "n2", "Hel dansk kylling"),
+    offer("netto", "n3", "PÅLÆKKER Pålæg"),
+  ],
+  "365discount": [offer("365discount", "c1", "Coop ovnklar flæskesteg")],
+  lidl: [
+    offer("lidl", "l1", "MADVÆRKET Flæskesteg"),
+    offer("lidl", "l2", "Gravad eller røget laks"),
+  ],
+  "rema-1000": [offer("rema-1000", "r1", "REMA 1000 Hel dansk kylling")],
+};
+
+function createFixture() {
+  const db = createDatabase(":memory:");
+  const dataSource: CircularDataSource = {
+    sourceName: "fake",
+    async fetchCirculars(chainExternalIds: string[]) {
+      return chainExternalIds.filter((id) => OFFERS[id]).map(circular);
+    },
+    async fetchOffers(circularExternalId: string) {
+      return OFFERS[circularExternalId.replace(/-w49$/, "")] ?? [];
+    },
+  };
+  const app = createApp({
+    db,
+    dataSource,
+    clock: () => new Date("2026-11-30T10:00:00.000Z"),
+  });
+  return { app, db };
+}
+
+async function sync(app: ReturnType<typeof createApp>) {
+  expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+}
+
+async function productsByName(
+  app: ReturnType<typeof createApp>,
+): Promise<Map<string, ProductSummaryDto>> {
+  const res = await app.request("/api/products");
+  const body = (await res.json()) as ProductsResponse;
+  return new Map(body.products.map((p) => [p.name, p]));
+}
+
+describe("Item Type at sync (ADR-0011, #125)", () => {
+  it("gives new Products their Item Type while each Brand stays its own Product", async () => {
+    const { app } = createFixture();
+    await sync(app);
+
+    const products = await productsByName(app);
+    const itemTypeOf = (name: string) => products.get(name)?.itemTypeId;
+
+    expect(itemTypeOf("Flæskesteg Af Dansk Gris")).toBe("flaeskesteg");
+    expect(itemTypeOf("Coop ovnklar flæskesteg")).toBe("flaeskesteg");
+    expect(itemTypeOf("MADVÆRKET Flæskesteg")).toBe("flaeskesteg");
+    expect(products.get("MADVÆRKET Flæskesteg")?.itemTypeName).toBe("Flæskesteg");
+    expect(itemTypeOf("Hel dansk kylling")).toBe("hel-kylling");
+    expect(itemTypeOf("REMA 1000 Hel dansk kylling")).toBe("hel-kylling");
+    expect(itemTypeOf("PÅLÆKKER Pålæg")).toBeNull();
+    expect(itemTypeOf("Gravad laks")).toBe("gravad-laks");
+    expect(itemTypeOf("røget laks")).toBe("roeget-laks");
+  });
+
+  it("an Alias Rule moves a Product to another Item Type or to none, and the next sync keeps it", async () => {
+    const { app } = createFixture();
+    await sync(app);
+    const before = await productsByName(app);
+    const coop = before.get("Coop ovnklar flæskesteg")!;
+    const pålæg = before.get("PÅLÆKKER Pålæg")!;
+
+    const clear = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, itemTypeId: null }),
+    });
+    expect(clear.status).toBe(201);
+    const clearBody = (await clear.json()) as AliasRuleMutationResponse;
+    expect(clearBody.rule.ruleType).toBe("item_type_assignment");
+    expect(clearBody.rule.targetItemTypeId).toBeNull();
+
+    const assign = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: pålæg.id, itemTypeId: "medister" }),
+    });
+    expect(assign.status).toBe(201);
+
+    await sync(app);
+    const after = await productsByName(app);
+    expect(after.get("Coop ovnklar flæskesteg")?.itemTypeId).toBeNull();
+    expect(after.get("PÅLÆKKER Pålæg")?.itemTypeId).toBe("medister");
+    expect(after.get("Flæskesteg Af Dansk Gris")?.itemTypeId).toBe("flaeskesteg");
+  });
+
+  it("an Item Type rule and a Category rule on the same Product live side by side", async () => {
+    const { app } = createFixture();
+    await sync(app);
+    const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;
+
+    const category = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, targetCategoryId: "frost" }),
+    });
+    expect(category.status).toBe(201);
+    const itemType = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, itemTypeId: null }),
+    });
+    expect(itemType.status).toBe(201);
+
+    const rules = (await (await app.request("/api/alias-rules")).json()) as {
+      rules: Array<{ ruleType: string }>;
+    };
+    expect(rules.rules.map((r) => r.ruleType).sort()).toEqual([
+      "category_reassignment",
+      "item_type_assignment",
+    ]);
+  });
+
+  it("rejects an unknown Item Type or Product", async () => {
+    const { app } = createFixture();
+    await sync(app);
+    const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;
+
+    const unknownType = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, itemTypeId: "nope" }),
+    });
+    expect(unknownType.status).toBe(404);
+    const unknownProduct = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: "prod:nope", itemTypeId: null }),
+    });
+    expect(unknownProduct.status).toBe(404);
+  });
+});

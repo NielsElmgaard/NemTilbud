@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { AliasRuleOfferClassifier } from "../../src/server/alias-rules/alias-rule-offer-classifier.js";
+import type { PersistedAliasRuleRecord } from "../../src/server/alias-rules/alias-rules-service.js";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import { classifyAlternatives } from "../../src/server/matching/alternative-offers.js";
 import {
@@ -136,5 +138,38 @@ describe("Item Type classification (ADR-0011, #125)", () => {
       "gravad-laks",
       "roeget-laks",
     ]);
+  });
+
+  it("an Item Type Alias Rule on the Product key wins over the keywords", () => {
+    const rule = (
+      matchKey: string,
+      targetItemTypeId: string | null,
+    ): PersistedAliasRuleRecord => ({
+      id: 1,
+      ruleType: "item_type_assignment",
+      matchScope: "item_type_product_key",
+      matchKey,
+      extraMatchKeys: [],
+      sourceLabel: matchKey,
+      sourceProductId: null,
+      targetProductId: null,
+      targetCategoryId: null,
+      targetItemTypeId,
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
+    });
+    const coopKey = computeOfferNormalizedKey("Coop ovnklar flæskesteg", null)
+      .normalizedKey;
+    const pålægKey = computeOfferNormalizedKey("PÅLÆKKER Pålæg", null)
+      .normalizedKey;
+    const classifier = new AliasRuleOfferClassifier({
+      loadRules: () => [rule(coopKey, null), { ...rule(pålægKey, "medister"), id: 2 }],
+    });
+
+    expect(classifier.classify(input("Coop ovnklar flæskesteg")).itemTypeId).toBeNull();
+    expect(classifier.classify(input("PÅLÆKKER Pålæg")).itemTypeId).toBe("medister");
+    expect(classifier.classify(input("Flæskesteg Af Dansk Gris")).itemTypeId).toBe(
+      "flaeskesteg",
+    );
   });
 });
