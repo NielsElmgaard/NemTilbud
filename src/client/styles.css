@@ -1350,6 +1350,18 @@ main {
   width: 100%;
 }
 
+/* Other current Offers of the same Item Type (ADR-0011) */
+.offer-product-comparison {
+  width: 100%;
+}
+
+.item-type-comparison-note,
+.item-type-comparison-empty {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 /* A Product's view: the Alternative Offers it shares its price with */
 .alternative-shared-offer {
   flex: 1 1 auto;
