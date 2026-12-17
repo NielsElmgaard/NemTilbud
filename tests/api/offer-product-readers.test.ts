@@ -25,9 +25,7 @@ import type {
 
 /**
  * Server readers take an Offer's Products from `offer_products` as a set
- * (#103, ADR-0010). Offers here are seeded with `offers.product_id` NULL
- * unless a test needs it, so a reader that still reads the column sees no
- * Product at all.
+ * (#103, ADR-0010).
  */
 
 const NOW = new Date("2026-12-02T12:00:00.000Z");
@@ -254,11 +252,10 @@ describe("Server readers use an Offer's Product set (#103)", () => {
         id: "rema-fanta",
         chainId: "rema-1000",
         productIds: ["fanta"],
-        legacyProductId: "fanta",
         unitPrice: 12,
         ...CURRENT_WEEK,
       },
-      { ...ALTERNATIVE_OFFER, legacyProductId: "cola" },
+      ALTERNATIVE_OFFER,
     ]);
     const entry = (await (
       await app.request("/api/shopping-list", {
@@ -544,19 +541,6 @@ describe("The API uses an Offer's Product set (#104)", () => {
       (p) => p.id === "cola",
     );
     expect(cola?.categoryId).toBe("kolonial-og-konserves");
-  });
-
-  it("lets the backfill take an Offer's current Product from its link, not offers.product_id", async () => {
-    const { db } = setUp([
-      { id: "netto-cola", chainId: "netto", title: "Coca-Cola 1,5 l", productIds: [], unitPrice: 10, ...CURRENT_WEEK },
-    ]);
-    const backfill = new BackfillService({ db, clock: () => NOW });
-    await backfill.run({ dryRun: false });
-    db.sqlite!.exec("UPDATE offers SET product_id = NULL");
-
-    const report = await backfill.run({ dryRun: true });
-
-    expect(report.summary.productReassignmentsCount).toBe(0);
   });
 
   it("names the watched Product on a Watch Match for an Alternative Offer", async () => {

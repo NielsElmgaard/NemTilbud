@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { createDatabase, type AppDatabase } from "../../src/server/db/client.js";
-import { linkSeededOffersToTheirProduct } from "../helpers/offer-product-links.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -1112,15 +1111,28 @@ describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", 
         .run(c.id, c.ext, c.ext, c.from, c.to, nowIso, c.nf, nowIso, nowIso);
     }
 
-    const insertOfferStmt = db.sqlite.prepare(
+    const insertOfferRow = db.sqlite.prepare(
       `INSERT INTO offers (
         id, chain_id, circular_id, source, external_id, title, description,
         total_price, pre_price, currency, image_url, valid_from, valid_to, published_at,
-        circular_page, is_non_food, product_id, category_id, brand,
+        circular_page, is_non_food, category_id, brand,
         unit_price_min, unit_price_max, standard_unit, min_buy_quantity, pack_size_display,
         raw_quantity_json, raw_snapshot, first_synced_at, last_synced_at
-      ) VALUES (?, 'rema-1000', ?, 'fake', ?, ?, '200 g', ?, NULL, 'DKK', NULL, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, '{}', ?, ?)`,
+      ) VALUES (?, 'rema-1000', ?, 'fake', ?, ?, '200 g', ?, NULL, 'DKK', NULL, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 1, ?, NULL, '{}', ?, ?)`,
     );
+    const insertLink = db.sqlite.prepare(
+      "INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)",
+    );
+    /** Inserts an Offer, linked to the Product given after `is_non_food`. */
+    const insertOfferStmt = {
+      run: (...params: Array<string | number | null>) => {
+        const [productId] = params.splice(9, 1);
+        insertOfferRow.run(...params);
+        if (productId !== null) {
+          insertLink.run(params[0], productId);
+        }
+      },
+    };
 
     // Cluster 1: Lurpak Smør 200g @ 14 kr — B should win (food + longer duration than C)
     const offerA = "rema-1000:fake:old-nf:dup-a";
@@ -1176,8 +1188,6 @@ describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", 
       0, "prod:kaergaarden-original", "smoer-og-blandingsprodukter", "Kærgården", 60, 60, "kg", "200 g",
       "2026-11-26T08:00:00.000Z", "2026-11-26T08:00:00.000Z",
     );
-
-    linkSeededOffersToTheirProduct(db.sqlite!);
 
     // Add shopping_list_entries pointing to redundant offers A and C
     const addARes = await app.request("/api/shopping-list", {

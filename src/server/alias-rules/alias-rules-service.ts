@@ -18,10 +18,10 @@ import {
 import {
   linkedProductIdsColumn,
   linkOffersOfProductTo,
-  mirrorOfferProductLinks,
   offersLinkedOnlyTo,
   parseLinkedProductIds,
   primaryLinkedProduct,
+  replaceOfferProductLinks,
 } from "../db/offer-product-links.js";
 import {
   aliasRules,
@@ -290,7 +290,6 @@ export class AliasRulesService {
       this.db.db
         .update(offers)
         .set({
-          productId: targetProduct.id,
           categoryId: targetProduct.categoryId,
           isNonFood: isNonFoodCategory(targetProduct.categoryId),
           brand: targetProduct.brand,
@@ -594,7 +593,6 @@ export class AliasRulesService {
         this.buildChunkedOfferAndShoppingListUpdates({
           offerIds: matchingOfferIds,
           offerSet: {
-            productId: targetProduct.id,
             categoryId: resolvedCategoryId,
             isNonFood: isNonFoodCategory(resolvedCategoryId),
             brand: targetProduct.brand,
@@ -620,7 +618,13 @@ export class AliasRulesService {
           nowIso,
         }),
         ...orphanCleanupStatements,
-        ...mirrorOfferProductLinks(this.db.db, matchingOfferIds),
+        ...replaceOfferProductLinks(
+          this.db.db,
+          matchingOfferIds.map((offerId) => ({
+            offerId,
+            productIds: [targetProduct.id],
+          })),
+        ),
       ];
 
       return this.executeRuleMutationBatch({

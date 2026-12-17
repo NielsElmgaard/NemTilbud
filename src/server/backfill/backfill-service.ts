@@ -240,10 +240,11 @@ interface ExistingProductRow {
 }
 
 /**
- * A stored Offer. `productId` is its primary linked Product and
+ * A stored Offer. `primaryProductId` is its primary linked Product and
  * `storedProductIds` every Product `offer_products` links it to (ADR-0010).
  */
 type OfferRow = typeof offers.$inferSelect & {
+  primaryProductId: string | null;
   storedProductIds: readonly string[];
 };
 
@@ -759,10 +760,11 @@ export class BackfillService {
 
   /** Every Offer, with the Products `offer_products` links it to (ADR-0010). */
   private async loadOfferRows(): Promise<OfferRow[]> {
-    const { productId: _legacyProductId, ...offerColumns } =
-      getTableColumns(offers);
     const rows = await this.db.db
-      .select({ ...offerColumns, linkedProductIdsJson: linkedProductIdsColumn })
+      .select({
+        ...getTableColumns(offers),
+        linkedProductIdsJson: linkedProductIdsColumn,
+      })
       .from(offers)
       .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
       .all();
@@ -770,7 +772,7 @@ export class BackfillService {
       const storedProductIds = parseLinkedProductIds(linkedProductIdsJson);
       return {
         ...row,
-        productId: primaryLinkedProduct(storedProductIds) ?? null,
+        primaryProductId: primaryLinkedProduct(storedProductIds) ?? null,
         storedProductIds,
       };
     });
@@ -816,10 +818,10 @@ export class BackfillService {
 
       trackFreshClassification(pass1Products, result, listedInNonFoodCircular);
 
-      if (offer.productId) {
-        const list = pass1ByOldProductId.get(offer.productId) ?? [];
+      if (offer.primaryProductId) {
+        const list = pass1ByOldProductId.get(offer.primaryProductId) ?? [];
         list.push({ ...result, categoryId: resolvedCategoryId });
-        pass1ByOldProductId.set(offer.productId, list);
+        pass1ByOldProductId.set(offer.primaryProductId, list);
       }
     }
 
@@ -967,11 +969,11 @@ export class BackfillService {
       const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
       if (
         (!listedInNonFoodCircular || hasCategoryOverride) &&
-        offer.productId &&
+        offer.primaryProductId &&
         !titleRuleKeys.has(normalizedTitle)
       ) {
         const legacyKeyCategoryRule = productKeyCategoryRuleByTargetId.get(
-          offer.productId,
+          offer.primaryProductId,
         );
         if (legacyKeyCategoryRule?.targetCategoryId) {
           resolvedCategoryId = legacyKeyCategoryRule.targetCategoryId;
@@ -1169,13 +1171,13 @@ export class BackfillService {
         // on that Product would then silently watch this one alternative.
         if (
           !p.isAlternative &&
-          p.offer.productId &&
-          existingProductsById.has(p.offer.productId) &&
-          !claimedExistingIds.has(p.offer.productId)
+          p.offer.primaryProductId &&
+          existingProductsById.has(p.offer.primaryProductId) &&
+          !claimedExistingIds.has(p.offer.primaryProductId)
         ) {
           candidateCounts.set(
-            p.offer.productId,
-            (candidateCounts.get(p.offer.productId) ?? 0) + 1,
+            p.offer.primaryProductId,
+            (candidateCounts.get(p.offer.primaryProductId) ?? 0) + 1,
           );
         }
         if (
@@ -1307,7 +1309,7 @@ export class BackfillService {
         newProductIdsByOfferId.set(plan.offer.id, productIds);
         // An alternative's Product is not its combined Product's successor:
         // provenance never moves a reference from one to the other.
-        const oldProdId = plan.isAlternative ? null : plan.offer.productId;
+        const oldProdId = plan.isAlternative ? null : plan.offer.primaryProductId;
         if (oldProdId) {
           oldProductOffersCount.set(
             oldProdId,
@@ -1473,7 +1475,6 @@ export class BackfillService {
       /** The Products the Offer links to, sorted. */
       productIds: string[];
       set: MemberPricingColumns & {
-        productId: string;
         categoryId: string;
         isNonFood: boolean;
         brand: string | null;
@@ -1550,7 +1551,6 @@ export class BackfillService {
           offerId: plan.offer.id,
           productIds: newProductIds,
           set: {
-            productId: primaryLinkedProduct(newProductIds)!,
             categoryId: plan.resolvedCategoryId,
             isNonFood: plan.resolvedIsNonFood,
             brand: plan.resolvedBrand,
@@ -1614,7 +1614,7 @@ export class BackfillService {
                 const sampleOfferTitles = offerPlans
                   .filter(
                     (p) =>
-                      p.offer.productId === oldProdId &&
+                      p.offer.primaryProductId === oldProdId &&
                       newProductIdsByOfferId.get(p.offer.id)?.includes(newProdId),
                   )
                   .slice(0, 3)

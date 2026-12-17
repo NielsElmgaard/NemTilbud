@@ -94,7 +94,6 @@ export const offers = sqliteTable(
     isNonFood: integer("is_non_food", { mode: "boolean" })
       .notNull()
       .default(false),
-    productId: text("product_id").references(() => products.id),
     categoryId: text("category_id").references(() => categories.id),
     brand: text("brand"),
     unitPriceMin: real("unit_price_min"),
@@ -128,8 +127,8 @@ export const offers = sqliteTable(
 );
 
 /**
- * Links an Offer to its Products (ADR-0010). During the expand step it holds
- * exactly the one link `offers.product_id` names, and writers keep both in step.
+ * Links an Offer to its Products (ADR-0010): an Alternative Offer to one per
+ * alternative. It is the only Offer→Product link.
  */
 export const offerProducts = sqliteTable(
   "offer_products",

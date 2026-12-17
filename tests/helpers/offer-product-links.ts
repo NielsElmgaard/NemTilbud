@@ -1,4 +1,7 @@
 import type Database from "better-sqlite3";
+import { expect } from "vitest";
+import type { DrizzleDb } from "../../src/server/db/database.js";
+import { offerProducts, offers } from "../../src/server/db/schema.js";
 
 export type OfferProductLink = { offerId: string; productId: string };
 
@@ -14,29 +17,45 @@ export function storedOfferProductLinks(
     .all() as OfferProductLink[];
 }
 
-/** The Offer→Product links `offer_products` should hold, read from `offers.product_id`. */
-export function expectedOfferProductLinks(
-  sqlite: Database.Database,
-): OfferProductLink[] {
-  return sqlite
-    .prepare(
-      `SELECT id AS offerId, product_id AS productId FROM offers
-       WHERE product_id IS NOT NULL ORDER BY id, product_id`,
-    )
-    .all() as OfferProductLink[];
+/** The stored links, after checking every Offer has exactly one. */
+export function oneLinkPerOffer(sqlite: Database.Database): OfferProductLink[] {
+  const links = storedOfferProductLinks(sqlite);
+  const offerIds = (
+    sqlite.prepare("SELECT id FROM offers ORDER BY id").all() as Array<{ id: string }>
+  ).map((row) => row.id);
+  expect(links.map((link) => link.offerId)).toEqual(offerIds);
+  return links;
 }
 
+/** The column names of `offers`. */
+export function offerColumns(sqlite: Database.Database): string[] {
+  return (
+    sqlite.prepare("PRAGMA table_info(offers)").all() as Array<{ name: string }>
+  ).map((col) => col.name);
+}
+
+/** An Offer to seed, with the one Product it links to, if any. */
+export type OfferWithProduct = typeof offers.$inferInsert & {
+  productId?: string | null;
+};
+
 /**
- * Links every seeded Offer to the Product its `offers.product_id` names, as
- * D1 migration 0004 did for existing Offers (ADR-0010). For tests that seed
- * Offers with `product_id` alone; readers take an Offer's Products from
- * `offer_products`.
+ * Seeds Offers, each linked through `offer_products` to the one Product its
+ * `productId` names (ADR-0010).
  */
-export function linkSeededOffersToTheirProduct(
-  sqlite: Database.Database,
-): void {
-  sqlite.exec(
-    `INSERT OR IGNORE INTO offer_products (offer_id, product_id)
-     SELECT id, product_id FROM offers WHERE product_id IS NOT NULL`,
+export async function insertOffersWithProduct(
+  db: DrizzleDb,
+  seeds: OfferWithProduct | readonly OfferWithProduct[],
+): Promise<void> {
+  const rows: readonly OfferWithProduct[] = Array.isArray(seeds) ? seeds : [seeds];
+  if (rows.length === 0) {
+    return;
+  }
+  await db.insert(offers).values(rows.map(({ productId: _, ...offer }) => offer));
+  const links = rows.flatMap((row) =>
+    row.productId ? [{ offerId: row.id, productId: row.productId }] : [],
   );
+  if (links.length > 0) {
+    await db.insert(offerProducts).values(links);
+  }
 }
