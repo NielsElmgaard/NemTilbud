@@ -12,13 +12,14 @@ import type {
 import {
   AliasRuleOfferClassifier,
   hasCategoryReassignmentRule,
+  hasTitleReassignmentRule,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import { mirrorOfferProductLinks } from "../db/offer-product-links.js";
+import { replaceOfferProductLinks } from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -29,6 +30,11 @@ import {
   syncRuns,
 } from "../db/schema.js";
 import {
+  alternativeTitles,
+  type ClassifiedAlternative,
+  classifyAlternatives,
+} from "../matching/alternative-offers.js";
+import {
   makesProductNonFood,
   resolveOfferNonFood,
 } from "../matching/non-food-resolution.js";
@@ -38,6 +44,7 @@ import {
   shouldRepairNonFoodCategory,
   shouldUpgradeFallbackCategory,
   type ExistingProductCandidate,
+  type OfferClassificationResult,
   type OfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
@@ -96,8 +103,7 @@ export function createConfiguredSyncService(
 ): SyncService {
   const clock: Clock = options.clock ?? (() => new Date());
   const settingsService =
-    options.settingsService ??
-    new SettingsService({ db: options.db, clock });
+    options.settingsService ?? new SettingsService({ db: options.db, clock });
   const watchEventBus = options.watchEventBus ?? new WatchEventBus();
   if (options.onWatchMatched) {
     watchEventBus.subscribe(options.onWatchMatched);
@@ -135,7 +141,6 @@ export interface RunSyncOptions {
 export type CloudSyncDispatchResult =
   | { httpStatus: 202; body: SyncRunResponse }
   | { httpStatus: 502; error: string; syncRunId: number };
-
 
 interface OfferMergeBounds {
   validFrom: string;
@@ -176,7 +181,9 @@ interface CollectedChainIngestionData {
   repairedCategoryByProductId: Map<string, string>;
 }
 
-type FetchedOffer = Awaited<ReturnType<CircularDataSource["fetchOffers"]>>[number];
+type FetchedOffer = Awaited<
+  ReturnType<CircularDataSource["fetchOffers"]>
+>[number];
 
 function externalTupleKey(circularId: string, externalId: string): string {
   return `${circularId}\0${externalId}`;
@@ -196,7 +203,8 @@ function shouldUseIncomingOfferMetadata(
     return true;
   }
   const sameNonFoodClass =
-    Boolean(currentMetadataSource.isNonFood) === Boolean(incomingOffer.isNonFood);
+    Boolean(currentMetadataSource.isNonFood) ===
+    Boolean(incomingOffer.isNonFood);
   return (
     (sameExternalTuple && sameNonFoodClass) ||
     compareOfferPriority(incomingOffer, currentMetadataSource) < 0
@@ -569,14 +577,15 @@ export class SyncService {
       listedInNonFoodCircular,
     } = params;
 
-    const classification = context.classifier.classify({
+    const offerInput = {
       title: offer.title,
       description: offer.description,
       isNonFood: listedInNonFoodCircular,
       chainId,
       existingProducts: txProducts,
       categories: context.allCategories,
-    });
+    };
+    const classification = context.classifier.classify(offerInput);
 
     const hasCategoryOverride = hasCategoryReassignmentRule(
       context.persistedAliasRules,
@@ -603,6 +612,145 @@ export class SyncService {
       rawQuantity: offer.rawQuantity,
       isNonFood: resolvedIsNonFood,
     });
+
+    // An Alternative Offer links to one Product per alternative (ADR-0010),
+    // unless a title-scoped Alias Rule assigns its whole title to one Product.
+    const isSplit =
+      alternativeTitles(offer.title, offer.description).length > 1 &&
+      !hasTitleReassignmentRule(
+        context.persistedAliasRules,
+        offer.title,
+        offer.description,
+        txProducts,
+      );
+    const productIds = isSplit
+      ? classifyAlternatives(context.classifier, offerInput).map(
+          (alternative) =>
+            this.resolveAlternativeProduct({
+              ...params,
+              alternative,
+            }),
+        )
+      : [
+          this.resolveClassifiedProduct({
+            ...params,
+            classification,
+            resolvedCategoryId,
+            resolvedIsNonFood,
+            hasCategoryOverride,
+          }),
+        ];
+    const linkedProductIds = [...new Set(productIds)].sort();
+
+    return {
+      id: `${chainId}:${circularId}:${offer.externalId}`,
+      chainId,
+      circularId,
+      source: offer.source,
+      externalId: offer.externalId,
+      title: offer.title,
+      description: offer.description,
+      totalPrice: memberPricing.totalPrice,
+      prePrice: offer.prePrice,
+      currency: offer.currency,
+      imageUrl: offer.imageUrl,
+      validFrom: offer.validFrom,
+      validTo: offer.validTo,
+      publishedAt: offer.publishedAt,
+      circularPage: offer.circularPage,
+      isNonFood: resolvedIsNonFood,
+      listedInNonFoodCircular,
+      productId: linkedProductIds[0] ?? null,
+      productIds: linkedProductIds,
+      categoryId: resolvedCategoryId,
+      brand: classification.brand,
+      unitPriceMin: unitPrice.unitPriceMin,
+      unitPriceMax: unitPrice.unitPriceMax,
+      standardUnit: unitPrice.standardUnit,
+      minBuyQuantity: unitPrice.minBuyQuantity,
+      packSizeDisplay: unitPrice.packSizeDisplay,
+      ...toMemberPricingColumns(memberPricing),
+      rawQuantityJson: offer.rawQuantity
+        ? JSON.stringify(offer.rawQuantity)
+        : null,
+      rawSnapshot: JSON.stringify(offer.rawSnapshot),
+    };
+  }
+
+  /**
+   * Resolves one alternative of an Alternative Offer to its Product: its
+   * Category and non-food status come from its own text, as they would for
+   * an Offer with that title.
+   */
+  private resolveAlternativeProduct(params: {
+    offer: FetchedOffer;
+    chainSyncTime: string;
+    context: ChainSyncContext;
+    txProducts: ExistingProductCandidate[];
+    txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
+    newlyCreatedProducts: ExistingProductCandidate[];
+    repairedCategoryByProductId: Map<string, string>;
+    productStatements: BatchItem<"sqlite">[];
+    listedInNonFoodCircular: boolean;
+    alternative: ClassifiedAlternative;
+  }): string {
+    const { offer, context, listedInNonFoodCircular, alternative } = params;
+    const { classification, title } = alternative;
+    const hasCategoryOverride = hasCategoryReassignmentRule(
+      context.persistedAliasRules,
+      title,
+      offer.description,
+      classification.normalizedKey,
+      context.validCategoryIds,
+    );
+    const { categoryId, isNonFood } = resolveOfferNonFood({
+      title,
+      description: offer.description,
+      listedInNonFoodCircular,
+      classifiedCategoryId: classification.categoryId,
+      hasCategoryOverride,
+      validCategoryIds: context.validCategoryIds,
+    });
+    return this.resolveClassifiedProduct({
+      ...params,
+      classification,
+      resolvedCategoryId: categoryId,
+      resolvedIsNonFood: isNonFood,
+      hasCategoryOverride,
+    });
+  }
+
+  /**
+   * The Product a classification names: an existing one, whose Category is
+   * repaired when the Offer's resolved Category calls for it, or a new one,
+   * queued for creation. Returns its id.
+   */
+  private resolveClassifiedProduct(params: {
+    chainSyncTime: string;
+    txProducts: ExistingProductCandidate[];
+    txProductsByNormalizedKey: Map<string, ExistingProductCandidate>;
+    newlyCreatedProducts: ExistingProductCandidate[];
+    repairedCategoryByProductId: Map<string, string>;
+    productStatements: BatchItem<"sqlite">[];
+    listedInNonFoodCircular: boolean;
+    classification: OfferClassificationResult;
+    resolvedCategoryId: string;
+    resolvedIsNonFood: boolean;
+    hasCategoryOverride: boolean;
+  }): string {
+    const {
+      chainSyncTime,
+      txProducts,
+      txProductsByNormalizedKey,
+      newlyCreatedProducts,
+      repairedCategoryByProductId,
+      productStatements,
+      listedInNonFoodCircular,
+      classification,
+      resolvedCategoryId,
+      resolvedIsNonFood,
+      hasCategoryOverride,
+    } = params;
 
     let resolvedProductId = classification.productId;
     let existingProductToRepair: ExistingProductCandidate | undefined;
@@ -686,39 +834,7 @@ export class SyncService {
       );
     }
 
-    return {
-      id: `${chainId}:${circularId}:${offer.externalId}`,
-      chainId,
-      circularId,
-      source: offer.source,
-      externalId: offer.externalId,
-      title: offer.title,
-      description: offer.description,
-      totalPrice: memberPricing.totalPrice,
-      prePrice: offer.prePrice,
-      currency: offer.currency,
-      imageUrl: offer.imageUrl,
-      validFrom: offer.validFrom,
-      validTo: offer.validTo,
-      publishedAt: offer.publishedAt,
-      circularPage: offer.circularPage,
-      isNonFood: resolvedIsNonFood,
-      listedInNonFoodCircular,
-      productId: resolvedProductId,
-      productIds: resolvedProductId ? [resolvedProductId] : [],
-      categoryId: resolvedCategoryId,
-      brand: classification.brand,
-      unitPriceMin: unitPrice.unitPriceMin,
-      unitPriceMax: unitPrice.unitPriceMax,
-      standardUnit: unitPrice.standardUnit,
-      minBuyQuantity: unitPrice.minBuyQuantity,
-      packSizeDisplay: unitPrice.packSizeDisplay,
-      ...toMemberPricingColumns(memberPricing),
-      rawQuantityJson: offer.rawQuantity
-        ? JSON.stringify(offer.rawQuantity)
-        : null,
-      rawSnapshot: JSON.stringify(offer.rawSnapshot),
-    };
+    return resolvedProductId;
   }
 
   /**
@@ -998,9 +1114,15 @@ export class SyncService {
     }
 
     offerStatements.push(
-      ...mirrorOfferProductLinks(this.db.db, [
-        ...coalescedUpdates.keys(),
-        ...insertedOffers.map((offer) => offer.id),
+      ...replaceOfferProductLinks(this.db.db, [
+        ...[...coalescedUpdates].map(([offerId, update]) => ({
+          offerId,
+          productIds: update.metadataSource.productIds,
+        })),
+        ...insertedOffers.map((offer) => ({
+          offerId: offer.id,
+          productIds: offer.productIds,
+        })),
       ]),
     );
 
@@ -1126,17 +1248,18 @@ export class SyncService {
         sameExternalTuple,
         isSameKeyOverlap,
       );
-      if (
-        sortedMatches.some((row) => row.listedInNonFoodCircular)
-      ) {
+      if (sortedMatches.some((row) => row.listedInNonFoodCircular)) {
         coalescedUpdates.get(winnerExisting.id)!.listedInNonFoodCircular = true;
       }
     }
 
     if (collisionMerges.length > 0) {
-      await this.duplicateReconciler.applyOfferDuplicateMerges(collisionMerges, {
-        updateWinnerBounds: false,
-      });
+      await this.duplicateReconciler.applyOfferDuplicateMerges(
+        collisionMerges,
+        {
+          updateWinnerBounds: false,
+        },
+      );
     }
 
     const offerStatements = this.buildOfferPersistStatements(

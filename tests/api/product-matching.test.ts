@@ -168,16 +168,24 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
     expect(sauceGroup?.bestOffer.chainId).toBe("365discount");
     expect(sauceGroup?.alternativeOffers.map((o) => o.chainId)).toEqual(["lidl"]);
 
-    const sauceHistoryRes = await app.request(
-      `/api/products/${encodeURIComponent(sauceGroup!.productId)}/history`,
-    );
-    expect(sauceHistoryRes.status).toBe(200);
-    const sauceHistory = (await sauceHistoryRes.json()) as ProductPriceHistoryResponse;
-    expect(sauceHistory.brand).toBe("Jensens Køkken");
-    expect(sauceHistory.points.map((p) => p.chainId).sort()).toEqual([
-      "365discount",
-      "lidl",
-    ]);
+    // Each alternative is its own Product (ADR-0010): both Chains' sauces
+    // link to the same Jensens Køkken andesauce and flæskestegssauce.
+    expect(
+      sauceGroup!.bestOffer.products.map((p) => p.name.toLowerCase()).sort(),
+    ).toEqual(["jensens køkken andesauce", "jensens køkken flæskestegssauce"]);
+    for (const product of sauceGroup!.bestOffer.products) {
+      const sauceHistoryRes = await app.request(
+        `/api/products/${encodeURIComponent(product.id)}/history`,
+      );
+      expect(sauceHistoryRes.status).toBe(200);
+      const sauceHistory =
+        (await sauceHistoryRes.json()) as ProductPriceHistoryResponse;
+      expect(sauceHistory.brand).toBe("Jensens Køkken");
+      expect(sauceHistory.points.map((p) => p.chainId).sort()).toEqual([
+        "365discount",
+        "lidl",
+      ]);
+    }
 
     const sodaGroup = body.groups.find((g) => g.categoryId === "drikkevarer");
     expect(sodaGroup).toBeDefined();
@@ -653,9 +661,13 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
 
     expect(body.groups).toHaveLength(10);
 
-    const productIdByExtId = new Map(
+    // An Alternative Offer links to one Product per alternative (ADR-0010).
+    const productIdsByExtId = new Map(
       body.groups.flatMap((g) =>
-        [g.bestOffer, ...g.alternativeOffers].map((o) => [o.externalId, g.productId]),
+        [g.bestOffer, ...g.alternativeOffers].map((o) => [
+          o.externalId,
+          o.products.map((p) => p.id),
+        ]),
       ),
     );
 
@@ -668,20 +680,22 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
     ];
 
     for (const [regularExtId, variantExtId] of separatedPairs) {
-      const regularProdId = productIdByExtId.get(regularExtId);
-      const variantProdId = productIdByExtId.get(variantExtId);
-      expect(regularProdId, regularExtId).toBeDefined();
-      expect(variantProdId, variantExtId).toBeDefined();
-      expect(regularProdId, `${regularExtId} vs ${variantExtId}`).not.toBe(
-        variantProdId,
-      );
+      const regularProdIds = productIdsByExtId.get(regularExtId);
+      const variantProdIds = productIdsByExtId.get(variantExtId);
+      expect(regularProdIds, regularExtId).toBeDefined();
+      expect(variantProdIds?.length, variantExtId).toBeGreaterThan(0);
+      for (const variantProdId of variantProdIds!) {
+        expect(regularProdIds, `${regularExtId} vs ${variantExtId}`).not.toContain(
+          variantProdId,
+        );
 
-      const historyRes = await app.request(
-        `/api/products/${encodeURIComponent(variantProdId!)}/history`,
-      );
-      expect(historyRes.status).toBe(200);
-      const history = (await historyRes.json()) as ProductPriceHistoryResponse;
-      expect(history.points).toHaveLength(1);
+        const historyRes = await app.request(
+          `/api/products/${encodeURIComponent(variantProdId)}/history`,
+        );
+        expect(historyRes.status).toBe(200);
+        const history = (await historyRes.json()) as ProductPriceHistoryResponse;
+        expect(history.points).toHaveLength(1);
+      }
     }
   });
 
@@ -768,12 +782,24 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
     expect(crivitGroup?.productName).toBe("CRIVIT Skistrømper");
     expect(crivitGroup?.offerCount).toBe(2);
 
-    const chefSelectGroup = body.groups.find((g) =>
-      g.bestOffer.externalId === "chef-select-hyphen" ||
-      g.bestOffer.externalId === "chef-select-compound",
+    // Each alternative is classified on its own text (ADR-0010): the two
+    // Offers share their nuggets and mozzarellasticks Products. "gouda-ringe"
+    // finds the cheese Category and "goudaringe" does not, so those two stay
+    // apart for now.
+    const chefSelectProductIds = (externalId: string) =>
+      body.groups
+        .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+        .find((o) => o.externalId === externalId)!
+        .products.map((p) => p.id);
+    const sharedChefSelectProducts = chefSelectProductIds(
+      "chef-select-hyphen",
+    ).filter((id) =>
+      chefSelectProductIds("chef-select-compound").includes(id),
     );
-    expect(chefSelectGroup).toBeDefined();
-    expect(chefSelectGroup?.offerCount).toBe(2);
+    expect(sharedChefSelectProducts).toEqual([
+      "prod:chef-select-chili-cheese-nuggets",
+      "prod:chef-select-mozzarellasticks",
+    ]);
   });
   it("names and matches a Multi-item Offer by the numbered items in its description, not its Brand-only title (#83)", async () => {
     const app = await syncFixture(

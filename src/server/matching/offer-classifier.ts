@@ -1820,6 +1820,14 @@ function stripPackSizes(text: string, patterns: readonly RegExp[]): string {
   return result;
 }
 
+/** A title without its pack sizes and multi-buy prices ("1,5 l", "2 for 30 kr."). */
+export function stripTitlePackSizes(rawTitle: string): string {
+  return stripPackSizes(normalizeApostrophes(rawTitle), CLEAN_TITLE_PACK_PATTERNS)
+    .replace(/\b\d{1,2}\s+for\s+\d+(?:[.,]\d{1,2})?\s*(?:kr\.?|,–|,-)?\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function cleanTitleText(rawTitle: string): string {
   let text = normalizeApostrophes(rawTitle).trim();
   // Remove multipacks and pack sizes ("24 x 33 cl", "380-600 g", "250 g", "1,5 l", "10 stk.", "6-pak", "½ kg")
@@ -1830,7 +1838,7 @@ function cleanTitleText(rawTitle: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function extractBrand(title: string): { brand: string | null; remainder: string } {
+export function extractBrand(title: string): { brand: string | null; remainder: string } {
   const lowerTitle = title.toLowerCase();
   for (const entry of KNOWN_BRANDS) {
     if (entry.excludePatterns?.some((pattern) => pattern.test(lowerTitle))) {
@@ -1852,7 +1860,7 @@ function extractBrand(title: string): { brand: string | null; remainder: string 
   return { brand: null, remainder: title };
 }
 
-function tokenizeNormalized(text: string): string[] {
+export function tokenizeNormalized(text: string): string[] {
   const preserveFreshForPasta = /\bfrisk\s+pasta\b/i.test(text);
   return normalizeApostrophes(text)
     .toLowerCase()
@@ -2364,7 +2372,7 @@ const ELLIPTICAL_COMPOUND_HEADS: readonly string[] = Array.from(
   ]),
 ).sort((a, b) => b.length - a.length);
 
-function expandEllipticalCompounds(text: string): string {
+export function expandEllipticalCompounds(text: string): string {
   const pattern =
     /([a-zæøåéöäß0-9]+)-\s+(eller|og)\s+([a-zæøåéöäß0-9]+)/gi;
   let result = text;
@@ -2424,6 +2432,14 @@ export function offerIdentityText(
 ): string {
   const items = multiItemNames(title, description);
   return items.length > 0 ? `${title} ${items.join(" eller ")}` : title;
+}
+
+/** A Multi-item Offer (see GLOSSARY.md): a Brand-only title with numbered items. */
+export function isMultiItemOffer(
+  title: string,
+  description: string | null,
+): boolean {
+  return multiItemNames(title, description).length > 0;
 }
 
 /** Numbered item names of a Multi-item Offer, or none for any other Offer. */
