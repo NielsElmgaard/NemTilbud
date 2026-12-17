@@ -1,3 +1,4 @@
+import { productSetKey } from "../../shared/offer-deduplication.js";
 import type { StandardUnit } from "../../shared/types.js";
 import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
 import type { MemberPricingColumns } from "../normalization/member-pricing.js";
@@ -168,7 +169,7 @@ export function buildOfferDeduplicationKey(
 ): string {
   const productPart =
     offer.productIds.length > 0
-      ? `product:${[...offer.productIds].sort().join(",")}`
+      ? `product:${productSetKey(offer.productIds)}`
       : `title:${normalizeAliasTitle(offer.title)}`;
   const totalPriceOre = Math.round(offer.totalPrice * 100);
 

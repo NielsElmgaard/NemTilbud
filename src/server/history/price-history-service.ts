@@ -8,7 +8,10 @@ import type {
   StandardUnit,
 } from "../../shared/types.js";
 import { type AppDatabase, queryInChunks } from "../db/database.js";
-import { readOfferProductIds } from "../db/offer-product-links.js";
+import {
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+} from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -190,11 +193,15 @@ function compareVerdicts(a: PriceVerdictDto, b: PriceVerdictDto): number {
   if (rankDiff !== 0) {
     return rankDiff;
   }
-  const deltaDiff =
-    (a.deltaPercent ?? Number.POSITIVE_INFINITY) -
-    (b.deltaPercent ?? Number.POSITIVE_INFINITY);
-  if (Number.isFinite(deltaDiff) && deltaDiff !== 0) {
-    return deltaDiff;
+  // A verdict without a delta sorts after one with a delta.
+  if (a.deltaPercent !== b.deltaPercent) {
+    if (a.deltaPercent === null) {
+      return 1;
+    }
+    if (b.deltaPercent === null) {
+      return -1;
+    }
+    return a.deltaPercent - b.deltaPercent;
   }
   return b.dataPointCount - a.dataPointCount;
 }
@@ -240,6 +247,7 @@ export class PriceHistoryService {
         this.db.db
           .select({
             linkedProductId: offerProducts.productId,
+            productIdsJson: linkedProductIdsColumn,
             id: offers.id,
             chainId: offers.chainId,
             totalPrice: offers.totalPrice,
@@ -267,16 +275,16 @@ export class PriceHistoryService {
           .all(),
       );
 
-      const productIdsByOfferId = await readOfferProductIds(
-        this.db.db,
-        historicalRows.map((row) => row.id),
-      );
-
       const rowsByProductId = new Map<
         string,
-        Array<(typeof historicalRows)[number] & { unitPrice: number }>
+        Array<
+          Omit<(typeof historicalRows)[number], "productIdsJson"> & {
+            unitPrice: number;
+            productIds: string[];
+          }
+        >
       >();
-      for (const row of historicalRows) {
+      for (const { productIdsJson, ...row } of historicalRows) {
         const unitPrice = computeEffectiveUnitPrice(
           row.unitPriceMin,
           row.unitPriceMax,
@@ -284,18 +292,23 @@ export class PriceHistoryService {
         if (unitPrice === null || !row.standardUnit) {
           continue;
         }
+        const point = {
+          ...row,
+          unitPrice,
+          productIds: parseLinkedProductIds(productIdsJson),
+        };
         const list = rowsByProductId.get(row.linkedProductId);
         if (list) {
-          list.push({ ...row, unitPrice });
+          list.push(point);
         } else {
-          rowsByProductId.set(row.linkedProductId, [{ ...row, unitPrice }]);
+          rowsByProductId.set(row.linkedProductId, [point]);
         }
       }
 
       for (const [productId, rows] of rowsByProductId) {
         for (const { representative } of deduplicateSameChainOffers(
           rows,
-          (row) => productIdsByOfferId.get(row.id) ?? [],
+          (row) => row.productIds,
         )) {
           const bucketKey = `${productId}::${representative.standardUnit}`;
           const list = historyByProductAndUnit.get(bucketKey);
@@ -361,6 +374,7 @@ export class PriceHistoryService {
     const rows = await this.db.db
       .select({
         offer: offers,
+        productIdsJson: linkedProductIdsColumn,
         chain: chains,
         circular: circulars,
       })
@@ -386,6 +400,7 @@ export class PriceHistoryService {
         circular: (typeof rows)[number]["circular"];
         unitPrice: number;
         resolvedUnit: StandardUnit;
+        productIds: string[];
       }
     > = [];
 
@@ -411,16 +426,13 @@ export class PriceHistoryService {
         circular: row.circular,
         unitPrice,
         resolvedUnit: standardUnit,
+        productIds: parseLinkedProductIds(row.productIdsJson),
       });
     }
 
-    const productIdsByOfferId = await readOfferProductIds(
-      this.db.db,
-      validCandidates.map((candidate) => candidate.id),
-    );
     const deduplicatedPoints = deduplicateSameChainOffers(
       validCandidates,
-      (candidate) => productIdsByOfferId.get(candidate.id) ?? [],
+      (candidate) => candidate.productIds,
     )
       .map((cluster) => cluster.representative)
       .sort((a, b) => {

@@ -91,12 +91,20 @@ export function compareOfferRepresentativePriority(
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/**
+ * One key per Product set, whatever order the ids come in: overlapping
+ * listings are duplicates only when their Product sets are equal (ADR-0010).
+ */
+export function productSetKey(productIds: readonly string[]): string {
+  return JSON.stringify([...productIds].sort());
+}
+
 function buildEquivalenceKey(
   offer: SameChainOfferComparable,
   productIds: readonly string[],
 ): string {
   return JSON.stringify([
-    [...productIds].sort(),
+    productSetKey(productIds),
     offer.chainId,
     offer.totalPrice,
     offer.unitPriceMin,

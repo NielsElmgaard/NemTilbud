@@ -12,13 +12,10 @@ import type {
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/database.js";
 import {
-  categories,
-  chains,
-  circulars,
-  offerProducts,
-  offers,
-  products,
-} from "../db/schema.js";
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+} from "../db/offer-product-links.js";
+import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import { PriceHistoryService } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import { NextWeekWarningService } from "../warnings/next-week-warning-service.js";
@@ -134,6 +131,7 @@ export class OffersService {
           packSizeDisplay: offers.packSizeDisplay,
           ...memberPricingSelection,
         },
+        productIdsJson: linkedProductIdsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
@@ -160,30 +158,10 @@ export class OffersService {
       .orderBy(asc(offers.title), asc(offers.totalPrice))
       .all();
 
-    const linkQuery = this.db.db
-      .select({
-        offerId: offerProducts.offerId,
-        productId: offerProducts.productId,
-      })
-      .from(offerProducts)
-      .innerJoin(offers, eq(offerProducts.offerId, offers.id));
-    const productIdsByOfferId = new Map<string, string[]>();
-    for (const link of await (conditions.length > 0
-      ? linkQuery.where(and(...conditions))
-      : linkQuery
-    )
-      .orderBy(asc(offerProducts.offerId), asc(offerProducts.productId))
-      .all()) {
-      const list = productIdsByOfferId.get(link.offerId);
-      if (list) {
-        list.push(link.productId);
-      } else {
-        productIdsByOfferId.set(link.offerId, [link.productId]);
-      }
-    }
-
     const mappedRows: Array<{
       offer: OfferDto;
+      /** The Offer's linked Products (ADR-0010). */
+      productIds: string[];
       categorySortOrder: number;
     }> = [];
 
@@ -228,6 +206,7 @@ export class OffersService {
 
       mappedRows.push({
         offer: dto,
+        productIds: parseLinkedProductIds(row.productIdsJson),
         categorySortOrder: resolvedCategory?.sortOrder ?? 999,
       });
     }
@@ -236,7 +215,7 @@ export class OffersService {
       await this.priceHistoryService.computeVerdictsForOffers(
         mappedRows.map((row) => ({
           id: row.offer.id,
-          productIds: productIdsByOfferId.get(row.offer.id) ?? [],
+          productIds: row.productIds,
           unitPriceMin: row.offer.unitPriceMin,
           unitPriceMax: row.offer.unitPriceMax,
           standardUnit: row.offer.standardUnit,
@@ -245,10 +224,7 @@ export class OffersService {
 
     const warningsByOfferId =
       await this.nextWeekWarningService.computeWarningsForOffers(
-        mappedRows.map((r) => ({
-          ...r.offer,
-          productIds: productIdsByOfferId.get(r.offer.id) ?? [],
-        })),
+        mappedRows.map((r) => ({ ...r.offer, productIds: r.productIds })),
         {
           activeChainIds,
           includeNonFood,

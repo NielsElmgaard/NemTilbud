@@ -295,7 +295,7 @@ describe("Server readers use an Offer's Product set (#103)", () => {
     await createWatch({ name: "Cola", targetType: "product", targetProductId: "cola" });
     await createWatch({ name: "Fanta", targetType: "product", targetProductId: "fanta" });
     await createWatch({ name: "Coca-Cola", targetType: "brand", targetQuery: "Coca-Cola" });
-    await createWatch({ name: "Fanta-mærke", targetType: "brand", targetQuery: "Fanta" });
+    await createWatch({ name: "Fanta-brand", targetType: "brand", targetQuery: "Fanta" });
 
     // Sync evaluates the Offers it stores; evaluate the seeded Offer the same way.
     await new WatchEvaluator({ db, clock: () => NOW }).evaluateOffers([
@@ -311,7 +311,7 @@ describe("Server readers use an Offer's Product set (#103)", () => {
       "Coca-Cola → netto-cola-eller-fanta",
       "Cola → netto-cola-eller-fanta",
       "Fanta → netto-cola-eller-fanta",
-      "Fanta-mærke → netto-cola-eller-fanta",
+      "Fanta-brand → netto-cola-eller-fanta",
     ]);
   });
 

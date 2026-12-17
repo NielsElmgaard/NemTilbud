@@ -5,7 +5,12 @@ import type {
   StandardUnit,
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/database.js";
-import { type LinkedProduct, readOfferProducts } from "../db/offer-product-links.js";
+import {
+  type LinkedProduct,
+  linkedProductsColumn,
+  parseLinkedProducts,
+  primaryLinkedProduct,
+} from "../db/offer-product-links.js";
 import { chains, offers } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
@@ -92,7 +97,7 @@ function buildWarningDto(
 ): NextWeekWarningDto {
   const namedProduct =
     candidate.products.find((p) => p.id === sharedProductId) ??
-    candidate.products[0];
+    primaryLinkedProduct(candidate.products);
   const savingsPerUnit = roundTo2(currentUnitPrice - candidate.unitPriceMin);
   const savingsPercent =
     currentUnitPrice > 0
@@ -199,6 +204,7 @@ export class NextWeekWarningService {
           packSizeDisplay: offers.packSizeDisplay,
           minBuyQuantity: offers.minBuyQuantity,
         },
+        productsJson: linkedProductsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
@@ -209,18 +215,14 @@ export class NextWeekWarningService {
       .innerJoin(chains, eq(offers.chainId, chains.id))
       .where(and(...conditions))
       .all();
-    const productsByOfferId = await readOfferProducts(
-      this.db.db,
-      rows.map((row) => row.offer.id),
-    );
 
     const candidates: UpcomingOfferCandidate[] = [];
     for (const row of rows) {
       if (row.offer.unitPriceMin === null || row.offer.standardUnit === null) {
         continue;
       }
-      const linkedProducts = productsByOfferId.get(row.offer.id) ?? [];
-      const firstProduct = linkedProducts[0];
+      const linkedProducts = parseLinkedProducts(row.productsJson);
+      const firstProduct = primaryLinkedProduct(linkedProducts);
       candidates.push({
         id: row.offer.id,
         title: row.offer.title,

@@ -7,7 +7,10 @@ import {
   D1_IN_CLAUSE_CHUNK_SIZE,
   queryInChunks,
 } from "../db/database.js";
-import { readOfferProductIds } from "../db/offer-product-links.js";
+import {
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+} from "../db/offer-product-links.js";
 import {
   circulars,
   offers,
@@ -307,20 +310,18 @@ export class OfferDuplicateReconciler {
       ).map((c) => c.id),
     );
     const storedRows = await this.db.db
-      .select()
+      .select({ offer: offers, productIdsJson: linkedProductIdsColumn })
       .from(offers)
       .where(eq(offers.chainId, chainId))
       .all();
-    const productIdsByOfferId = await readOfferProductIds(
-      this.db.db,
-      storedRows.map((row) => row.id),
-    );
-    const existingChainOffers: ExistingOfferRow[] = storedRows.map((row) => ({
+    const existingChainOffers: ExistingOfferRow[] = storedRows.map(
+      ({ offer: row, productIdsJson }) => ({
       ...row,
-      productIds: productIdsByOfferId.get(row.id) ?? [],
+      productIds: parseLinkedProductIds(productIdsJson),
       listedInNonFoodCircular:
         row.listedInNonFoodCircular || nonFoodCircularIds.has(row.circularId),
-    }));
+    }),
+    );
 
     if (existingChainOffers.length <= 1) {
       return existingChainOffers;
