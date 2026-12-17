@@ -2,6 +2,7 @@ import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import type {
   OptimizeTripPlanRequest,
   OptimizeTripPlanResponse,
+  ShoppingListEntryDto,
   StandardUnit,
   TripPlanFreeTextEntryDto,
   TripPlanPriorityMode,
@@ -223,6 +224,38 @@ export class TripPlanService {
       }
     }
 
+    // An entry added from an Alternative Offer's card links to no Product, so
+    // other Chains cover it through its Category (ADR-0010).
+    const categoryFallbackEntryIds = await this.findCategoryFallbackEntryIds(
+      rawOfferEntries,
+    );
+    const fallbackCategoryIds = new Set(
+      rawOfferEntries
+        .filter((entry) => categoryFallbackEntryIds.has(entry.id))
+        .map((entry) => entry.categoryId!),
+    );
+    // Category id -> currently valid Offers in it across eligible Chains.
+    const offerIdsByCategoryId = new Map<string, string[]>();
+    if (fallbackCategoryIds.size > 0) {
+      const byCategory = await queryInChunks([...fallbackCategoryIds], (chunk) =>
+        this.db.db
+          .select()
+          .from(offers)
+          .where(and(...baseConditions, inArray(offers.categoryId, chunk)))
+          .all(),
+      );
+      for (const row of byCategory) {
+        matchingOffersById.set(row.id, row);
+        const categoryId = row.categoryId!;
+        const list = offerIdsByCategoryId.get(categoryId);
+        if (list) {
+          list.push(row.id);
+        } else {
+          offerIdsByCategoryId.set(categoryId, [row.id]);
+        }
+      }
+    }
+
     if (selectedOfferIds.size > 0) {
       const uncollectedOfferIds = [...selectedOfferIds].filter(
         (id) => !matchingOffersById.has(id),
@@ -290,10 +323,22 @@ export class TripPlanService {
         }
       }
 
-      if (entry.selectedOfferId) {
-        const directCandidate = offerById.get(entry.selectedOfferId);
-        if (directCandidate) {
-          candidatesByOfferId.set(directCandidate.offerId, directCandidate);
+      const directCandidate = entry.selectedOfferId
+        ? offerById.get(entry.selectedOfferId)
+        : undefined;
+      if (directCandidate) {
+        candidatesByOfferId.set(directCandidate.offerId, directCandidate);
+      }
+
+      if (categoryFallbackEntryIds.has(entry.id)) {
+        // The Category only stands in at other Chains: at its own Offer's
+        // Chain the entry keeps that Offer.
+        for (const offerId of offerIdsByCategoryId.get(entry.categoryId!) ??
+          []) {
+          const candidate = offerById.get(offerId);
+          if (candidate && candidate.chainId !== directCandidate?.chainId) {
+            candidatesByOfferId.set(candidate.offerId, candidate);
+          }
         }
       }
 
@@ -322,5 +367,40 @@ export class TripPlanService {
       offerEntries,
       freeTextEntries,
     });
+  }
+
+  /**
+   * The entries that fall back to their Category: those with no Product, a
+   * Category, and a selected Offer that links to several Products.
+   */
+  private async findCategoryFallbackEntryIds(
+    entries: readonly ShoppingListEntryDto[],
+  ): Promise<Set<number>> {
+    const candidates = entries.filter(
+      (entry) => !entry.productId && entry.categoryId && entry.selectedOfferId,
+    );
+    if (candidates.length === 0) {
+      return new Set();
+    }
+    const links = await queryInChunks(
+      [...new Set(candidates.map((entry) => entry.selectedOfferId!))],
+      (chunk) =>
+        this.db.db
+          .select({ offerId: offerProducts.offerId })
+          .from(offerProducts)
+          .where(inArray(offerProducts.offerId, chunk))
+          .all(),
+    );
+    const linkCountByOfferId = new Map<string, number>();
+    for (const { offerId } of links) {
+      linkCountByOfferId.set(offerId, (linkCountByOfferId.get(offerId) ?? 0) + 1);
+    }
+    return new Set(
+      candidates
+        .filter(
+          (entry) => (linkCountByOfferId.get(entry.selectedOfferId!) ?? 0) > 1,
+        )
+        .map((entry) => entry.id),
+    );
   }
 }

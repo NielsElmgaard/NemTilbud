@@ -71,14 +71,17 @@ function useInvalidateShoppingListAndTripPlan() {
   };
 }
 
-/** Add an Offer to the Shopping List. */
+/**
+ * Add an Offer to the Shopping List: for one Product of an Alternative Offer
+ * when `productId` is given, else for the Offer (ADR-0010).
+ */
 export function useAddOfferToShoppingListMutation(
   fetcher: typeof fetch,
   params: { chainIds: string[] | null; includeNonFood: boolean },
 ) {
   const invalidate = useInvalidateShoppingListAndTripPlan();
   return useMutation({
-    mutationFn: (offer: OfferDto) => {
+    mutationFn: ({ offer, productId }: { offer: OfferDto; productId?: string }) => {
       const query = buildShoppingListQueryString(params);
       return fetchJson<ShoppingListEntryDto>(
         fetcher,
@@ -89,6 +92,7 @@ export function useAddOfferToShoppingListMutation(
           body: JSON.stringify({
             kind: "offer",
             selectedOfferId: offer.id,
+            ...(productId ? { productId } : {}),
           }),
         },
         "Kunne ikke tilføje tilbud til indkøbsliste",

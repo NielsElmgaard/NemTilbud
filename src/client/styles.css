@@ -1294,6 +1294,75 @@ main {
   color: var(--primary);
 }
 
+/* Alternative Offer: one section per linked Product (ADR-0010) */
+.detail-sheet-offer-products {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.offer-product-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fafbfc;
+  padding: 8px 10px;
+}
+
+.offer-product-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.offer-product-name {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.offer-product-history-toggle {
+  appearance: none;
+  min-height: 44px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.offer-product-history-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.offer-product-section .detail-sheet-history {
+  width: 100%;
+}
+
+/* A Product's view: the Alternative Offers it shares its price with */
+.alternative-shared-offer {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px 10px;
+}
+
+.alternative-shared-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .alternative-row-actions {
   display: flex;
   align-items: center;
