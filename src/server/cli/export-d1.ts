@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 export const D1_EXPORT_TABLE_ORDER = [
   "chains",
   "categories",
+  "item_types",
   "app_settings",
   "products",
   "circulars",
