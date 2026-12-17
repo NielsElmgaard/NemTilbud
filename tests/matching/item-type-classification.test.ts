@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import { classifyAlternatives } from "../../src/server/matching/alternative-offers.js";
 import {
+  computeOfferNormalizedKey,
   DeterministicOfferClassifier,
   type OfferClassificationInput,
 } from "../../src/server/matching/offer-classifier.js";
@@ -72,6 +73,8 @@ describe("Item Type classification (ADR-0011, #125)", () => {
       "Gestus Kartofler På Glas",
       "KiMs Franske Kartofler",
       "Peka brunede kartofler",
+      "Danske brune kartofler",
+      "Beauvais herregårds rødkål",
       "Løgismose æble & ribsgele",
       "Stryhns røget medister",
       "REMA 1000 Hakket dansk oksekød med grønt",
@@ -96,6 +99,25 @@ describe("Item Type classification (ADR-0011, #125)", () => {
       "varmroeget-laks",
     );
     expect(classify("Salling røget laks").itemTypeId).toBe("roeget-laks");
+  });
+
+  it("gives no Item Type to a Product named for several alternatives", () => {
+    expect(
+      classify("Xtra kyllingebryst eller -inderfilet", {
+        existingProducts: [
+          {
+            id: "prod:xtra-kyllingebryst-eller-inderfilet",
+            name: "Xtra kyllingebryst eller -inderfilet",
+            normalizedKey: computeOfferNormalizedKey(
+              "Xtra kyllingebryst eller -inderfilet",
+              null,
+            ).normalizedKey,
+            brand: null,
+            categoryId: "koed-og-fjerkrae",
+          },
+        ],
+      }).itemTypeId,
+    ).toBeNull();
   });
 
   it("gives no Item Type to a non-food Product", () => {

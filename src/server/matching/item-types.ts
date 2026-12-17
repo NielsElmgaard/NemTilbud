@@ -10,7 +10,8 @@
  * ("lammefjordskartofler"). An exclude, a whole word or phrase anywhere in
  * the name, means the Product is not this Item Type ("kartofler på glas").
  * When several Item Types match, the one whose keyword ends last in the
- * main clause wins, as a Danish head noun comes last.
+ * main clause wins, as a Danish head noun comes last. A name that lists
+ * alternatives ("kyllingebryst eller -inderfilet") is no one Item Type.
  */
 export interface ItemTypeRule {
   id: string;
@@ -116,7 +117,7 @@ export const ITEM_TYPE_RULES: readonly ItemTypeRule[] = [
     name: "Kartofler",
     keywords: ["kartofler"],
     compoundHeads: ["kartofler"],
-    excludes: ["flødekartofler", "glas", "brunede", "franske"],
+    excludes: ["flødekartofler", "glas", "brunede", "brune", "franske"],
   },
   { id: "loeg", name: "Løg", keywords: ["løg"] },
   { id: "roedloeg", name: "Rødløg", keywords: ["rødløg"] },
@@ -125,7 +126,12 @@ export const ITEM_TYPE_RULES: readonly ItemTypeRule[] = [
     name: "Gulerødder",
     keywords: ["gulerødder", "gulerod"],
   },
-  { id: "roedkaal", name: "Rødkål", keywords: ["rødkål"] },
+  {
+    id: "roedkaal",
+    name: "Rødkål",
+    keywords: ["rødkål"],
+    excludes: ["herregårds"],
+  },
 ];
 
 /** The Item Types as stored in the `item_types` table, in list order. */
@@ -165,6 +171,10 @@ function wholeWordPattern(phrase: string): RegExp {
 
 const PREPOSITION_PATTERN = new RegExp(
   `(?<![${WORD_CHAR}])(?:${CLAUSE_PREPOSITIONS.join("|")})(?![${WORD_CHAR}])`,
+);
+
+const ALTERNATIVES_PATTERN = new RegExp(
+  `(?<![${WORD_CHAR}])eller(?![${WORD_CHAR}])`,
 );
 
 function holdsPreposition(phrase: string): boolean {
@@ -215,6 +225,9 @@ function compoundHeadEnd(heads: readonly string[], text: string): number {
  */
 export function classifyItemType(productName: string): string | null {
   const name = productName.toLowerCase().replace(/[’`´]/g, "'").trim();
+  if (ALTERNATIVES_PATTERN.test(name)) {
+    return null;
+  }
   const prepositionAt = name.search(PREPOSITION_PATTERN);
   const mainClause = prepositionAt >= 0 ? name.slice(0, prepositionAt) : name;
 
