@@ -11,7 +11,7 @@ import {
 import { runD1CliBackfill } from "../../src/server/cli/backfill-d1.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import * as schema from "../../src/server/db/schema.js";
-import { linkSeededOffersToTheirProduct } from "../helpers/offer-product-links.js";
+import { insertOffersWithProduct } from "../helpers/offer-product-links.js";
 import type { CircularDataSource } from "../../src/server/ingestion/circular-data-source.js";
 import type {
   AliasRulesResponse,
@@ -117,7 +117,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
     ]);
 
-    await db.db.insert(schema.offers).values([
+    await insertOffersWithProduct(db.db, [
       {
         id: "rema-1000:fake:rema-food:o1",
         chainId: "rema-1000",
@@ -221,7 +221,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       dataSource: EMPTY_DATA_SOURCE,
       clock: () => NOW,
     });
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const service = new BackfillService({ db, clock: () => NOW });
 
     // 1. Dry run produces diff report without mutating DB
@@ -396,7 +395,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
     ]);
 
-    await db.db.insert(schema.offers).values([
+    await insertOffersWithProduct(db.db, [
       {
         id: "lidl:fake:lidl-w49:stryhn1",
         chainId: "lidl",
@@ -672,7 +671,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       updatedAt: "2026-11-29T09:00:00.000Z",
     });
 
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const service = new BackfillService({ db, clock: () => NOW });
     const app = createApp({
       db,
@@ -850,7 +848,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
     ]);
 
-    await db.db.insert(schema.offers).values([
+    await insertOffersWithProduct(db.db, [
       {
         id: "rema-1000:fake:rema-w49:a1",
         chainId: "rema-1000",
@@ -1063,7 +1061,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
     ]);
 
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const app = createApp({
       db,
       dataSource: EMPTY_DATA_SOURCE,
@@ -1166,7 +1163,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       createdAt: "2026-11-29T08:00:00.000Z",
       updatedAt: "2026-11-29T08:00:00.000Z",
     });
-    await seedDb.db.insert(schema.offers).values({
+    await insertOffersWithProduct(seedDb.db, {
       id: "rema-1000:fake:rema-w49:c1",
       chainId: "rema-1000",
       circularId: "fake:rema-w49",
@@ -1196,7 +1193,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       firstSyncedAt: "2026-11-29T08:00:00.000Z",
       lastSyncedAt: "2026-11-29T08:00:00.000Z",
     });
-    linkSeededOffersToTheirProduct(seedDb.sqlite!);
     seedDb.close();
 
     // Missing DB path throws without creating a file
@@ -1260,7 +1256,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       createdAt: "2026-11-29T08:00:00.000Z",
       updatedAt: "2026-11-29T08:00:00.000Z",
     });
-    await remoteSqlite.db.insert(schema.offers).values({
+    await insertOffersWithProduct(remoteSqlite.db, {
       id: "netto:fake:netto-w49:r1",
       chainId: "netto",
       circularId: "fake:netto-w49",
@@ -1290,7 +1286,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       firstSyncedAt: "2026-11-29T08:00:00.000Z",
       lastSyncedAt: "2026-11-29T08:00:00.000Z",
     });
-    linkSeededOffersToTheirProduct(remoteSqlite.sqlite!);
 
     const mockD1Fetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -1410,7 +1405,8 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       })),
     );
 
-    await db.db.insert(schema.offers).values(
+    await insertOffersWithProduct(
+      db.db,
       items.map((item, index) => ({
         id: `lidl:fake:lidl-w49:n${index}`,
         chainId: "lidl",
@@ -1443,7 +1439,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       })),
     );
 
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const service = new BackfillService({ db, clock: () => NOW });
     const report = await service.run({ dryRun: true });
 
@@ -1494,7 +1489,8 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       })),
     );
 
-    await db.db.insert(schema.offers).values(
+    await insertOffersWithProduct(
+      db.db,
       items.map((item, index) => ({
         id: `lidl:fake:lidl-w49:n${index}`,
         chainId: "lidl",
@@ -1527,7 +1523,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       })),
     );
 
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const service = new BackfillService({ db, clock: () => NOW });
     const report = await service.run({ dryRun: true });
 
@@ -1585,7 +1580,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       updatedAt: "2026-11-29T08:00:00.000Z",
     });
 
-    await db.db.insert(schema.offers).values([
+    await insertOffersWithProduct(db.db, [
       {
         id: "rema-1000:fake:rema-food:o1",
         chainId: "rema-1000",
@@ -1648,7 +1643,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       },
     ]);
 
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const service = new BackfillService({ db, clock: () => NOW });
     const report = await service.run({ dryRun: false });
     expect(report.summary.offersUpdatedCount).toBe(1);
@@ -1758,7 +1752,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         firstSyncedAt: "2026-11-29T08:00:00.000Z",
         lastSyncedAt: "2026-11-29T08:00:00.000Z",
       };
-      await db.db.insert(schema.offers).values([
+      await insertOffersWithProduct(db.db, [
         {
           ...offerBase,
           id: "netto:fake:netto-weekly:o1",
@@ -1782,7 +1776,6 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
         },
       ]);
 
-      linkSeededOffersToTheirProduct(db.sqlite!);
     const service = new BackfillService({ db, clock: () => NOW });
       const applyReport = await service.run({ dryRun: false });
       expect(applyReport.summary.duplicateOffersMergedCount).toBe(1);

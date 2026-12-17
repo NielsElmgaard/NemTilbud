@@ -12,6 +12,7 @@ import type {
   OffersResponse,
   ProductsResponse,
 } from "../../src/shared/types.js";
+import { insertOffersWithProduct } from "../helpers/offer-product-links.js";
 
 function createFakeDataSource(
   circularsByChain: Record<string, ExternalCircular[]>,
@@ -203,7 +204,7 @@ async function backfillFallbackProduct(
       createdAt: syncedAt,
       updatedAt: syncedAt,
     });
-    await db.db.insert(schema.offers).values(
+    await insertOffersWithProduct(db.db, 
       copies.map(({ chain, description }) => ({
         id: `${chain}:fake:${chain}-w49:${title}`,
         chainId: chain,

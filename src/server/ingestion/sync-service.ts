@@ -19,10 +19,7 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import {
-  primaryLinkedProduct,
-  replaceOfferProductLinks,
-} from "../db/offer-product-links.js";
+import { replaceOfferProductLinks } from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -246,7 +243,6 @@ function buildOfferUpdateSet(
     circularPage: source.circularPage ?? fallback.circularPage,
     isNonFood: source.isNonFood,
     listedInNonFoodCircular: bounds.listedInNonFoodCircular,
-    productId: source.productId,
     categoryId: source.categoryId,
     brand: source.brand,
     unitPriceMin: source.unitPriceMin,
@@ -659,7 +655,6 @@ export class SyncService {
       circularPage: offer.circularPage,
       isNonFood: resolvedCategory.isNonFood,
       listedInNonFoodCircular,
-      productId: primaryLinkedProduct(linkedProductIds) ?? null,
       productIds: linkedProductIds,
       categoryId: resolvedCategory.categoryId,
       brand: classification.brand,

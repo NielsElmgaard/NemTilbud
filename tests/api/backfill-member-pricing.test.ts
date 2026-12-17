@@ -23,6 +23,7 @@ import type {
 } from "../../src/shared/types.js";
 import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
+import { insertOffersWithProduct } from "../helpers/offer-product-links.js";
 
 const NOW = new Date("2026-12-16T10:00:00.000Z");
 const VALID_FROM = "2026-12-12T23:00:00.000Z";
@@ -99,7 +100,7 @@ async function seedLegacyOffer(db: AppDb, seed: LegacyOfferSeed): Promise<string
     validTo,
   );
   const id = `${seed.chainId}:${circularId}:${seed.externalId}`;
-  await db.db.insert(schema.offers).values({
+  await insertOffersWithProduct(db.db, {
     id,
     chainId: seed.chainId,
     circularId,

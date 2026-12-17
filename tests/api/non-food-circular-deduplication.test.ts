@@ -10,6 +10,7 @@ import type {
 import * as schema from "../../src/server/db/schema.js";
 import { normalizeUnitPrice } from "../../src/server/normalization/unit-price.js";
 import type { OfferDto, OffersResponse } from "../../src/shared/types.js";
+import { insertOffersWithProduct } from "../helpers/offer-product-links.js";
 
 // #75: an Offer listed in a Non-food Circular stays non-food through deduplication
 // (fixture: the production Netto AU51 rows).
@@ -153,7 +154,7 @@ async function seedPreDeduplicationRows(db: AppDatabase): Promise<void> {
         rawQuantity: offer.rawQuantity,
         isNonFood: circular.isNonFood,
       });
-      await db.db.insert(schema.offers).values({
+      await insertOffersWithProduct(db.db, {
         id: `netto:${circularId}:${offer.externalId}`,
         chainId: "netto",
         circularId,

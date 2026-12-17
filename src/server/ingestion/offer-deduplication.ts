@@ -40,8 +40,6 @@ export interface OfferClusterCandidate extends MemberPricingColumns {
 
 export interface DeduplicationOfferCandidate extends OfferClusterCandidate {
   standardUnit: StandardUnit | null;
-  /** The Product Sync writes to `offers.product_id` (expand step of ADR-0010). */
-  productId: string | null;
 }
 
 function parseTimestampMs(value: string | null | undefined): number | null {

@@ -107,11 +107,11 @@ function seedCombinedProducts(db: AppDatabase): void {
       .prepare(
         `INSERT INTO offers (id, chain_id, circular_id, source, external_id, title,
            description, total_price, valid_from, valid_to, published_at,
-           circular_page, is_non_food, product_id, category_id, brand,
+           circular_page, is_non_food, category_id, brand,
            unit_price_min, unit_price_max, standard_unit, min_buy_quantity,
            pack_size_display, raw_snapshot, first_synced_at, last_synced_at)
          VALUES (?, ?, ?, 'fake', ?, ?, '1,5 l', 15, '2026-11-28T23:00:00.000Z',
-           '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 1, 0, ?, ?, ?,
+           '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 1, 0, ?, ?,
            10, 10, 'l', 1, '1,5 l', '{}', ?, ?)`,
       )
       .run(
@@ -120,7 +120,6 @@ function seedCombinedProducts(db: AppDatabase): void {
         circularId,
         combined.offerKey,
         combined.title,
-        combined.productId,
         combined.categoryId,
         combined.brand,
         SYNCED_AT,

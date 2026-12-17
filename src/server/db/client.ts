@@ -94,7 +94,6 @@ CREATE TABLE IF NOT EXISTS offers (
   published_at TEXT,
   circular_page INTEGER,
   is_non_food INTEGER NOT NULL DEFAULT 0,
-  product_id TEXT REFERENCES products(id),
   category_id TEXT REFERENCES categories(id),
   brand TEXT,
   unit_price_min REAL,
@@ -233,7 +232,6 @@ interface ColumnMigration {
 }
 
 const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
-  { name: "product_id", definition: "TEXT REFERENCES products(id)" },
   { name: "category_id", definition: "TEXT REFERENCES categories(id)" },
   { name: "brand", definition: "TEXT" },
   { name: "unit_price_min", definition: "REAL" },
@@ -272,15 +270,19 @@ const SYNC_RUNS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   },
 ];
 
+function columnNames(sqlite: Database.Database, tableName: string): Set<string> {
+  const columns = sqlite
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>;
+  return new Set(columns.map((col) => col.name));
+}
+
 function ensureColumns(
   sqlite: Database.Database,
   tableName: string,
   migrations: readonly ColumnMigration[],
 ): void {
-  const existing = sqlite
-    .prepare(`PRAGMA table_info(${tableName})`)
-    .all() as Array<{ name: string }>;
-  const existingNames = new Set(existing.map((col) => col.name));
+  const existingNames = columnNames(sqlite, tableName);
 
   for (const col of migrations) {
     if (!existingNames.has(col.name)) {
@@ -292,30 +294,45 @@ function ensureColumns(
 }
 
 /**
- * Creates the `offer_products` link table and, only when it is new, fills it
- * from `offers.product_id`, as D1 migration 0004 does (ADR-0010).
+ * Makes `offer_products` the only Offer→Product link (ADR-0010), as the D1
+ * migrations from 0004 on do: a database from before the link table gets
+ * it filled from `offers.product_id`, then that column and its indexes go.
  */
-function ensureOfferProductsTable(sqlite: Database.Database): void {
-  const exists = sqlite
+function ensureOfferProductsIsOnlyLink(sqlite: Database.Database): void {
+  const hasLegacyColumn = columnNames(sqlite, "offers").has("product_id");
+  const tableExists = sqlite
     .prepare(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'offer_products'",
     )
     .get();
-  if (exists) {
+  if (tableExists && !hasLegacyColumn) {
     return;
   }
-  // One transaction, so a crash cannot leave a created but unfilled table.
+  // One transaction, so a crash cannot leave an unfilled table or lose links.
   sqlite.transaction(() => {
-    sqlite.exec(`
-      CREATE TABLE offer_products (
-        offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
-        product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-        PRIMARY KEY (offer_id, product_id)
-      );
-      CREATE INDEX offer_products_product_id_idx ON offer_products(product_id);
-      INSERT INTO offer_products (offer_id, product_id)
-        SELECT id, product_id FROM offers WHERE product_id IS NOT NULL;
-    `);
+    if (!tableExists) {
+      sqlite.exec(`
+        CREATE TABLE offer_products (
+          offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+          product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+          PRIMARY KEY (offer_id, product_id)
+        );
+        CREATE INDEX offer_products_product_id_idx ON offer_products(product_id);
+      `);
+      if (hasLegacyColumn) {
+        sqlite.exec(`
+          INSERT INTO offer_products (offer_id, product_id)
+            SELECT id, product_id FROM offers WHERE product_id IS NOT NULL;
+        `);
+      }
+    }
+    if (hasLegacyColumn) {
+      sqlite.exec(`
+        DROP INDEX IF EXISTS offers_product_valid_to_idx;
+        DROP INDEX IF EXISTS offers_product_id_idx;
+        ALTER TABLE offers DROP COLUMN product_id;
+      `);
+    }
   })();
 }
 
@@ -357,10 +374,8 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
-  ensureOfferProductsTable(sqlite);
+  ensureOfferProductsIsOnlyLink(sqlite);
   sqlite.exec(`
-    CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
-    CREATE INDEX IF NOT EXISTS offers_product_valid_to_idx ON offers(product_id, valid_to);
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
   `);
 

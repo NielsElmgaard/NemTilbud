@@ -15,10 +15,7 @@ import type {
   ExternalOffer,
 } from "../../src/server/ingestion/circular-data-source.js";
 import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
-import {
-  expectedOfferProductLinks,
-  storedOfferProductLinks,
-} from "../helpers/offer-product-links.js";
+import { oneLinkPerOffer } from "../helpers/offer-product-links.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
 function createTestDataSource(
@@ -1079,15 +1076,26 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
        VALUES (?, ?, ?, NULL, 'kolonial-og-konserves', ?, ?)`,
     );
-    const insertOffer = seedDb.sqlite.prepare(
+    const insertOfferRow = seedDb.sqlite.prepare(
       `INSERT INTO offers (
         id, chain_id, circular_id, source, external_id, title, description,
         total_price, pre_price, currency, image_url, valid_from, valid_to, published_at,
-        circular_page, is_non_food, product_id, category_id, brand,
+        circular_page, is_non_food, category_id, brand,
         unit_price_min, unit_price_max, standard_unit, min_buy_quantity, pack_size_display,
         raw_quantity_json, raw_snapshot, first_synced_at, last_synced_at
-      ) VALUES (?, 'rema-1000', ?, 'fake', ?, ?, '500 g', ?, NULL, 'DKK', NULL, ?, ?, ?, 1, 0, ?, 'kolonial-og-konserves', NULL, ?, ?, 'kg', 1, '500 g', NULL, '{}', ?, ?)`,
+      ) VALUES (?, 'rema-1000', ?, 'fake', ?, ?, '500 g', ?, NULL, 'DKK', NULL, ?, ?, ?, 1, 0, 'kolonial-og-konserves', NULL, ?, ?, 'kg', 1, '500 g', NULL, '{}', ?, ?)`,
     );
+    const insertLink = seedDb.sqlite.prepare(
+      "INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)",
+    );
+    /** Inserts an Offer, linked to the Product given after its published time. */
+    const insertOffer = {
+      run: (...params: Array<string | number>) => {
+        const [productId] = params.splice(8, 1);
+        insertOfferRow.run(...params);
+        insertLink.run(params[0], productId);
+      },
+    };
     const insertShoppingEntry = seedDb.sqlite.prepare(
       `INSERT INTO shopping_list_entries (kind, label, quantity, checked, selected_offer_id, product_id, category_id, created_at, updated_at)
        VALUES ('offer', ?, 1, 0, ?, ?, 'kolonial-og-konserves', ?, ?)`,
@@ -1181,13 +1189,6 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
         rawSnapshot: {},
       });
     }
-    // Link each seeded Offer to its Product, as migration 0004 and the writers do.
-    seedDb.sqlite
-      .prepare(
-        `INSERT INTO offer_products (offer_id, product_id)
-         SELECT id, product_id FROM offers WHERE product_id IS NOT NULL`,
-      )
-      .run();
 
     const app = createApp({
       db: d1AppDb,
@@ -1352,7 +1353,7 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     expect(secondReport.summary.offersUpdatedCount).toBe(0);
   });
 
-  it("keeps offer_products in step with offers.product_id through sync, Alias Rules over >100 Offers, and backfill on a database built from the D1 migrations (#102)", async () => {
+  it("links Offers through offer_products alone through sync, Alias Rules over >100 Offers, and backfill on a database built from the D1 migrations, which clear offers.product_id (#109)", async () => {
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
     sqlite.pragma("foreign_keys = ON");
@@ -1361,11 +1362,7 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     const d1AppDb = createD1Database(fakeD1);
     const clock = () => new Date("2026-11-30T10:00:00.000Z");
 
-    const linksInStep = () => {
-      const stored = storedOfferProductLinks(sqlite);
-      expect(stored).toEqual(expectedOfferProductLinks(sqlite));
-      return stored;
-    };
+
 
     const OFFER_COUNT = 115;
     const baseStartMs = Date.parse("2024-09-14T23:00:00.000Z");
@@ -1432,11 +1429,15 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     });
 
     expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
-    expect(linksInStep()).toHaveLength(OFFER_COUNT + 1);
+    expect(oneLinkPerOffer(sqlite)).toHaveLength(OFFER_COUNT + 1);
 
     const lurpakProductId = (
       sqlite
-        .prepare("SELECT product_id AS productId FROM offers WHERE external_id = 'lurpak-1'")
+        .prepare(
+          `SELECT offer_products.product_id AS productId FROM offer_products
+           INNER JOIN offers ON offers.id = offer_products.offer_id
+           WHERE offers.external_id = 'lurpak-1'`,
+        )
         .get() as { productId: string }
     ).productId;
     const reassignRes = await app.request("/api/alias-rules/reassign", {
@@ -1448,17 +1449,17 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
       }),
     });
     expect(reassignRes.status).toBe(201);
-    const afterReassign = linksInStep();
+    const afterReassign = oneLinkPerOffer(sqlite);
     expect(afterReassign).toHaveLength(OFFER_COUNT + 1);
     expect(
       afterReassign.every((row) => row.productId === lurpakProductId),
     ).toBe(true);
 
     expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
-    linksInStep();
+    oneLinkPerOffer(sqlite);
 
     await new BackfillService({ db: d1AppDb, clock }).run({ dryRun: false });
-    expect(linksInStep()).toHaveLength(OFFER_COUNT + 1);
+    expect(oneLinkPerOffer(sqlite)).toHaveLength(OFFER_COUNT + 1);
     expect(sqlite.pragma("foreign_key_check")).toEqual([]);
   });
 });

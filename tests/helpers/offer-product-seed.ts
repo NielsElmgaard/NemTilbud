@@ -28,8 +28,6 @@ export interface SeedOffer {
   packSizeDisplay?: string;
   /** Defaults to `drikkevarer`. */
   categoryId?: string;
-  /** What `offers.product_id` still says; the Product set is the truth. */
-  legacyProductId?: string;
 }
 
 export function insertOffer(sqlite: Database.Database, offer: SeedOffer): void {
@@ -52,10 +50,10 @@ export function insertOffer(sqlite: Database.Database, offer: SeedOffer): void {
   sqlite
     .prepare(
       `INSERT INTO offers (id, chain_id, circular_id, source, external_id, title,
-         total_price, valid_from, valid_to, product_id, category_id,
+         total_price, valid_from, valid_to, category_id,
          unit_price_min, standard_unit, pack_size_display, raw_snapshot,
          first_synced_at, last_synced_at)
-       VALUES (?, ?, ?, 'fake', ?, ?, ?, ?, ?, ?, ?, ?, 'l', ?, '{}', ?, ?)`,
+       VALUES (?, ?, ?, 'fake', ?, ?, ?, ?, ?, ?, ?, 'l', ?, '{}', ?, ?)`,
     )
     .run(
       offer.id,
@@ -66,7 +64,6 @@ export function insertOffer(sqlite: Database.Database, offer: SeedOffer): void {
       offer.totalPrice ?? offer.unitPrice * 1.5,
       offer.validFrom,
       offer.validTo,
-      offer.legacyProductId ?? null,
       offer.categoryId ?? "drikkevarer",
       offer.unitPrice,
       offer.packSizeDisplay ?? "1,5 l",

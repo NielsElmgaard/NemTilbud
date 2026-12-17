@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import * as schema from "../../src/server/db/schema.js";
-import { linkSeededOffersToTheirProduct } from "../helpers/offer-product-links.js";
+import { insertOffersWithProduct } from "../helpers/offer-product-links.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -184,7 +184,6 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
 
     expect(columnNames).toEqual(
       expect.arrayContaining([
-        "product_id",
         "category_id",
         "brand",
         "unit_price_min",
@@ -1644,13 +1643,16 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
     await app.request("/api/sync", { method: "POST" });
 
     // Simulate offers.category_id being NULL while product keeps its category_id,
-    // plus an unlinked offer with NULL product_id and NULL category_id.
+    // plus an unlinked offer without a Product and with NULL category_id.
     db.sqlite
       .prepare("UPDATE offers SET category_id = NULL WHERE external_id = ?")
       .run("rema-lurpak-null-cat");
     db.sqlite
+      .prepare("UPDATE offers SET category_id = NULL WHERE external_id = ?")
+      .run("rema-unlinked-null-cat");
+    db.sqlite
       .prepare(
-        "UPDATE offers SET category_id = NULL, product_id = NULL WHERE external_id = ?",
+        "DELETE FROM offer_products WHERE offer_id IN (SELECT id FROM offers WHERE external_id = ?)",
       )
       .run("rema-unlinked-null-cat");
 
@@ -2051,7 +2053,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
           totalPrice: offer.totalPrice,
           rawQuantity: offer.rawQuantity,
         });
-        await db.db.insert(schema.offers).values({
+        await insertOffersWithProduct(db.db, {
           id: `${offer.chainExternalId}:${circularId}:${offer.externalId}`,
           chainId: offer.chainExternalId,
           circularId,
@@ -2084,7 +2086,6 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       }
     }
 
-    linkSeededOffersToTheirProduct(db.sqlite!);
     const app = createApp({
       db,
       dataSource: createFakeDataSource({}, {}),
