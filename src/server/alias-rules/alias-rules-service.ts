@@ -5,6 +5,7 @@ import type {
   AliasRuleMatchScope,
   AliasRuleMutationResponse,
   AliasRuleType,
+  AssignItemTypeRequest,
   DeleteAliasRuleResponse,
   MergeProductsRequest,
   ReassignAliasRuleRequest,
@@ -26,6 +27,7 @@ import {
 import {
   aliasRules,
   categories,
+  itemTypes,
   offers,
   products,
   shoppingListEntries,
@@ -85,6 +87,7 @@ export interface PersistedAliasRuleRecord {
   sourceProductId: string | null;
   targetProductId: string | null;
   targetCategoryId: string | null;
+  targetItemTypeId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -104,10 +107,12 @@ export class AliasRulesService {
         rule: aliasRules,
         targetProduct: products,
         targetCategory: categories,
+        targetItemType: itemTypes,
       })
       .from(aliasRules)
       .leftJoin(products, eq(aliasRules.targetProductId, products.id))
       .leftJoin(categories, eq(aliasRules.targetCategoryId, categories.id))
+      .leftJoin(itemTypes, eq(aliasRules.targetItemTypeId, itemTypes.id))
       .orderBy(desc(aliasRules.updatedAt), desc(aliasRules.id))
       .all();
 
@@ -122,6 +127,8 @@ export class AliasRulesService {
       targetProductName: row.targetProduct?.name ?? null,
       targetCategoryId: row.rule.targetCategoryId,
       targetCategoryName: row.targetCategory?.name ?? null,
+      targetItemTypeId: row.rule.targetItemTypeId,
+      targetItemTypeName: row.targetItemType?.name ?? null,
       createdAt: row.rule.createdAt,
       updatedAt: row.rule.updatedAt,
     }));
@@ -133,10 +140,12 @@ export class AliasRulesService {
         rule: aliasRules,
         targetProduct: products,
         targetCategory: categories,
+        targetItemType: itemTypes,
       })
       .from(aliasRules)
       .leftJoin(products, eq(aliasRules.targetProductId, products.id))
       .leftJoin(categories, eq(aliasRules.targetCategoryId, categories.id))
+      .leftJoin(itemTypes, eq(aliasRules.targetItemTypeId, itemTypes.id))
       .where(eq(aliasRules.id, id))
       .get();
 
@@ -155,6 +164,8 @@ export class AliasRulesService {
       targetProductName: row.targetProduct?.name ?? null,
       targetCategoryId: row.rule.targetCategoryId,
       targetCategoryName: row.targetCategory?.name ?? null,
+      targetItemTypeId: row.rule.targetItemTypeId,
+      targetItemTypeName: row.targetItemType?.name ?? null,
       createdAt: row.rule.createdAt,
       updatedAt: row.rule.updatedAt,
     };
@@ -177,6 +188,7 @@ export class AliasRulesService {
       sourceProductId: row.sourceProductId,
       targetProductId: row.targetProductId,
       targetCategoryId: row.targetCategoryId,
+      targetItemTypeId: row.targetItemTypeId,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     }));
@@ -698,6 +710,77 @@ export class AliasRulesService {
     });
   }
 
+  /**
+   * Assigns a Product an Item Type, or none, with an Alias Rule on its
+   * Product key that wins over the Item Type keywords (ADR-0011).
+   */
+  async assignItemType(
+    req: AssignItemTypeRequest,
+  ): Promise<AliasRuleMutationResponse> {
+    if (!req || typeof req !== "object" || Array.isArray(req)) {
+      throw new AliasRuleValidationError("Ugyldig forespørgsel.");
+    }
+    const productId =
+      typeof req.productId === "string" ? req.productId.trim() : "";
+    if (!productId) {
+      throw new AliasRuleValidationError("productId skal angives.");
+    }
+    if (req.itemTypeId !== null && typeof req.itemTypeId !== "string") {
+      throw new AliasRuleValidationError(
+        "itemTypeId skal være et vareart-id eller null.",
+      );
+    }
+    const itemTypeId = req.itemTypeId === null ? null : req.itemTypeId.trim();
+
+    const product = await this.db.db
+      .select()
+      .from(products)
+      .where(eq(products.id, productId))
+      .get();
+    if (!product) {
+      throw new AliasRuleNotFoundError(
+        `Produktet '${productId}' blev ikke fundet.`,
+      );
+    }
+    if (itemTypeId !== null) {
+      const itemType = await this.db.db
+        .select({ id: itemTypes.id })
+        .from(itemTypes)
+        .where(eq(itemTypes.id, itemTypeId))
+        .get();
+      if (!itemType) {
+        throw new AliasRuleNotFoundError(
+          `Vareart '${itemTypeId}' blev ikke fundet.`,
+        );
+      }
+    }
+
+    const nowIso = this.clock().toISOString();
+    return this.executeRuleMutationBatch({
+      statements: [
+        this.db.db
+          .update(products)
+          .set({ itemTypeId, updatedAt: nowIso })
+          .where(eq(products.id, product.id)),
+        this.buildUpsertRuleStatement({
+          ruleType: "item_type_assignment",
+          matchScope: "item_type_product_key",
+          matchKey: product.normalizedKey,
+          sourceLabel: product.name,
+          sourceProductId: product.id,
+          targetProductId: product.id,
+          targetCategoryId: null,
+          targetItemTypeId: itemTypeId,
+          nowIso,
+        }),
+      ],
+      offerUpdateIndices: [],
+      upsertRuleIndex: 1,
+      targetProductId: product.id,
+      targetCategoryId: product.categoryId,
+    });
+  }
+
   private buildUpsertRuleStatement(params: {
     ruleType: AliasRuleType;
     matchScope: AliasRuleMatchScope;
@@ -707,9 +790,11 @@ export class AliasRulesService {
     sourceProductId: string | null;
     targetProductId: string | null;
     targetCategoryId: string | null;
+    targetItemTypeId?: string | null;
     nowIso: string;
   }): BatchItem<"sqlite"> {
     const extraMatchKeysJson = params.extraMatchKeysJson ?? "[]";
+    const targetItemTypeId = params.targetItemTypeId ?? null;
     return this.db.db
       .insert(aliasRules)
       .values({
@@ -721,6 +806,7 @@ export class AliasRulesService {
         sourceProductId: params.sourceProductId,
         targetProductId: params.targetProductId,
         targetCategoryId: params.targetCategoryId,
+        targetItemTypeId,
         createdAt: params.nowIso,
         updatedAt: params.nowIso,
       })
@@ -733,6 +819,7 @@ export class AliasRulesService {
           sourceProductId: params.sourceProductId,
           targetProductId: params.targetProductId,
           targetCategoryId: params.targetCategoryId,
+          targetItemTypeId,
           updatedAt: params.nowIso,
         },
       })

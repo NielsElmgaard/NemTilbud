@@ -757,6 +757,9 @@ export class SyncService {
               normalizedKey: classification.normalizedKey,
               brand: classification.brand,
               categoryId: resolvedCategoryId,
+              itemTypeId: isNonFoodCategory(resolvedCategoryId)
+                ? null
+                : (classification.itemTypeId ?? null),
               createdAt: chainSyncTime,
               updatedAt: chainSyncTime,
             })

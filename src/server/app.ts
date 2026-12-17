@@ -9,6 +9,7 @@ import type {
   OptimizeTripPlanRequest,
   ProductSummaryDto,
   ReassignAliasRuleRequest,
+  AssignItemTypeRequest,
   StandardUnit,
   UpdateAppSettingsRequest,
   UpdateShoppingListEntryRequest,
@@ -21,7 +22,14 @@ import {
 } from "./alias-rules/alias-rules-service.js";
 import { registerPasswordAuth } from "./auth/password-auth.js";
 import type { AppDatabase } from "./db/database.js";
-import { categories, chains, offerProducts, offers, products } from "./db/schema.js";
+import {
+  categories,
+  chains,
+  itemTypes,
+  offerProducts,
+  offers,
+  products,
+} from "./db/schema.js";
 import type {
   CircularDataSource,
   Clock,
@@ -300,9 +308,12 @@ export function createApp(options: CreateAppOptions): Hono {
         brand: products.brand,
         categoryId: products.categoryId,
         categoryName: categories.name,
+        itemTypeId: products.itemTypeId,
+        itemTypeName: itemTypes.name,
       })
       .from(products)
       .leftJoin(categories, eq(products.categoryId, categories.id))
+      .leftJoin(itemTypes, eq(products.itemTypeId, itemTypes.id))
       .orderBy(asc(products.name))
       .all();
 
@@ -341,6 +352,8 @@ export function createApp(options: CreateAppOptions): Hono {
       categoryId: row.categoryId,
       categoryName: row.categoryName ?? row.categoryId,
       standardUnit: latestUnitByProductId.get(row.id) ?? null,
+      itemTypeId: row.itemTypeId,
+      itemTypeName: row.itemTypeName,
     }));
 
     return c.json({ products: result });
@@ -391,6 +404,28 @@ export function createApp(options: CreateAppOptions): Hono {
 
     try {
       const result = await aliasRulesService.reassign(body);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof AliasRuleValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AliasRuleNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/alias-rules/item-type", async (c) => {
+    let body: AssignItemTypeRequest;
+    try {
+      body = (await c.req.json()) as AssignItemTypeRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    try {
+      const result = await aliasRulesService.assignItemType(body);
       return c.json(result, 201);
     } catch (error) {
       if (error instanceof AliasRuleValidationError) {

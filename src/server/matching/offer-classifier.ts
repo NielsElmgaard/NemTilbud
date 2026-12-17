@@ -1,3 +1,5 @@
+import { classifyItemType } from "./item-types.js";
+
 export interface ExistingProductCandidate {
   id: string;
   name: string;
@@ -27,6 +29,11 @@ export interface OfferClassificationResult {
   brand: string | null;
   categoryId: string;
   matchedExistingProduct: boolean;
+  /**
+   * The Product's Item Type (ADR-0011), or null when it fits none. Left out
+   * by a classifier that does not assign Item Types.
+   */
+  itemTypeId?: string | null;
 }
 
 /**
@@ -2598,8 +2605,37 @@ function hasCompoundSplitEquivalence(
   );
 }
 
+/**
+ * The Item Type the keywords give a Product (ADR-0011): none for a non-food
+ * Product or the Product of a Multi-item Offer.
+ */
+export function productItemType(
+  productName: string,
+  categoryId: string,
+  fromMultiItemOffer: boolean,
+): string | null {
+  if (isNonFoodCategory(categoryId) || fromMultiItemOffer) {
+    return null;
+  }
+  return classifyItemType(productName);
+}
+
 export class DeterministicOfferClassifier implements OfferClassifier {
   classify(input: OfferClassificationInput): OfferClassificationResult {
+    const result = this.classifyProduct(input);
+    return {
+      ...result,
+      itemTypeId: productItemType(
+        result.productName,
+        result.categoryId,
+        isMultiItemOffer(input.title, input.description),
+      ),
+    };
+  }
+
+  private classifyProduct(
+    input: OfferClassificationInput,
+  ): OfferClassificationResult {
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
     const categoryId = classifyCategory(
       input.title,

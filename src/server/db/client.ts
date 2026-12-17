@@ -14,6 +14,7 @@ import {
 } from "./database.js";
 import * as schema from "./schema.js";
 import { INITIAL_CATEGORIES, INITIAL_CHAINS } from "./seed.js";
+import { ITEM_TYPES } from "../matching/item-types.js";
 
 export {
   type AppDatabase,
@@ -48,12 +49,20 @@ CREATE TABLE IF NOT EXISTS categories (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS item_types (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS products (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   normalized_key TEXT NOT NULL UNIQUE,
   brand TEXT,
   category_id TEXT NOT NULL REFERENCES categories(id),
+  item_type_id TEXT REFERENCES item_types(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -159,6 +168,7 @@ CREATE TABLE IF NOT EXISTS alias_rules (
   source_product_id TEXT,
   target_product_id TEXT REFERENCES products(id) ON DELETE CASCADE,
   target_category_id TEXT REFERENCES categories(id),
+  target_item_type_id TEXT REFERENCES item_types(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -260,6 +270,17 @@ const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   {
     name: "trip_plan_max_chains",
     definition: "INTEGER NOT NULL DEFAULT 2",
+  },
+];
+
+const PRODUCTS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "item_type_id", definition: "TEXT REFERENCES item_types(id)" },
+];
+
+const ALIAS_RULES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "target_item_type_id",
+    definition: "TEXT REFERENCES item_types(id)",
   },
 ];
 
@@ -374,9 +395,12 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "products", PRODUCTS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "alias_rules", ALIAS_RULES_COLUMN_MIGRATIONS);
   ensureOfferProductsIsOnlyLink(sqlite);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
+    CREATE INDEX IF NOT EXISTS products_item_type_id_idx ON products(item_type_id);
   `);
 
   const syncDb = drizzleSync(sqlite, { schema });
@@ -406,6 +430,19 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
         id: category.id,
         name: category.name,
         sortOrder: category.sortOrder,
+        createdAt: nowIso,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  for (const itemType of ITEM_TYPES) {
+    syncDb
+      .insert(schema.itemTypes)
+      .values({
+        id: itemType.id,
+        name: itemType.name,
+        sortOrder: itemType.sortOrder,
         createdAt: nowIso,
       })
       .onConflictDoNothing()

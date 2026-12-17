@@ -3,6 +3,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import type { StandardUnit } from "../../shared/types.js";
 import {
   AliasRuleOfferClassifier,
+  findItemTypeAliasRule,
   hasCategoryReassignmentRule,
   offerProductTitles,
 } from "../alias-rules/alias-rule-offer-classifier.js";
@@ -22,6 +23,7 @@ import {
   aliasRules,
   categories,
   circulars,
+  itemTypes,
   offers,
   products,
   shoppingListEntries,
@@ -48,11 +50,13 @@ import {
   type ExistingProductCandidate,
   FALLBACK_FOOD_CATEGORY_ID,
   isConcreteFoodCategory,
+  isMultiItemOffer,
   isNonFoodCategory,
   jaccardSimilarity,
   NONFOOD_CATEGORY_ID,
   type OfferClassificationResult,
   type OfferClassifier,
+  productItemType,
   promoteProductCandidateToNonFood,
   shouldUpgradeFallbackCategory,
   slugifyDanish,
@@ -168,6 +172,8 @@ export interface BackfillAuditSummary {
   /** Redundant overlapping Offers merged onto their canonical winner (ADR-0008). */
   duplicateOffersMergedCount: number;
   categoryChangesCount: number;
+  /** Products whose Item Type the backfill sets, changes or clears (ADR-0011). */
+  itemTypeChangesCount: number;
   productReassignmentsCount: number;
   productsCreatedCount: number;
   productsUpdatedCount: number;
@@ -210,8 +216,18 @@ export interface BackfillCombinedProductReferences {
   }>;
 }
 
+/** Item Types of the Products after the backfill (ADR-0011). */
+export interface BackfillItemTypeReport {
+  /** Products per Item Type, in list order; Item Types without Products left out. */
+  counts: Array<{ itemTypeId: string; name: string; productCount: number }>;
+  productsWithoutItemTypeCount: number;
+  /** The first Products without an Item Type, by name, up to maxExamples. */
+  productsWithoutItemType: Array<{ productId: string; name: string }>;
+}
+
 export interface BackfillAuditReport {
   summary: BackfillAuditSummary;
+  itemTypes: BackfillItemTypeReport;
   unitPriceChanges: BackfillUnitPriceChangeExample[];
   categoryChanges: BackfillCategoryChangeExample[];
   productMerges: BackfillProductMergeExample[];
@@ -235,6 +251,7 @@ interface ExistingProductRow {
   normalizedKey: string;
   brand: string | null;
   categoryId: string;
+  itemTypeId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -286,6 +303,7 @@ interface ProductCluster {
   targetName: string;
   targetBrand: string | null;
   targetCategoryId: string;
+  targetItemTypeId: string | null;
 }
 
 function parseRawQuantity(raw: string | null): ExternalQuantity | null {
@@ -599,6 +617,7 @@ export class BackfillService {
         memberPricingChangesCount: mutations.memberPricingChangesCount,
         duplicateOffersMergedCount,
         categoryChangesCount: mutations.categoryChangesCount,
+        itemTypeChangesCount: mutations.itemTypeChangesCount,
         productReassignmentsCount: mutations.productReassignmentsCount,
         productsCreatedCount: mutations.productsToInsert.length,
         productsUpdatedCount: mutations.productsToUpdate.length,
@@ -612,6 +631,11 @@ export class BackfillService {
         combinedProductsDeletedCount: mutations.combinedProductsDeletedCount,
         hasChanges,
       },
+      itemTypes: summarizeItemTypes(
+        inputs.allItemTypes,
+        [...mutations.finalProductById.values()],
+        maxExamples,
+      ),
       unitPriceChanges: mutations.unitPriceChanges,
       categoryChanges: mutations.categoryChanges,
       productMerges: mutations.productMerges,
@@ -680,6 +704,7 @@ export class BackfillService {
   private async loadInputs() {
     const [
       allCategories,
+      allItemTypes,
       allCircularRows,
       existingProductRows,
       allOfferRows,
@@ -692,6 +717,11 @@ export class BackfillService {
         .select({ id: categories.id, name: categories.name })
         .from(categories)
         .orderBy(asc(categories.sortOrder))
+        .all(),
+      this.db.db
+        .select({ id: itemTypes.id, name: itemTypes.name })
+        .from(itemTypes)
+        .orderBy(asc(itemTypes.sortOrder))
         .all(),
       this.db.db
         .select({ id: circulars.id, isNonFood: circulars.isNonFood })
@@ -740,6 +770,7 @@ export class BackfillService {
 
     return {
       allCategories,
+      allItemTypes,
       existingProductRows,
       allOfferRows,
       persistedAliasRules,
@@ -1024,6 +1055,7 @@ export class BackfillService {
             targetName: productName,
             targetBrand: brand,
             targetCategoryId: member.resolvedCategoryId,
+            targetItemTypeId: null,
           };
           clustersByNormalizedKey.set(normalizedKey, cluster);
         }
@@ -1412,7 +1444,14 @@ export class BackfillService {
     // Build final product metadata lookup
     const finalProductById = new Map<
       string,
-      { id: string; name: string; normalizedKey: string; brand: string | null; categoryId: string }
+      {
+        id: string;
+        name: string;
+        normalizedKey: string;
+        brand: string | null;
+        categoryId: string;
+        itemTypeId: string | null;
+      }
     >();
     const deletedIdSet = new Set(productsToDelete.map((d) => d.id));
     for (const oldProd of existingProductRows) {
@@ -1423,9 +1462,42 @@ export class BackfillService {
           normalizedKey: oldProd.normalizedKey,
           brand: oldProd.brand,
           categoryId: oldProd.categoryId,
+          itemTypeId: oldProd.itemTypeId,
         });
       }
     }
+
+    // The Item Type an Alias Rule gives a Product wins over the keywords; a
+    // rule follows its Product as the Product key does (ADR-0011).
+    const itemTypeRuleByProductId = new Map<string, PersistedAliasRuleRecord>();
+    for (const rule of inputs.persistedAliasRules) {
+      if (rule.ruleType === "item_type_assignment" && rule.targetProductId) {
+        const productId =
+          remapDeletedProductId.get(rule.targetProductId) ??
+          rule.targetProductId;
+        if (!itemTypeRuleByProductId.has(productId)) {
+          itemTypeRuleByProductId.set(productId, rule);
+        }
+      }
+    }
+    const clusterItemType = (cluster: ProductCluster, name: string) => {
+      const rule =
+        itemTypeRuleByProductId.get(cluster.survivingProductId) ??
+        findItemTypeAliasRule(inputs.persistedAliasRules, cluster.normalizedKey);
+      if (rule) {
+        return rule.targetItemTypeId;
+      }
+      return productItemType(
+        name,
+        cluster.targetCategoryId,
+        cluster.offers.some(
+          (member) =>
+            !member.isAlternative &&
+            isMultiItemOffer(member.offer.title, member.offer.description),
+        ),
+      );
+    };
+    let itemTypeChangesCount = 0;
 
     const productsToInsert: ProductCluster[] = [];
     const productsToUpdate: Array<{
@@ -1435,6 +1507,10 @@ export class BackfillService {
 
     for (const cluster of clusters) {
       if (cluster.isNewProduct) {
+        cluster.targetItemTypeId = clusterItemType(cluster, cluster.targetName);
+        if (cluster.targetItemTypeId !== null) {
+          itemTypeChangesCount += 1;
+        }
         productsToInsert.push(cluster);
         finalProductById.set(cluster.survivingProductId, {
           id: cluster.survivingProductId,
@@ -1442,13 +1518,20 @@ export class BackfillService {
           normalizedKey: cluster.normalizedKey,
           brand: cluster.targetBrand,
           categoryId: cluster.targetCategoryId,
+          itemTypeId: cluster.targetItemTypeId,
         });
       } else {
         const existing = existingProductsById.get(cluster.survivingProductId)!;
+        cluster.targetItemTypeId = clusterItemType(cluster, existing.name);
+        const itemTypeChanged = existing.itemTypeId !== cluster.targetItemTypeId;
+        if (itemTypeChanged) {
+          itemTypeChangesCount += 1;
+        }
         const metadataChanged =
           existing.normalizedKey !== cluster.normalizedKey ||
           existing.brand !== cluster.targetBrand ||
-          existing.categoryId !== cluster.targetCategoryId;
+          existing.categoryId !== cluster.targetCategoryId ||
+          itemTypeChanged;
         if (metadataChanged) {
           productsToUpdate.push({ cluster, existing });
         }
@@ -1458,6 +1541,7 @@ export class BackfillService {
           normalizedKey: cluster.normalizedKey,
           brand: cluster.targetBrand,
           categoryId: cluster.targetCategoryId,
+          itemTypeId: cluster.targetItemTypeId,
         });
       }
     }
@@ -1703,8 +1787,10 @@ export class BackfillService {
       let nextMatchKey = rule.matchKey;
 
       if (
-        rule.ruleType === "category_reassignment" &&
-        rule.matchScope === "product_key" &&
+        ((rule.ruleType === "category_reassignment" &&
+          rule.matchScope === "product_key") ||
+          (rule.ruleType === "item_type_assignment" &&
+            rule.matchScope === "item_type_product_key")) &&
         nextTargetProductId
       ) {
         const finalProd = finalProductById.get(nextTargetProductId);
@@ -1762,7 +1848,8 @@ export class BackfillService {
       aliasRules: existingAliasRuleRows
         .filter(
           (rule) =>
-            (rule.matchScope === "product_key" &&
+            ((rule.matchScope === "product_key" ||
+              rule.matchScope === "item_type_product_key") &&
               combinedProductKeys.has(rule.matchKey)) ||
             (rule.targetProductId !== null &&
               combinedProductIds.has(rule.targetProductId)),
@@ -1777,6 +1864,7 @@ export class BackfillService {
     };
 
     return {
+      itemTypeChangesCount,
       combinedProductReferences,
       combinedProductsDeletedCount,
       alternativeOffersSplitCount,
@@ -1890,6 +1978,7 @@ export class BackfillService {
           normalizedKey: cluster.normalizedKey,
           brand: cluster.targetBrand,
           categoryId: cluster.targetCategoryId,
+          itemTypeId: cluster.targetItemTypeId,
           createdAt: nowIso,
           updatedAt: nowIso,
         }),
@@ -1966,6 +2055,7 @@ export class BackfillService {
             normalizedKey: cluster.normalizedKey,
             brand: cluster.targetBrand,
             categoryId: cluster.targetCategoryId,
+            itemTypeId: cluster.targetItemTypeId,
             updatedAt: nowIso,
           })
           .where(eq(products.id, existing.id)),
@@ -2123,6 +2213,42 @@ function formatPriceRange(snap: BackfillUnitPriceSnapshot): string {
 }
 
 /** Formats a BackfillAuditReport into a concise human-readable before/after report. */
+function summarizeItemTypes(
+  allItemTypes: ReadonlyArray<{ id: string; name: string }>,
+  finalProducts: ReadonlyArray<{
+    id: string;
+    name: string;
+    itemTypeId: string | null;
+  }>,
+  maxExamples: number,
+): BackfillItemTypeReport {
+  const productCountByItemType = new Map<string, number>();
+  const withoutItemType: Array<{ productId: string; name: string }> = [];
+  for (const product of finalProducts) {
+    if (product.itemTypeId === null) {
+      withoutItemType.push({ productId: product.id, name: product.name });
+    } else {
+      productCountByItemType.set(
+        product.itemTypeId,
+        (productCountByItemType.get(product.itemTypeId) ?? 0) + 1,
+      );
+    }
+  }
+  withoutItemType.sort(
+    (a, b) => a.name.localeCompare(b.name, "da") || a.productId.localeCompare(b.productId),
+  );
+  return {
+    counts: allItemTypes.flatMap((itemType) => {
+      const productCount = productCountByItemType.get(itemType.id) ?? 0;
+      return productCount > 0
+        ? [{ itemTypeId: itemType.id, name: itemType.name, productCount }]
+        : [];
+    }),
+    productsWithoutItemTypeCount: withoutItemType.length,
+    productsWithoutItemType: withoutItemType.slice(0, maxExamples),
+  };
+}
+
 export function formatBackfillReportText(report: BackfillAuditReport): string {
   const { summary } = report;
   const modeLabel = summary.dryRun ? "DRY-RUN (ingen ændringer skrevet)" : "APPLY (ændringer gemt)";
@@ -2158,6 +2284,18 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
       ...referenceLines,
     );
   }
+
+  lines.push(
+    "",
+    `Vareart (ADR-0011), ${summary.itemTypeChangesCount} produkter ændres:`,
+    ...report.itemTypes.counts.map(
+      (count) => `  - ${count.name}: ${count.productCount}`,
+    ),
+    `  - Uden vareart: ${report.itemTypes.productsWithoutItemTypeCount}`,
+    ...report.itemTypes.productsWithoutItemType.map(
+      (product) => `      ${product.name} [${product.productId}]`,
+    ),
+  );
 
   if (report.unitPriceChanges.length > 0) {
     lines.push("", `Ændrede enhedspriser (${report.unitPriceChanges.length} af ${summary.unitPriceChangesCount}):`);
