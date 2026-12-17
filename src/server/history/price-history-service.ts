@@ -8,7 +8,15 @@ import type {
   StandardUnit,
 } from "../../shared/types.js";
 import { type AppDatabase, queryInChunks } from "../db/database.js";
-import { categories, chains, circulars, offers, products } from "../db/schema.js";
+import { readOfferProductIds } from "../db/offer-product-links.js";
+import {
+  categories,
+  chains,
+  circulars,
+  offerProducts,
+  offers,
+  products,
+} from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
 export const MINIMUM_HISTORY_DATA_POINTS = 3;
@@ -153,9 +161,48 @@ export function isGoodPriceVerdict(
   return verdict?.status === "great" || verdict?.status === "good";
 }
 
+const VERDICT_STATUS_RANK: Record<PriceVerdictStatus, number> = {
+  great: 0,
+  good: 1,
+  average: 2,
+  high: 3,
+  insufficient_history: 4,
+};
+
+/**
+ * The best of an Offer's per-Product verdicts (ADR-0010): the best status,
+ * then the lowest delta, then the most history.
+ */
+function pickBestPriceVerdict(
+  verdicts: readonly PriceVerdictDto[],
+): PriceVerdictDto | undefined {
+  let best: PriceVerdictDto | undefined;
+  for (const verdict of verdicts) {
+    if (best === undefined || compareVerdicts(verdict, best) < 0) {
+      best = verdict;
+    }
+  }
+  return best;
+}
+
+function compareVerdicts(a: PriceVerdictDto, b: PriceVerdictDto): number {
+  const rankDiff = VERDICT_STATUS_RANK[a.status] - VERDICT_STATUS_RANK[b.status];
+  if (rankDiff !== 0) {
+    return rankDiff;
+  }
+  const deltaDiff =
+    (a.deltaPercent ?? Number.POSITIVE_INFINITY) -
+    (b.deltaPercent ?? Number.POSITIVE_INFINITY);
+  if (Number.isFinite(deltaDiff) && deltaDiff !== 0) {
+    return deltaDiff;
+  }
+  return b.dataPointCount - a.dataPointCount;
+}
+
 export interface OfferVerdictInput {
   id: string;
-  productId: string | null;
+  /** The Offer's linked Products (ADR-0010). */
+  productIds: readonly string[];
   unitPriceMin: number | null;
   unitPriceMax: number | null;
   standardUnit: StandardUnit | null;
@@ -182,11 +229,7 @@ export class PriceHistoryService {
     const { windowStartIso, windowEndIso } = getRolling12MonthWindow(now);
 
     const productIds = Array.from(
-      new Set(
-        targetOffers
-          .map((o) => o.productId)
-          .filter((id): id is string => id !== null && id.length > 0),
-      ),
+      new Set(targetOffers.flatMap((o) => o.productIds)),
     );
 
     // Map key: `${productId}::${standardUnit}` -> deduplicated rolling 12-month unit prices
@@ -196,11 +239,9 @@ export class PriceHistoryService {
       const historicalRows = await queryInChunks(productIds, (chunk) =>
         this.db.db
           .select({
+            linkedProductId: offerProducts.productId,
             id: offers.id,
             chainId: offers.chainId,
-            circularId: offers.circularId,
-            externalId: offers.externalId,
-            productId: offers.productId,
             totalPrice: offers.totalPrice,
             unitPriceMin: offers.unitPriceMin,
             unitPriceMax: offers.unitPriceMax,
@@ -212,10 +253,11 @@ export class PriceHistoryService {
             imageUrl: offers.imageUrl,
             description: offers.description,
           })
-          .from(offers)
+          .from(offerProducts)
+          .innerJoin(offers, eq(offerProducts.offerId, offers.id))
           .where(
             and(
-              inArray(offers.productId, chunk),
+              inArray(offerProducts.productId, chunk),
               isNotNull(offers.unitPriceMin),
               isNotNull(offers.standardUnit),
               lte(offers.validFrom, windowEndIso),
@@ -225,41 +267,43 @@ export class PriceHistoryService {
           .all(),
       );
 
-      const seenOfferKeys = new Set<string>();
-      const validHistoricalRows: Array<
-        (typeof historicalRows)[number] & { unitPrice: number }
-      > = [];
+      const productIdsByOfferId = await readOfferProductIds(
+        this.db.db,
+        historicalRows.map((row) => row.id),
+      );
 
+      const rowsByProductId = new Map<
+        string,
+        Array<(typeof historicalRows)[number] & { unitPrice: number }>
+      >();
       for (const row of historicalRows) {
-        if (!row.productId || !row.standardUnit) {
-          continue;
-        }
-        const dedupKey = `${row.chainId}:${row.circularId}:${row.externalId}`;
-        if (seenOfferKeys.has(dedupKey)) {
-          continue;
-        }
-        seenOfferKeys.add(dedupKey);
-
         const unitPrice = computeEffectiveUnitPrice(
           row.unitPriceMin,
           row.unitPriceMax,
         );
-        if (unitPrice === null) {
+        if (unitPrice === null || !row.standardUnit) {
           continue;
         }
-
-        validHistoricalRows.push({ ...row, unitPrice });
+        const list = rowsByProductId.get(row.linkedProductId);
+        if (list) {
+          list.push({ ...row, unitPrice });
+        } else {
+          rowsByProductId.set(row.linkedProductId, [{ ...row, unitPrice }]);
+        }
       }
 
-      for (const { representative } of deduplicateSameChainOffers(
-        validHistoricalRows,
-      )) {
-        const bucketKey = `${representative.productId}::${representative.standardUnit}`;
-        const list = historyByProductAndUnit.get(bucketKey);
-        if (list) {
-          list.push(representative.unitPrice);
-        } else {
-          historyByProductAndUnit.set(bucketKey, [representative.unitPrice]);
+      for (const [productId, rows] of rowsByProductId) {
+        for (const { representative } of deduplicateSameChainOffers(
+          rows,
+          (row) => productIdsByOfferId.get(row.id) ?? [],
+        )) {
+          const bucketKey = `${productId}::${representative.standardUnit}`;
+          const list = historyByProductAndUnit.get(bucketKey);
+          if (list) {
+            list.push(representative.unitPrice);
+          } else {
+            historyByProductAndUnit.set(bucketKey, [representative.unitPrice]);
+          }
         }
       }
     }
@@ -269,20 +313,25 @@ export class PriceHistoryService {
         offer.unitPriceMin,
         offer.unitPriceMax,
       );
-      const historicalUnitPrices =
-        offer.productId && offer.standardUnit
-          ? (historyByProductAndUnit.get(
-              `${offer.productId}::${offer.standardUnit}`,
-            ) ?? [])
-          : [];
-
-      result.set(
-        offer.id,
+      const verdictFor = (historicalUnitPrices: readonly number[]) =>
         buildPriceVerdict({
           currentUnitPrice,
           standardUnit: offer.standardUnit,
           historicalUnitPrices,
-        }),
+        });
+      const perProductVerdicts = offer.standardUnit
+        ? offer.productIds.map((productId) =>
+            verdictFor(
+              historyByProductAndUnit.get(
+                `${productId}::${offer.standardUnit}`,
+              ) ?? [],
+            ),
+          )
+        : [];
+
+      result.set(
+        offer.id,
+        pickBestPriceVerdict(perProductVerdicts) ?? verdictFor([]),
       );
     }
 
@@ -315,12 +364,13 @@ export class PriceHistoryService {
         chain: chains,
         circular: circulars,
       })
-      .from(offers)
+      .from(offerProducts)
+      .innerJoin(offers, eq(offerProducts.offerId, offers.id))
       .innerJoin(chains, eq(offers.chainId, chains.id))
       .innerJoin(circulars, eq(offers.circularId, circulars.id))
       .where(
         and(
-          eq(offers.productId, productId),
+          eq(offerProducts.productId, productId),
           isNotNull(offers.unitPriceMin),
           isNotNull(offers.standardUnit),
           lte(offers.validFrom, windowEndIso),
@@ -364,7 +414,14 @@ export class PriceHistoryService {
       });
     }
 
-    const deduplicatedPoints = deduplicateSameChainOffers(validCandidates)
+    const productIdsByOfferId = await readOfferProductIds(
+      this.db.db,
+      validCandidates.map((candidate) => candidate.id),
+    );
+    const deduplicatedPoints = deduplicateSameChainOffers(
+      validCandidates,
+      (candidate) => productIdsByOfferId.get(candidate.id) ?? [],
+    )
       .map((cluster) => cluster.representative)
       .sort((a, b) => {
         const validDiff = a.validFrom.localeCompare(b.validFrom);

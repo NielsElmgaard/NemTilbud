@@ -1,7 +1,7 @@
-import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import { chunkArray, type DrizzleDb } from "./database.js";
-import { offerProducts, offers } from "./schema.js";
+import { chunkArray, type DrizzleDb, queryInChunks } from "./database.js";
+import { offerProducts, offers, products } from "./schema.js";
 
 /**
  * Replaces the links of the Offers that `whichOffers` selects with the one
@@ -52,4 +52,58 @@ export function mirrorOfferProductLinksForProduct(
   productId: string,
 ): BatchItem<"sqlite">[] {
   return mirrorLinksOf(db, eq(offers.productId, productId));
+}
+
+/** A Product linked to an Offer, as readers need it. */
+export interface LinkedProduct {
+  id: string;
+  name: string;
+  brand: string | null;
+  categoryId: string;
+}
+
+/**
+ * The Products each given Offer links to through `offer_products` (ADR-0010),
+ * ordered by Product id. An Offer without links is absent from the map.
+ */
+export async function readOfferProducts(
+  db: DrizzleDb,
+  offerIds: readonly string[],
+): Promise<Map<string, LinkedProduct[]>> {
+  const rows = await queryInChunks([...new Set(offerIds)], (chunk) =>
+    db
+      .select({
+        offerId: offerProducts.offerId,
+        id: products.id,
+        name: products.name,
+        brand: products.brand,
+        categoryId: products.categoryId,
+      })
+      .from(offerProducts)
+      .innerJoin(products, eq(offerProducts.productId, products.id))
+      .where(inArray(offerProducts.offerId, chunk))
+      .orderBy(asc(offerProducts.offerId), asc(products.id))
+      .all(),
+  );
+  const result = new Map<string, LinkedProduct[]>();
+  for (const { offerId, ...product } of rows) {
+    const list = result.get(offerId);
+    if (list) {
+      list.push(product);
+    } else {
+      result.set(offerId, [product]);
+    }
+  }
+  return result;
+}
+
+/** Like {@link readOfferProducts}, giving only the Product ids. */
+export async function readOfferProductIds(
+  db: DrizzleDb,
+  offerIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const linked = await readOfferProducts(db, offerIds);
+  return new Map(
+    [...linked].map(([offerId, list]) => [offerId, list.map((p) => p.id)]),
+  );
 }

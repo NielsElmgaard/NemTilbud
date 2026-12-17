@@ -5,7 +5,6 @@
 
 export interface SameChainOfferComparable {
   id: string;
-  productId: string | null;
   chainId: string;
   totalPrice: number;
   unitPriceMin: number | null;
@@ -92,9 +91,12 @@ export function compareOfferRepresentativePriority(
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-function buildEquivalenceKey(offer: SameChainOfferComparable): string {
+function buildEquivalenceKey(
+  offer: SameChainOfferComparable,
+  productIds: readonly string[],
+): string {
   return JSON.stringify([
-    offer.productId,
+    [...productIds].sort(),
     offer.chainId,
     offer.totalPrice,
     offer.unitPriceMin,
@@ -121,12 +123,14 @@ function finalizeCluster<T extends SameChainOfferComparable>(
 }
 
 /**
- * Collapse same-Chain duplicate Offers that share Product, Chain, price,
- * unit price, pack size, minBuyQuantity, and overlapping validity windows.
- * Unlinked Offers (productId === null) are never collapsed together.
+ * Collapse same-Chain duplicate Offers that share their Product set, Chain,
+ * price, unit price, pack size, minBuyQuantity, and overlapping validity
+ * windows. Listings with different Product sets stay apart (ADR-0010), and
+ * Offers without a Product are never collapsed together.
  */
 export function deduplicateSameChainOffers<T extends SameChainOfferComparable>(
   candidateOffers: readonly T[],
+  productIdsOf: (offer: T) => readonly string[],
 ): DeduplicatedOfferCluster<T>[] {
   if (candidateOffers.length === 0) {
     return [];
@@ -136,11 +140,12 @@ export function deduplicateSameChainOffers<T extends SameChainOfferComparable>(
   const buckets = new Map<string, T[]>();
 
   for (const offer of candidateOffers) {
-    if (!offer.productId) {
+    const productIds = productIdsOf(offer);
+    if (productIds.length === 0) {
       results.push({ representative: offer, mergedIds: [] });
       continue;
     }
-    const key = buildEquivalenceKey(offer);
+    const key = buildEquivalenceKey(offer, productIds);
     const bucket = buckets.get(key);
     if (bucket) {
       bucket.push(offer);

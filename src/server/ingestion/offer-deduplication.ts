@@ -23,7 +23,8 @@ export interface OfferClusterCandidate extends MemberPricingColumns {
   isNonFood: boolean;
   /** Any copy merged into this Offer was listed in a Non-food Circular (#75). */
   listedInNonFoodCircular: boolean;
-  productId: string | null;
+  /** The Offer's linked Products: duplicates must have equal sets (ADR-0010). */
+  productIds: readonly string[];
   categoryId: string | null;
   brand: string | null;
   unitPriceMin: number | null;
@@ -38,6 +39,8 @@ export interface OfferClusterCandidate extends MemberPricingColumns {
 
 export interface DeduplicationOfferCandidate extends OfferClusterCandidate {
   standardUnit: StandardUnit | null;
+  /** The Product Sync writes to `offers.product_id` (expand step of ADR-0010). */
+  productId: string | null;
 }
 
 function parseTimestampMs(value: string | null | undefined): number | null {
@@ -163,9 +166,10 @@ function parseRawQuantity(rawQuantityJson: string | null): ExternalQuantity | nu
 export function buildOfferDeduplicationKey(
   offer: OfferClusterCandidate,
 ): string {
-  const productPart = offer.productId
-    ? `product:${offer.productId}`
-    : `title:${normalizeAliasTitle(offer.title)}`;
+  const productPart =
+    offer.productIds.length > 0
+      ? `product:${[...offer.productIds].sort().join(",")}`
+      : `title:${normalizeAliasTitle(offer.title)}`;
   const totalPriceOre = Math.round(offer.totalPrice * 100);
 
   let standardUnit = offer.standardUnit;

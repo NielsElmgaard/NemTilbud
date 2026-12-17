@@ -7,7 +7,7 @@ import type {
   TripPlanPriorityMode,
 } from "../../shared/types.js";
 import { type AppDatabase, queryInChunks } from "../db/database.js";
-import { chains, offers } from "../db/schema.js";
+import { chains, offerProducts, offers } from "../db/schema.js";
 import {
   VALID_TRIP_PLAN_PRIORITY_MODES,
   validateChainIdList,
@@ -200,17 +200,26 @@ export class TripPlanService {
     }
 
     const matchingOffersById = new Map<string, typeof offers.$inferSelect>();
+    // Offer id -> the wanted Products it links to (ADR-0010).
+    const wantedProductIdsByOfferId = new Map<string, string[]>();
 
     if (productIds.size > 0) {
       const byProduct = await queryInChunks([...productIds], (chunk) =>
         this.db.db
-          .select()
-          .from(offers)
-          .where(and(...baseConditions, inArray(offers.productId, chunk)))
+          .select({ offer: offers, productId: offerProducts.productId })
+          .from(offerProducts)
+          .innerJoin(offers, eq(offerProducts.offerId, offers.id))
+          .where(and(...baseConditions, inArray(offerProducts.productId, chunk)))
           .all(),
       );
-      for (const row of byProduct) {
-        matchingOffersById.set(row.id, row);
+      for (const { offer, productId } of byProduct) {
+        matchingOffersById.set(offer.id, offer);
+        const wanted = wantedProductIdsByOfferId.get(offer.id);
+        if (wanted) {
+          wanted.push(productId);
+        } else {
+          wantedProductIdsByOfferId.set(offer.id, [productId]);
+        }
       }
     }
 
@@ -261,12 +270,12 @@ export class TripPlanService {
 
       offerById.set(candidate.offerId, candidate);
 
-      if (row.productId) {
-        const list = offersByProductId.get(row.productId);
+      for (const productId of wantedProductIdsByOfferId.get(row.id) ?? []) {
+        const list = offersByProductId.get(productId);
         if (list) {
           list.push(candidate);
         } else {
-          offersByProductId.set(row.productId, [candidate]);
+          offersByProductId.set(productId, [candidate]);
         }
       }
     }

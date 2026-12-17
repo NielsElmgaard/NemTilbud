@@ -1181,6 +1181,13 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
         rawSnapshot: {},
       });
     }
+    // Link each seeded Offer to its Product, as migration 0004 and the writers do.
+    seedDb.sqlite
+      .prepare(
+        `INSERT INTO offer_products (offer_id, product_id)
+         SELECT id, product_id FROM offers WHERE product_id IS NOT NULL`,
+      )
+      .run();
 
     const app = createApp({
       db: d1AppDb,

@@ -218,7 +218,9 @@ export function buildProductOfferGroups(
 
   const groups: ProductOfferGroupDto[] = [];
   for (const group of groupsByProductId.values()) {
-    const deduplicatedOffers = deduplicateSameChainOffers(group.offers).map(
+    const deduplicatedOffers = deduplicateSameChainOffers(group.offers, (o) =>
+      o.productId ? [o.productId] : [],
+    ).map(
       ({ representative, mergedIds }) => {
         const combinedMerged = Array.from(
           new Set([...(representative.mergedOfferIds ?? []), ...mergedIds]),

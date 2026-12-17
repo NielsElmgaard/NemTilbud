@@ -5,13 +5,8 @@ import type {
   WatchTargetType,
 } from "../../shared/types.js";
 import { type AppDatabase, queryInChunks } from "../db/database.js";
-import {
-  categories,
-  offers,
-  products,
-  watches,
-  watchMatches,
-} from "../db/schema.js";
+import { type LinkedProduct, readOfferProducts } from "../db/offer-product-links.js";
+import { categories, offers, watches, watchMatches } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import { SettingsService } from "../settings/settings-service.js";
 import {
@@ -153,9 +148,6 @@ export class WatchEvaluator {
     // Chunk IN(...) lists so D1's 100-parameter limit is never exceeded on large syncs.
     type CandidateRow = {
       offer: typeof offers.$inferSelect;
-      productName: string | null;
-      productBrand: string | null;
-      productCategoryId: string | null;
       categoryName: string | null;
     };
 
@@ -163,13 +155,9 @@ export class WatchEvaluator {
       this.db.db
         .select({
           offer: offers,
-          productName: products.name,
-          productBrand: products.brand,
-          productCategoryId: products.categoryId,
           categoryName: categories.name,
         })
         .from(offers)
-        .leftJoin(products, eq(offers.productId, products.id))
         .leftJoin(categories, eq(offers.categoryId, categories.id))
         .where(
           chunk !== undefined
@@ -191,6 +179,11 @@ export class WatchEvaluator {
         events: [],
       };
     }
+
+    const productsByOfferId = await readOfferProducts(
+      this.db.db,
+      candidateRows.map((row) => row.offer.id),
+    );
 
     const settings = await this.settingsService.getSettings();
     const defaultActiveChainIds = new Set(settings.defaultChainIds);
@@ -218,7 +211,9 @@ export class WatchEvaluator {
           continue;
         }
 
-        const resolvedCategoryId = offer.categoryId ?? row.productCategoryId;
+        const linkedProducts = productsByOfferId.get(offer.id) ?? [];
+        const resolvedCategoryId =
+          offer.categoryId ?? linkedProducts[0]?.categoryId ?? null;
 
         if (
           !this.matchesTarget({
@@ -227,8 +222,7 @@ export class WatchEvaluator {
             targetCategoryId: watch.targetCategoryId,
             targetQuery: watch.targetQuery,
             offer,
-            productName: row.productName,
-            productBrand: row.productBrand,
+            linkedProducts,
             resolvedCategoryId,
             categoryName: row.categoryName,
           })
@@ -271,7 +265,10 @@ export class WatchEvaluator {
             watchConditionType: conditionType,
             offerId: offer.id,
             chainId: offer.chainId,
-            productId: offer.productId,
+            productId:
+              targetType === "product"
+                ? watch.targetProductId
+                : (linkedProducts[0]?.id ?? null),
             categoryId: resolvedCategoryId,
             totalPrice: offer.totalPrice,
             unitPriceMin: offer.unitPriceMin,
@@ -298,16 +295,18 @@ export class WatchEvaluator {
     targetCategoryId: string | null;
     targetQuery: string | null;
     offer: typeof offers.$inferSelect;
-    productName: string | null;
-    productBrand: string | null;
+    /** The Offer's linked Products: a target matches when any one does (ADR-0010). */
+    linkedProducts: readonly LinkedProduct[];
     resolvedCategoryId: string | null;
     categoryName: string | null;
   }): boolean {
+    const products: ReadonlyArray<Pick<LinkedProduct, "name" | "brand"> | null> =
+      params.linkedProducts.length > 0 ? params.linkedProducts : [null];
     switch (params.targetType) {
       case "product":
         return (
           params.targetProductId !== null &&
-          params.offer.productId === params.targetProductId
+          params.linkedProducts.some((p) => p.id === params.targetProductId)
         );
       case "category":
         return (
@@ -317,12 +316,14 @@ export class WatchEvaluator {
       case "brand":
         return (
           params.targetQuery !== null &&
-          matchesBrandQuery(
-            params.targetQuery,
-            params.offer.brand,
-            params.productBrand,
-            params.offer.title,
-            params.productName,
+          products.some((product) =>
+            matchesBrandQuery(
+              params.targetQuery!,
+              params.offer.brand,
+              product?.brand ?? null,
+              params.offer.title,
+              product?.name ?? null,
+            ),
           )
         );
       case "keyword":
@@ -331,9 +332,9 @@ export class WatchEvaluator {
           matchesKeywordQuery(params.targetQuery, [
             params.offer.title,
             params.offer.description,
-            params.productName,
+            ...params.linkedProducts.map((p) => p.name),
             params.offer.brand,
-            params.productBrand,
+            ...params.linkedProducts.map((p) => p.brand),
             params.categoryName,
           ])
         );

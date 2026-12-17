@@ -7,6 +7,7 @@ import {
   D1_IN_CLAUSE_CHUNK_SIZE,
   queryInChunks,
 } from "../db/database.js";
+import { readOfferProductIds } from "../db/offer-product-links.js";
 import {
   circulars,
   offers,
@@ -22,7 +23,10 @@ import {
   type OfferClusterSummary,
 } from "./offer-deduplication.js";
 
-export type ExistingOfferRow = typeof offers.$inferSelect;
+/** A stored Offer with its linked Products (ADR-0010). */
+export type ExistingOfferRow = typeof offers.$inferSelect & {
+  productIds: readonly string[];
+};
 
 /**
  * Applies canonical Offer deduplication (ADR-0008) to stored rows: keeps the
@@ -302,14 +306,18 @@ export class OfferDuplicateReconciler {
           .all()
       ).map((c) => c.id),
     );
-    const existingChainOffers = (
-      await this.db.db
-        .select()
-        .from(offers)
-        .where(eq(offers.chainId, chainId))
-        .all()
-    ).map((row) => ({
+    const storedRows = await this.db.db
+      .select()
+      .from(offers)
+      .where(eq(offers.chainId, chainId))
+      .all();
+    const productIdsByOfferId = await readOfferProductIds(
+      this.db.db,
+      storedRows.map((row) => row.id),
+    );
+    const existingChainOffers: ExistingOfferRow[] = storedRows.map((row) => ({
       ...row,
+      productIds: productIdsByOfferId.get(row.id) ?? [],
       listedInNonFoodCircular:
         row.listedInNonFoodCircular || nonFoodCircularIds.has(row.circularId),
     }));
