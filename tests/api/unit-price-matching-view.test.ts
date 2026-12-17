@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import * as schema from "../../src/server/db/schema.js";
+import { linkSeededOffersToTheirProduct } from "../helpers/offer-product-links.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -2083,6 +2084,7 @@ describe("NemTilbud Ticket #3 HTTP API + SQLite seam", () => {
       }
     }
 
+    linkSeededOffersToTheirProduct(db.sqlite!);
     const app = createApp({
       db,
       dataSource: createFakeDataSource({}, {}),

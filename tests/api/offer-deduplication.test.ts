@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { createDatabase, type AppDatabase } from "../../src/server/db/client.js";
+import { linkSeededOffersToTheirProduct } from "../helpers/offer-product-links.js";
 import type {
   CircularDataSource,
   ExternalCircular,
@@ -1176,6 +1177,8 @@ describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", 
       "2026-11-26T08:00:00.000Z", "2026-11-26T08:00:00.000Z",
     );
 
+    linkSeededOffersToTheirProduct(db.sqlite!);
+
     // Add shopping_list_entries pointing to redundant offers A and C
     const addARes = await app.request("/api/shopping-list", {
       method: "POST",
@@ -1239,17 +1242,17 @@ describe("Canonical Offer ID preservation & reconciliation across syncs (#67)", 
       g.bestOffer,
       ...g.alternativeOffers,
     ]);
-    const lurpak = allOffers.find((o) => o.productId === "prod:lurpak-smoer");
+    const lurpak = allOffers.find((o) => o.products.some((p) => p.id === "prod:lurpak-smoer"));
     expect(lurpak?.id).toBe(offerB);
     expect(lurpak?.isNonFood).toBe(false);
     expect(lurpak?.validFrom).toBe("2026-11-26T23:00:00.000Z");
     expect(lurpak?.validTo).toBe("2026-12-08T22:59:59.000Z");
 
-    const letmaelk = allOffers.find((o) => o.productId === "prod:arla-letmaelk");
+    const letmaelk = allOffers.find((o) => o.products.some((p) => p.id === "prod:arla-letmaelk"));
     expect(letmaelk?.id).toBe(offerD);
 
     const kaergaarden = allOffers.find(
-      (o) => o.productId === "prod:kaergaarden-original",
+      (o) => o.products.some((p) => p.id === "prod:kaergaarden-original"),
     );
     expect(kaergaarden?.id).toBe(offerG);
 

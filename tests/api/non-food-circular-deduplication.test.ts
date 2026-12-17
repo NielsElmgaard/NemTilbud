@@ -293,7 +293,7 @@ describe("Non-food Circular signal survives Offer deduplication (#75)", () => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        productId: luffer.productId,
+        productId: luffer.products[0]?.id,
         targetCategoryId: "baby-og-smaaboern",
       }),
     });

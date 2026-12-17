@@ -16,8 +16,12 @@ import {
   getAffectedRows,
 } from "../db/database.js";
 import {
+  linkedProductIdsColumn,
+  linkOffersOfProductTo,
   mirrorOfferProductLinks,
-  mirrorOfferProductLinksForProduct,
+  offersLinkedOnlyTo,
+  parseLinkedProductIds,
+  primaryLinkedProduct,
 } from "../db/offer-product-links.js";
 import {
   aliasRules,
@@ -234,7 +238,10 @@ export class AliasRulesService {
         description: offers.description,
       })
       .from(offers)
-      .where(eq(offers.productId, sourceProduct.id))
+      // An Alternative Offer is not moved, only relinked below (ADR-0010)
+      .where(
+        inArray(offers.id, offersLinkedOnlyTo(this.db.db, sourceProduct.id)),
+      )
       .all();
 
     const extraKeysSet = new Set<string>();
@@ -288,7 +295,9 @@ export class AliasRulesService {
           isNonFood: isNonFoodCategory(targetProduct.categoryId),
           brand: targetProduct.brand,
         })
-        .where(eq(offers.productId, sourceProduct.id)),
+        .where(
+          inArray(offers.id, offersLinkedOnlyTo(this.db.db, sourceProduct.id)),
+        ),
       // Re-point any existing Alias Rules that targeted sourceProduct so transitive merges stay valid
       this.db.db
         .update(aliasRules)
@@ -316,6 +325,9 @@ export class AliasRulesService {
         .where(eq(shoppingListEntries.productId, sourceProduct.id)),
       ...selectedOfferUpdates,
       upsertRuleStatement,
+      // Link the Offers to the target Product, keeping an Alternative Offer's
+      // other Products; deleting sourceProduct then drops their old link
+      linkOffersOfProductTo(this.db.db, sourceProduct.id, targetProduct.id),
       // Remove merged source Product row now that all Offers & rules have been moved
       this.db.db
         .delete(products)
@@ -325,7 +337,6 @@ export class AliasRulesService {
         .update(products)
         .set({ updatedAt: nowIso })
         .where(eq(products.id, targetProduct.id)),
-      ...mirrorOfferProductLinksForProduct(this.db.db, targetProduct.id),
     ];
 
     return this.executeRuleMutationBatch({
@@ -445,7 +456,9 @@ export class AliasRulesService {
             categoryId: targetCategoryId,
             isNonFood: isNonFoodCategory(targetCategoryId),
           })
-          .where(eq(offers.productId, sourceProduct.id)),
+          .where(
+            inArray(offers.id, offersLinkedOnlyTo(this.db.db, sourceProduct.id)),
+          ),
         this.db.db
           .update(shoppingListEntries)
           .set({
@@ -476,7 +489,11 @@ export class AliasRulesService {
 
     // Branch B: Offer-level reassignment (to canonical Product and/or Category)
     const sourceOffer = await this.db.db
-      .select()
+      .select({
+        id: offers.id,
+        title: offers.title,
+        description: offers.description,
+      })
       .from(offers)
       .where(eq(offers.id, offerId))
       .get();
@@ -491,16 +508,25 @@ export class AliasRulesService {
       sourceOffer.title,
       sourceOffer.description,
     );
-    const allOffers = await this.db.db
-      .select({
-        id: offers.id,
-        title: offers.title,
-        description: offers.description,
-        productId: offers.productId,
-        categoryId: offers.categoryId,
-      })
-      .from(offers)
-      .all();
+    const allOffers = (
+      await this.db.db
+        .select({
+          id: offers.id,
+          title: offers.title,
+          description: offers.description,
+          productIdsJson: linkedProductIdsColumn,
+          categoryId: offers.categoryId,
+        })
+        .from(offers)
+        .all()
+    ).map(({ productIdsJson, ...row }) => ({
+      ...row,
+      productIds: parseLinkedProductIds(productIdsJson),
+    }));
+    const sourceProductId =
+      primaryLinkedProduct(
+        allOffers.find((row) => row.id === sourceOffer.id)?.productIds ?? [],
+      ) ?? null;
 
     const matchingOffers = allOffers.filter(
       (row) =>
@@ -510,9 +536,7 @@ export class AliasRulesService {
     const matchingOfferIds = matchingOffers.map((row) => row.id);
     const matchingOfferIdSet = new Set(matchingOfferIds);
     const previousProductIds = new Set(
-      matchingOffers
-        .map((row) => row.productId)
-        .filter((id): id is string => id !== null),
+      matchingOffers.flatMap((row) => row.productIds),
     );
 
     if (targetProduct) {
@@ -524,7 +548,8 @@ export class AliasRulesService {
           continue;
         }
         const hasRemainingOffer = allOffers.some(
-          (o) => o.productId === oldProductId && !matchingOfferIdSet.has(o.id),
+          (o) =>
+            o.productIds.includes(oldProductId) && !matchingOfferIdSet.has(o.id),
         );
         if (hasRemainingOffer) {
           continue;
@@ -589,7 +614,7 @@ export class AliasRulesService {
           matchScope: "title",
           matchKey: normalizedTitle,
           sourceLabel: sourceOffer.title,
-          sourceProductId: sourceOffer.productId,
+          sourceProductId,
           targetProductId: targetProduct.id,
           targetCategoryId: targetCategoryId || null,
           nowIso,
@@ -611,8 +636,8 @@ export class AliasRulesService {
     // Offer-level Category reassignment only
     const productCategoryUpdates: BatchItem<"sqlite">[] = [];
     for (const prevProductId of previousProductIds) {
-      const productOffers = allOffers.filter(
-        (o) => o.productId === prevProductId,
+      const productOffers = allOffers.filter((o) =>
+        o.productIds.includes(prevProductId),
       );
       if (
         productOffers.length > 0 &&
@@ -651,7 +676,7 @@ export class AliasRulesService {
         matchScope: "title",
         matchKey: normalizedTitle,
         sourceLabel: sourceOffer.title,
-        sourceProductId: sourceOffer.productId,
+        sourceProductId,
         targetProductId: null,
         targetCategoryId,
         nowIso,
@@ -664,7 +689,7 @@ export class AliasRulesService {
       offerUpdateIndices: offerUpdateStatements.map((_, idx) => idx),
       upsertRuleIndex:
         offerUpdateStatements.length + shoppingListUpdateStatements.length,
-      targetProductId: sourceOffer.productId,
+      targetProductId: sourceProductId,
       targetCategoryId,
     });
   }

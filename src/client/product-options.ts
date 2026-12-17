@@ -1,3 +1,4 @@
+import { isProductGroupKey } from "../shared/offer-filtering.js";
 import type {
   ProductOfferGroupDto,
   ProductSummaryDto,
@@ -27,7 +28,7 @@ export function buildMergedProductOptions(
     });
   }
   for (const group of offerGroups) {
-    if (!group.productId.startsWith("offer:") && !byId.has(group.productId)) {
+    if (isProductGroupKey(group.productId) && !byId.has(group.productId)) {
       byId.set(group.productId, {
         productId: group.productId,
         productName: group.productName,

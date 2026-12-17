@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { isProductGroupKey } from "../../shared/offer-filtering.js";
 import type {
   CategoryDto,
   OfferDto,
@@ -253,7 +254,7 @@ export function ProductDetailSheet({
     ? (focusedOffer.nextWeekWarning ?? group.nextWeekWarning ?? null)
     : (focusedOffer.nextWeekWarning ?? null);
   const hasCanonicalProduct =
-    Boolean(group.productId) && !group.productId.startsWith("offer:");
+    isProductGroupKey(group.productId);
   const resolvedTab = hasCanonicalProduct ? activeTab : "offers";
 
   const resolvedCategories = categories ?? EMPTY_CATEGORIES;

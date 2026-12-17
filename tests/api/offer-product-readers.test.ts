@@ -1,18 +1,24 @@
-import type Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
+import { BackfillService } from "../../src/server/backfill/backfill-service.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import type { CircularDataSource } from "../../src/server/ingestion/circular-data-source.js";
 import {
   clusterOverlappingOffers,
   type OfferClusterCandidate,
 } from "../../src/server/ingestion/offer-deduplication.js";
+import {
+  insertOffer,
+  insertProduct,
+  type SeedOffer,
+} from "../helpers/offer-product-seed.js";
 import { WatchEvaluator } from "../../src/server/watches/watch-evaluator.js";
 import { deduplicateSameChainOffers } from "../../src/shared/offer-deduplication.js";
 import type {
   OffersResponse,
   ProductPriceHistoryResponse,
   OptimizeTripPlanResponse,
+  ProductsResponse,
   ShoppingListEntryDto,
   WatchMatchesResponse,
 } from "../../src/shared/types.js";
@@ -35,79 +41,6 @@ const emptyDataSource: CircularDataSource = {
     return [];
   },
 };
-
-function insertProduct(
-  sqlite: Database.Database,
-  product: { id: string; name: string; brand: string | null },
-): void {
-  sqlite
-    .prepare(
-      `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'drikkevarer', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-    )
-    .run(product.id, product.name, product.id, product.brand);
-}
-
-interface SeedOffer {
-  id: string;
-  chainId: string;
-  productIds: string[];
-  unitPrice: number;
-  validFrom: string;
-  validTo: string;
-  title?: string;
-  totalPrice?: number;
-  packSizeDisplay?: string;
-  /** What `offers.product_id` still says; the Product set is the truth. */
-  legacyProductId?: string;
-}
-
-function insertOffer(sqlite: Database.Database, offer: SeedOffer): void {
-  const circularId = `fake:${offer.id}`;
-  sqlite
-    .prepare(
-      `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
-         valid_to, raw_snapshot, first_synced_at, last_synced_at)
-       VALUES (?, ?, 'fake', ?, 'Avis', ?, ?, '{}', ?, ?)`,
-    )
-    .run(
-      circularId,
-      offer.chainId,
-      offer.id,
-      offer.validFrom,
-      offer.validTo,
-      offer.validFrom,
-      offer.validFrom,
-    );
-  sqlite
-    .prepare(
-      `INSERT INTO offers (id, chain_id, circular_id, source, external_id, title,
-         total_price, valid_from, valid_to, product_id, category_id,
-         unit_price_min, standard_unit, pack_size_display, raw_snapshot,
-         first_synced_at, last_synced_at)
-       VALUES (?, ?, ?, 'fake', ?, ?, ?, ?, ?, ?, 'drikkevarer', ?, 'l', ?, '{}', ?, ?)`,
-    )
-    .run(
-      offer.id,
-      offer.chainId,
-      circularId,
-      offer.id,
-      offer.title ?? "Sodavand",
-      offer.totalPrice ?? offer.unitPrice * 1.5,
-      offer.validFrom,
-      offer.validTo,
-      offer.legacyProductId ?? null,
-      offer.unitPrice,
-      offer.packSizeDisplay ?? "1,5 l",
-      offer.validFrom,
-      offer.validFrom,
-    );
-  for (const productId of offer.productIds) {
-    sqlite
-      .prepare(`INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)`)
-      .run(offer.id, productId);
-  }
-}
 
 const CURRENT_WEEK = {
   validFrom: "2026-11-30T00:00:00.000Z",
@@ -439,5 +372,216 @@ describe("Offer deduplication compares Product sets (#103, ADR-0008)", () => {
         ]),
       ),
     ).toEqual([["cola-only"], ["weekend", "weekly"]]);
+  });
+});
+
+describe("The API uses an Offer's Product set (#104)", () => {
+  it("returns an Offer's linked Products in place of a single productId", async () => {
+    const { app } = setUp([ALTERNATIVE_OFFER]);
+
+    const offer = await getOffer(app, "netto-cola-eller-fanta");
+
+    expect(offer.products).toEqual([
+      { id: "cola", name: "Cola", brand: "Coca-Cola" },
+      { id: "fanta", name: "Appelsinvand", brand: "Fanta" },
+    ]);
+    expect(offer).not.toHaveProperty("productId");
+    expect(offer).not.toHaveProperty("productName");
+  });
+
+  async function addOfferToShoppingList(
+    app: ReturnType<typeof createApp>,
+    offerId: string,
+  ): Promise<ShoppingListEntryDto> {
+    const res = await app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "offer", selectedOfferId: offerId }),
+    });
+    expect(res.status).toBe(201);
+    return (await res.json()) as ShoppingListEntryDto;
+  }
+
+  it("links a Shopping List entry for a single-Product Offer to that Product", async () => {
+    const { app } = setUp([
+      { id: "netto-cola", chainId: "netto", productIds: ["cola"], unitPrice: 10, ...CURRENT_WEEK },
+    ]);
+
+    const entry = await addOfferToShoppingList(app, "netto-cola");
+
+    expect(entry).toMatchObject({
+      productId: "cola",
+      productName: "Cola",
+      brand: "Coca-Cola",
+    });
+  });
+
+  it("links a Shopping List entry added from an Alternative Offer to the Offer only", async () => {
+    const { app } = setUp([ALTERNATIVE_OFFER]);
+
+    const entry = await addOfferToShoppingList(app, "netto-cola-eller-fanta");
+
+    expect(entry).toMatchObject({
+      selectedOfferId: "netto-cola-eller-fanta",
+      productId: null,
+      categoryId: "drikkevarer",
+    });
+  });
+
+  async function postAliasRule(
+    app: ReturnType<typeof createApp>,
+    path: "merge-products" | "reassign",
+    body: Record<string, string>,
+  ): Promise<void> {
+    const res = await app.request(`/api/alias-rules/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(201);
+  }
+
+  async function productIdsOf(
+    app: ReturnType<typeof createApp>,
+    offerId: string,
+  ): Promise<string[]> {
+    return (await getOffer(app, offerId)).products.map((p) => p.id);
+  }
+
+  it("moves an Offer linked to a merged Product to the target, keeping an Alternative Offer's other Products", async () => {
+    const { app, db } = setUp([
+      { id: "netto-cola", chainId: "netto", productIds: ["cola"], unitPrice: 10, ...CURRENT_WEEK },
+      ALTERNATIVE_OFFER,
+    ]);
+    insertProduct(db.sqlite!, { id: "coca-cola", name: "Coca-Cola", brand: "Coca-Cola" });
+
+    await postAliasRule(app, "merge-products", {
+      sourceProductId: "cola",
+      targetProductId: "coca-cola",
+    });
+
+    expect(await productIdsOf(app, "netto-cola")).toEqual(["coca-cola"]);
+    expect(await productIdsOf(app, "netto-cola-eller-fanta")).toEqual([
+      "coca-cola",
+      "fanta",
+    ]);
+  });
+
+  it("leaves an Alternative Offer's Category and card-added Shopping List entry alone when one of its Products is merged", async () => {
+    const { app, db } = setUp([ALTERNATIVE_OFFER]);
+    db.sqlite!
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES ('coca-cola', 'Coca-Cola', 'coca-cola', 'Coca-Cola', 'kolonial-og-konserves',
+           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+    const entry = await addOfferToShoppingList(app, ALTERNATIVE_OFFER.id);
+
+    await postAliasRule(app, "merge-products", {
+      sourceProductId: "cola",
+      targetProductId: "coca-cola",
+    });
+
+    const offer = await getOffer(app, ALTERNATIVE_OFFER.id);
+    expect(offer.categoryId).toBe("drikkevarer");
+    const list = (await (
+      await app.request("/api/shopping-list")
+    ).json()) as { entries: ShoppingListEntryDto[] };
+    expect(list.entries.find((e) => e.id === entry.id)).toMatchObject({
+      productId: null,
+      categoryId: "drikkevarer",
+    });
+  });
+
+  it("reassigns a single-Product Offer to another Product and removes the Product it leaves without Offers", async () => {
+    const { app } = setUp([
+      { id: "netto-cola", chainId: "netto", title: "Cola light", productIds: ["cola"], unitPrice: 10, ...CURRENT_WEEK },
+    ]);
+
+    await postAliasRule(app, "reassign", {
+      offerId: "netto-cola",
+      targetProductId: "fanta",
+    });
+
+    expect(await productIdsOf(app, "netto-cola")).toEqual(["fanta"]);
+    const productsRes = await app.request("/api/products");
+    const productIds = ((await productsRes.json()) as ProductsResponse).products.map((p) => p.id);
+    expect(productIds).not.toContain("cola");
+  });
+
+  it("moves the Offers of a single Product to another Category", async () => {
+    const { app } = setUp([
+      { id: "netto-cola", chainId: "netto", productIds: ["cola"], unitPrice: 10, ...CURRENT_WEEK },
+    ]);
+
+    await postAliasRule(app, "reassign", {
+      productId: "cola",
+      targetCategoryId: "kolonial-og-konserves",
+    });
+
+    expect((await getOffer(app, "netto-cola")).categoryId).toBe(
+      "kolonial-og-konserves",
+    );
+  });
+
+  it("moves an Offer to another Category and its Product with it when the Product has no other Offers", async () => {
+    const { app } = setUp([
+      { id: "netto-cola", chainId: "netto", title: "Cola light", productIds: ["cola"], unitPrice: 10, ...CURRENT_WEEK },
+    ]);
+
+    await postAliasRule(app, "reassign", {
+      offerId: "netto-cola",
+      targetCategoryId: "kolonial-og-konserves",
+    });
+
+    const productsRes = await app.request("/api/products");
+    const cola = ((await productsRes.json()) as ProductsResponse).products.find(
+      (p) => p.id === "cola",
+    );
+    expect(cola?.categoryId).toBe("kolonial-og-konserves");
+  });
+
+  it("lets the backfill take an Offer's current Product from its link, not offers.product_id", async () => {
+    const { db } = setUp([
+      { id: "netto-cola", chainId: "netto", title: "Coca-Cola 1,5 l", productIds: [], unitPrice: 10, ...CURRENT_WEEK },
+    ]);
+    const backfill = new BackfillService({ db, clock: () => NOW });
+    await backfill.run({ dryRun: false });
+    db.sqlite!.exec("UPDATE offers SET product_id = NULL");
+
+    const report = await backfill.run({ dryRun: true });
+
+    expect(report.summary.productReassignmentsCount).toBe(0);
+  });
+
+  it("names the watched Product on a Watch Match for an Alternative Offer", async () => {
+    const { db, app } = setUp([ALTERNATIVE_OFFER]);
+    const res = await app.request("/api/watches", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Fanta",
+        targetType: "product",
+        targetProductId: "fanta",
+        conditionType: "any",
+        chainIds: ["netto"],
+      }),
+    });
+    expect(res.status).toBe(201);
+    await new WatchEvaluator({ db, clock: () => NOW }).evaluateOffers([
+      ALTERNATIVE_OFFER.id,
+    ]);
+
+    const { matches } = (await (
+      await app.request("/api/watch-matches")
+    ).json()) as WatchMatchesResponse;
+
+    expect(matches.map((m) => m.offer)).toEqual([
+      expect.objectContaining({
+        productId: "fanta",
+        productName: "Appelsinvand",
+      }),
+    ]);
   });
 });

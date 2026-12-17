@@ -272,12 +272,9 @@ describe("D1 initial migration", () => {
       expect(indexNames.has(expectedIndex)).toBe(true);
     }
 
-    // Later migrations add columns that the API selects (e.g. member pricing).
+    // Later migrations add what the API reads (e.g. member pricing, offer_products).
     await fakeD1.exec!(
-      fs.readFileSync(
-        path.resolve(process.cwd(), "migrations/d1/0002_member_pricing.sql"),
-        "utf8",
-      ),
+      readAllD1MigrationsSql((name) => name !== "0001_initial.sql"),
     );
 
     const app = createApp({

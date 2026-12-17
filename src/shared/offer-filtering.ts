@@ -16,6 +16,43 @@ export interface GroupableOfferInput {
   categoryName?: string;
 }
 
+const UNMATCHED_OFFER_GROUP_PREFIX = "offer:";
+const PRODUCT_SET_GROUP_PREFIX = "products:";
+
+/**
+ * The key of the Offer list group an Offer belongs to: the id of its Product
+ * when it links to one, a key for its Product set when it links to several
+ * (an Alternative Offer, ADR-0010), and an Offer-scoped key when it links to
+ * none.
+ */
+export function offerGroupKey(offer: OfferDto): string {
+  const [onlyProduct, ...otherProducts] = offer.products;
+  if (!onlyProduct) {
+    return `${UNMATCHED_OFFER_GROUP_PREFIX}${offer.id}`;
+  }
+  if (otherProducts.length === 0) {
+    return onlyProduct.id;
+  }
+  return `${PRODUCT_SET_GROUP_PREFIX}${offer.products
+    .map((p) => p.id)
+    .sort()
+    .join("+")}`;
+}
+
+/**
+ * True when an Offer list group key (`ProductOfferGroupDto.productId`) names
+ * one canonical Product, which has price history and can be corrected or
+ * merged. False for an unmatched Offer and for an Alternative Offer's
+ * Product set.
+ */
+export function isProductGroupKey(groupKey: string): boolean {
+  return (
+    groupKey.length > 0 &&
+    !groupKey.startsWith(UNMATCHED_OFFER_GROUP_PREFIX) &&
+    !groupKey.startsWith(PRODUCT_SET_GROUP_PREFIX)
+  );
+}
+
 export interface ClientOfferFilters {
   q?: string;
   categoryId?: string;
@@ -54,7 +91,7 @@ export function matchesOfferSearch(
     return true;
   }
   const haystack = [
-    offer.productName ?? "",
+    ...offer.products.map((p) => p.name),
     offer.brand ?? "",
     offer.categoryName ?? "",
     offer.title,
@@ -197,14 +234,16 @@ export function buildProductOfferGroups(
 
   for (const entry of entries) {
     const dto = entry.offer;
-    const groupKey = entry.groupKey ?? dto.productId ?? `offer:${dto.id}`;
+    const groupKey = entry.groupKey ?? offerGroupKey(dto);
     const existing = groupsByProductId.get(groupKey);
     if (existing) {
       existing.offers.push(dto);
     } else {
       groupsByProductId.set(groupKey, {
         productId: groupKey,
-        productName: entry.productName ?? dto.productName ?? dto.title,
+        productName:
+          entry.productName ??
+          (dto.products.length === 1 ? dto.products[0]!.name : dto.title),
         brand: entry.brand !== undefined ? entry.brand : dto.brand,
         categoryId:
           entry.categoryId ?? dto.categoryId ?? "kolonial-og-konserves",
@@ -219,7 +258,7 @@ export function buildProductOfferGroups(
   const groups: ProductOfferGroupDto[] = [];
   for (const group of groupsByProductId.values()) {
     const deduplicatedOffers = deduplicateSameChainOffers(group.offers, (o) =>
-      o.productId ? [o.productId] : [],
+      o.products.map((p) => p.id),
     ).map(
       ({ representative, mergedIds }) => {
         const combinedMerged = Array.from(

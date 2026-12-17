@@ -15,6 +15,11 @@ import type {
 import { type AppDatabase, getAffectedRows } from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+  primaryLinkedProduct,
+} from "../db/offer-product-links.js";
+import {
   categories,
   chains,
   offers,
@@ -311,6 +316,7 @@ export class WatchService {
         match: watchMatches,
         watch: watches,
         offer: offers,
+        offerProductIdsJson: linkedProductIdsColumn,
         chain: chains,
       })
       .from(watchMatches)
@@ -357,6 +363,7 @@ export class WatchService {
         match: watchMatches,
         watch: watches,
         offer: offers,
+        offerProductIdsJson: linkedProductIdsColumn,
         chain: chains,
       })
       .from(watchMatches)
@@ -430,6 +437,7 @@ export class WatchService {
       match: typeof watchMatches.$inferSelect;
       watch: typeof watches.$inferSelect;
       offer: typeof offers.$inferSelect;
+      offerProductIdsJson: string;
       chain: typeof chains.$inferSelect;
     }>,
   ): Promise<WatchMatchDto[]> {
@@ -439,11 +447,27 @@ export class WatchService {
 
     const nowIso = this.clock().toISOString();
 
+    // A match names the watched Product when the Offer links to it, else the
+    // Offer's primary Product (ADR-0010).
+    const matchedProductIdByMatchId = new Map(
+      rows.map((row) => {
+        const linked = parseLinkedProductIds(row.offerProductIdsJson);
+        const watched = row.watch.targetProductId;
+        return [
+          row.match.id,
+          (watched && linked.includes(watched)
+            ? watched
+            : primaryLinkedProduct(linked)) ?? null,
+        ];
+      }),
+    );
+
     const productIds = new Set<string>();
     const categoryIds = new Set<string>();
     for (const row of rows) {
-      if (row.offer.productId) {
-        productIds.add(row.offer.productId);
+      const productId = matchedProductIdByMatchId.get(row.match.id);
+      if (productId) {
+        productIds.add(productId);
       }
       if (row.offer.categoryId) {
         categoryIds.add(row.offer.categoryId);
@@ -458,9 +482,8 @@ export class WatchService {
 
     return rows.map((row) => {
       const { match, watch, offer, chain } = row;
-      const product = offer.productId
-        ? productsById.get(offer.productId)
-        : undefined;
+      const productId = matchedProductIdByMatchId.get(match.id) ?? null;
+      const product = productId ? productsById.get(productId) : undefined;
       const resolvedCategoryId = offer.categoryId ?? product?.categoryId ?? null;
       const category = resolvedCategoryId
         ? categoriesById.get(resolvedCategoryId)
@@ -489,7 +512,7 @@ export class WatchService {
           isNonFood: offer.isNonFood,
           isUpcoming: offer.validFrom > nowIso,
           isExpired: offer.validTo < nowIso,
-          productId: offer.productId,
+          productId,
           productName: product?.name ?? null,
           brand: offer.brand ?? product?.brand ?? null,
           categoryId: resolvedCategoryId,

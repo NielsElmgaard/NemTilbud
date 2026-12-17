@@ -149,6 +149,13 @@ export interface MemberPricingFields {
   memberRequirement: MemberRequirementDto | null;
 }
 
+/** A Product an Offer links to (ADR-0010). */
+export interface OfferProductDto {
+  id: string;
+  name: string;
+  brand: string | null;
+}
+
 export interface OfferDto extends MemberPricingFields {
   id: string;
   chainId: string;
@@ -168,8 +175,11 @@ export interface OfferDto extends MemberPricingFields {
   isNonFood: boolean;
   isUpcoming: boolean;
   isExpired: boolean;
-  productId: string | null;
-  productName: string | null;
+  /**
+   * The Products the Offer links to, sorted by id: one per alternative of an
+   * Alternative Offer, none when unmatched.
+   */
+  products: OfferProductDto[];
   brand: string | null;
   categoryId: string | null;
   categoryName: string | null;

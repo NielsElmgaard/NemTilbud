@@ -95,8 +95,7 @@ function makeOffer(
     isNonFood: false,
     isUpcoming: false,
     isExpired: false,
-    productId: "prod:lurpak",
-    productName: overrides.title,
+    products: [{ id: "prod:lurpak", name: overrides.title, brand: null }],
     brand: null,
     categoryId: "maelk-og-mejeri",
     categoryName: "Mælk & mejeri",
@@ -134,8 +133,7 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
       chainName: "REMA 1000",
       title: "Lurpak Smør",
       totalPrice: 12,
-      productId: "prod:lurpak",
-      productName: "Lurpak Smør",
+      products: [{ id: "prod:lurpak", name: "Lurpak Smør", brand: null }],
       brand: "Lurpak",
     });
 
@@ -337,8 +335,7 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
       chainName: "REMA 1000",
       title: "Gårdens Specialitet",
       totalPrice: 22,
-      productId: "prod:special",
-      productName: "Gårdens Specialitet",
+      products: [{ id: "prod:special", name: "Gårdens Specialitet", brand: null }],
       categoryId: "maelk-og-mejeri",
       categoryName: "Mælk & mejeri",
     });

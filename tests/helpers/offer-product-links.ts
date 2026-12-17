@@ -25,3 +25,18 @@ export function expectedOfferProductLinks(
     )
     .all() as OfferProductLink[];
 }
+
+/**
+ * Links every seeded Offer to the Product its `offers.product_id` names, as
+ * D1 migration 0004 did for existing Offers (ADR-0010). For tests that seed
+ * Offers with `product_id` alone; readers take an Offer's Products from
+ * `offer_products`.
+ */
+export function linkSeededOffersToTheirProduct(
+  sqlite: Database.Database,
+): void {
+  sqlite.exec(
+    `INSERT OR IGNORE INTO offer_products (offer_id, product_id)
+     SELECT id, product_id FROM offers WHERE product_id IS NOT NULL`,
+  );
+}
