@@ -10,6 +10,7 @@ export const D1_EXPORT_TABLE_ORDER = [
   "products",
   "circulars",
   "offers",
+  "offer_products",
   "sync_runs",
   "sync_chain_results",
   "alias_rules",
