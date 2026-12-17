@@ -11,6 +11,7 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
+import { mirrorOfferProductLinks } from "../db/offer-product-links.js";
 import {
   aliasRules,
   categories,
@@ -1643,6 +1644,12 @@ export class BackfillService {
           .where(eq(offers.id, update.offerId)),
       );
     }
+    statements.push(
+      ...mirrorOfferProductLinks(
+        this.db.db,
+        mutations.offerUpdates.map((update) => update.offerId),
+      ),
+    );
     for (const update of mutations.shoppingListUpdates) {
       statements.push(
         this.db.db

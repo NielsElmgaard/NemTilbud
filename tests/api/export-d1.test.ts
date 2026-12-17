@@ -146,7 +146,7 @@ describe("D1 SQL migration export", () => {
     expect(targetSettings).toEqual(sourceSettings);
   });
 
-  it("roundtrips all 12 domain tables with Danish UTF-8, quotes, multiline text, nulls, JSON, and foreign keys", async () => {
+  it("roundtrips all 13 domain tables with Danish UTF-8, quotes, multiline text, nulls, JSON, and foreign keys", async () => {
     const source: LocalAppDatabase = createDatabase(":memory:");
     dbsToClose.push(source);
 
@@ -218,6 +218,11 @@ describe("D1 SQL migration export", () => {
       rawSnapshot: JSON.stringify({ title: "Lurpak Smør", note: "It's fresh!" }),
       firstSyncedAt: "2026-03-01T08:00:00.000Z",
       lastSyncedAt: "2026-03-01T08:00:00.000Z",
+    });
+
+    await source.db.insert(schema.offerProducts).values({
+      offerId: "offer-rema-lurpak",
+      productId: "prod-lurpak-smoer",
     });
 
     await source.db.insert(schema.syncRuns).values({

@@ -18,6 +18,7 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
+import { mirrorOfferProductLinks } from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -994,6 +995,13 @@ export class SyncService {
           }),
       );
     }
+
+    offerStatements.push(
+      ...mirrorOfferProductLinks(this.db.db, [
+        ...coalescedUpdates.keys(),
+        ...insertedOffers.map((offer) => offer.id),
+      ]),
+    );
 
     return offerStatements;
   }

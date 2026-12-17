@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { BackfillService } from "../../src/server/backfill/backfill-service.js";
@@ -13,6 +14,7 @@ import type {
   ExternalCircular,
   ExternalOffer,
 } from "../../src/server/ingestion/circular-data-source.js";
+import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
 function createTestDataSource(
@@ -1337,5 +1339,124 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     const secondReport = await backfill.run({ dryRun: false });
     expect(secondReport.summary.hasChanges).toBe(false);
     expect(secondReport.summary.offersUpdatedCount).toBe(0);
+  });
+
+  it("keeps offer_products in step with offers.product_id through sync, Alias Rules over >100 Offers, and backfill on a database built from the D1 migrations (#102)", async () => {
+    const sqlite = new Database(":memory:");
+    closables.push(sqlite);
+    sqlite.pragma("foreign_keys = ON");
+    const fakeD1 = createStrictFakeD1(sqlite);
+    await fakeD1.exec!(readAllD1MigrationsSql());
+    const d1AppDb = createD1Database(fakeD1);
+    const clock = () => new Date("2026-11-30T10:00:00.000Z");
+
+    const linksInStep = () => {
+      const stored = sqlite
+        .prepare(
+          "SELECT offer_id AS offerId, product_id AS productId FROM offer_products ORDER BY offer_id, product_id",
+        )
+        .all();
+      const expected = sqlite
+        .prepare(
+          "SELECT id AS offerId, product_id AS productId FROM offers WHERE product_id IS NOT NULL ORDER BY id, product_id",
+        )
+        .all();
+      expect(stored).toEqual(expected);
+      return stored as Array<{ offerId: string; productId: string }>;
+    };
+
+    const OFFER_COUNT = 115;
+    const baseStartMs = Date.parse("2024-09-14T23:00:00.000Z");
+    const weekMs = 7 * 24 * 60 * 60 * 1000;
+    const circularsList: ExternalCircular[] = [];
+    const offersByCircular: Record<string, ExternalOffer[]> = {};
+    for (let idx = 0; idx < OFFER_COUNT; idx++) {
+      const externalId = `links-c-${idx + 1}`;
+      const window = {
+        validFrom: new Date(baseStartMs + idx * weekMs).toISOString(),
+        validTo: new Date(baseStartMs + (idx + 1) * weekMs - 1000).toISOString(),
+        publishedAt: new Date(baseStartMs + idx * weekMs - 3 * 86_400_000).toISOString(),
+      };
+      circularsList.push({
+        source: "fake",
+        externalId,
+        chainExternalId: "rema-1000",
+        label: `Uge ${idx + 1}`,
+        ...window,
+        isNonFood: false,
+        offerCount: idx === 0 ? 2 : 1,
+        rawSnapshot: { id: externalId },
+      });
+      const base = {
+        source: "fake",
+        circularExternalId: externalId,
+        chainExternalId: "rema-1000",
+        description: "200 g",
+        prePrice: null,
+        currency: "DKK",
+        imageUrl: null,
+        ...window,
+        circularPage: 1,
+        rawQuantity: null,
+        rawSnapshot: {},
+      };
+      offersByCircular[externalId] = [
+        {
+          ...base,
+          externalId: `kaergaarden-${idx + 1}`,
+          title: "Kærgården Original 200 g",
+          totalPrice: 12,
+        },
+        ...(idx === 0
+          ? [
+              {
+                ...base,
+                externalId: "lurpak-1",
+                title: "Lurpak Smør 200 g",
+                totalPrice: 14,
+              },
+            ]
+          : []),
+      ];
+    }
+
+    const app = createApp({
+      db: d1AppDb,
+      clock,
+      dataSource: createTestDataSource(
+        { "rema-1000": circularsList },
+        offersByCircular,
+      ),
+    });
+
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+    expect(linksInStep()).toHaveLength(OFFER_COUNT + 1);
+
+    const lurpakProductId = (
+      sqlite
+        .prepare("SELECT product_id AS productId FROM offers WHERE external_id = 'lurpak-1'")
+        .get() as { productId: string }
+    ).productId;
+    const reassignRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        offerId: "rema-1000:fake:links-c-1:kaergaarden-1",
+        targetProductId: lurpakProductId,
+      }),
+    });
+    expect(reassignRes.status).toBe(201);
+    const afterReassign = linksInStep();
+    expect(afterReassign).toHaveLength(OFFER_COUNT + 1);
+    expect(
+      afterReassign.every((row) => row.productId === lurpakProductId),
+    ).toBe(true);
+
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+    linksInStep();
+
+    await new BackfillService({ db: d1AppDb, clock }).run({ dryRun: false });
+    expect(linksInStep()).toHaveLength(OFFER_COUNT + 1);
+    expect(sqlite.pragma("foreign_key_check")).toEqual([]);
   });
 });

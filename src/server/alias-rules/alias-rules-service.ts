@@ -16,6 +16,10 @@ import {
   getAffectedRows,
 } from "../db/database.js";
 import {
+  mirrorOfferProductLinks,
+  mirrorOfferProductLinksForProduct,
+} from "../db/offer-product-links.js";
+import {
   aliasRules,
   categories,
   offers,
@@ -321,6 +325,7 @@ export class AliasRulesService {
         .update(products)
         .set({ updatedAt: nowIso })
         .where(eq(products.id, targetProduct.id)),
+      ...mirrorOfferProductLinksForProduct(this.db.db, targetProduct.id),
     ];
 
     return this.executeRuleMutationBatch({
@@ -590,6 +595,7 @@ export class AliasRulesService {
           nowIso,
         }),
         ...orphanCleanupStatements,
+        ...mirrorOfferProductLinks(this.db.db, matchingOfferIds),
       ];
 
       return this.executeRuleMutationBatch({

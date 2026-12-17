@@ -1,5 +1,7 @@
 import {
+  index,
   integer,
+  primaryKey,
   real,
   sqliteTable,
   text,
@@ -122,6 +124,26 @@ export const offers = sqliteTable(
       table.circularId,
       table.externalId,
     ),
+  ],
+);
+
+/**
+ * Links an Offer to its Products (ADR-0010). During the expand step it holds
+ * exactly the one link `offers.product_id` names, and writers keep both in step.
+ */
+export const offerProducts = sqliteTable(
+  "offer_products",
+  {
+    offerId: text("offer_id")
+      .notNull()
+      .references(() => offers.id, { onDelete: "cascade" }),
+    productId: text("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.offerId, table.productId] }),
+    index("offer_products_product_id_idx").on(table.productId),
   ],
 );
 

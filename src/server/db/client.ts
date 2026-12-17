@@ -291,6 +291,31 @@ function ensureColumns(
   }
 }
 
+/**
+ * Creates the `offer_products` link table and, only when it is new, fills it
+ * from `offers.product_id`, as D1 migration 0004 does (ADR-0010).
+ */
+function ensureOfferProductsTable(sqlite: Database.Database): void {
+  const exists = sqlite
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'offer_products'",
+    )
+    .get();
+  if (exists) {
+    return;
+  }
+  sqlite.exec(`
+    CREATE TABLE offer_products (
+      offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      PRIMARY KEY (offer_id, product_id)
+    );
+    CREATE INDEX offer_products_product_id_idx ON offer_products(product_id);
+    INSERT INTO offer_products (offer_id, product_id)
+      SELECT id, product_id FROM offers WHERE product_id IS NOT NULL;
+  `);
+}
+
 function executeSqliteProxy(
   sqlite: Database.Database,
   sqlText: string,
@@ -329,6 +354,7 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
+  ensureOfferProductsTable(sqlite);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_product_id_idx ON offers(product_id);
     CREATE INDEX IF NOT EXISTS offers_product_valid_to_idx ON offers(product_id, valid_to);
