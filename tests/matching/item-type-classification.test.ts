@@ -103,6 +103,12 @@ describe("Item Type classification (ADR-0011, #125)", () => {
     expect(classify("Salling røget laks").itemTypeId).toBe("roeget-laks");
   });
 
+  it("reads a hyphenated compound like Kyllinge-brystfilet as the compound for Category and Item Type", () => {
+    const result = classify("Gestus Dansk Kyllinge-brystfilet", { chainId: "meny" });
+    expect(result.categoryId).toBe("koed-og-fjerkrae");
+    expect(result.itemTypeId).toBe("kyllingebrystfilet");
+  });
+
   it("splits hakket okse-, grise- and grise- og kalvekød by the fat band in the name", () => {
     const cases: Array<[string, string | null]> = [
       ["Netto hakket oksekød 4-7%", "hakket-oksekoed-4-7"],
