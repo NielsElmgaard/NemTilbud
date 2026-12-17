@@ -241,6 +241,34 @@ describe("Item Type backfill (ADR-0011, #125)", () => {
     expect([...products.values()].every((p) => p.itemTypeId === null)).toBe(true);
   });
 
+  it("the dry-run lists every Product without an Item Type, however few examples it shows elsewhere", async () => {
+    const { app, db } = createFixture();
+    await sync(app);
+    const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;
+    const pålæg = (await productsByName(app)).get("PÅLÆKKER Pålæg")!;
+    const clear = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, itemTypeId: null }),
+    });
+    expect(clear.status).toBe(201);
+    const service = new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const report = await service.run({ dryRun: true, maxExamples: 1 });
+
+    expect(report.itemTypes.productsWithoutItemTypeCount).toBe(2);
+    expect(report.itemTypes.productsWithoutItemType).toEqual([
+      { productId: coop.id, name: "Coop ovnklar flæskesteg" },
+      { productId: pålæg.id, name: "PÅLÆKKER Pålæg" },
+    ]);
+    const text = formatBackfillReportText(report);
+    expect(text).toContain(`Coop ovnklar flæskesteg [${coop.id}]`);
+    expect(text).toContain(`PÅLÆKKER Pålæg [${pålæg.id}]`);
+  });
+
   it("the apply sets the Item Types, keeps the Alias Rules', and a second run finds nothing to change", async () => {
     const { app, db } = await syncedWithoutItemTypes();
     const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;

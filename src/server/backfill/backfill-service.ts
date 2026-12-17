@@ -221,7 +221,10 @@ export interface BackfillItemTypeReport {
   /** Products per Item Type, in list order; Item Types without Products left out. */
   counts: Array<{ itemTypeId: string; name: string; productCount: number }>;
   productsWithoutItemTypeCount: number;
-  /** The first Products without an Item Type, by name, up to maxExamples. */
+  /**
+   * Every Product without an Item Type, by name: the whole list, not capped
+   * by maxExamples, so the dry-run can be reviewed in full (#93).
+   */
   productsWithoutItemType: Array<{ productId: string; name: string }>;
 }
 
@@ -634,7 +637,6 @@ export class BackfillService {
       itemTypes: summarizeItemTypes(
         inputs.allItemTypes,
         [...mutations.finalProductById.values()],
-        maxExamples,
       ),
       unitPriceChanges: mutations.unitPriceChanges,
       categoryChanges: mutations.categoryChanges,
@@ -2212,7 +2214,7 @@ function formatPriceRange(snap: BackfillUnitPriceSnapshot): string {
   return `${range} kr/${snap.standardUnit} (minBuy=${snap.minBuyQuantity})`;
 }
 
-/** Formats a BackfillAuditReport into a concise human-readable before/after report. */
+/** Counts the final Products per Item Type and lists those without one. */
 function summarizeItemTypes(
   allItemTypes: ReadonlyArray<{ id: string; name: string }>,
   finalProducts: ReadonlyArray<{
@@ -2220,7 +2222,6 @@ function summarizeItemTypes(
     name: string;
     itemTypeId: string | null;
   }>,
-  maxExamples: number,
 ): BackfillItemTypeReport {
   const productCountByItemType = new Map<string, number>();
   const withoutItemType: Array<{ productId: string; name: string }> = [];
@@ -2245,10 +2246,11 @@ function summarizeItemTypes(
         : [];
     }),
     productsWithoutItemTypeCount: withoutItemType.length,
-    productsWithoutItemType: withoutItemType.slice(0, maxExamples),
+    productsWithoutItemType: withoutItemType,
   };
 }
 
+/** Formats a BackfillAuditReport into a concise human-readable before/after report. */
 export function formatBackfillReportText(report: BackfillAuditReport): string {
   const { summary } = report;
   const modeLabel = summary.dryRun ? "DRY-RUN (ingen ændringer skrevet)" : "APPLY (ændringer gemt)";
