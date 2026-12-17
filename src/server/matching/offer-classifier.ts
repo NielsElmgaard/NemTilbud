@@ -1,3 +1,5 @@
+import { PREPARATION_WORDS } from "./preparation-words.js";
+
 export interface ExistingProductCandidate {
   id: string;
   name: string;
@@ -2377,6 +2379,7 @@ const ELLIPTICAL_COMPOUND_HEADS: readonly string[] = Array.from(
     "mayonnaise",
     "remoulade",
     "pesto",
+    ...PREPARATION_WORDS,
   ]),
 ).sort((a, b) => b.length - a.length);
 

@@ -112,3 +112,61 @@ describe("alternativeTitles (#105)", () => {
     ).toEqual(["COOP ELLER ARLA"]);
   });
 });
+
+/**
+ * An alternative that is only a preparation word takes the shared head of
+ * the last alternative (#98, ADR-0010).
+ */
+describe("alternativeTitles: preparation words (#98)", () => {
+  it("gives an alternative that is only a preparation word the head of the last alternative", () => {
+    expect(
+      alternativeTitles("Varmrøget, koldrøget eller gravad laks", null),
+    ).toEqual(["Varmrøget laks", "koldrøget laks", "gravad laks"]);
+  });
+
+  it("expands 'kold- eller varmrøget' and gives each the shared head", () => {
+    expect(
+      alternativeTitles("Gravad, kold- eller varmrøget laks", null),
+    ).toEqual(["Gravad laks", "koldrøget laks", "varmrøget laks"]);
+  });
+
+  it("drops a trailing hyphen on a preparation word", () => {
+    expect(
+      alternativeTitles("Varmrøget-, røget- eller gravad laks", null),
+    ).toEqual(["Varmrøget laks", "røget laks", "gravad laks"]);
+  });
+
+  it("gives a lone preparation word the head of a last alternative that starts with one", () => {
+    expect(alternativeTitles("Røget eller gravad laks", null)).toEqual([
+      "Røget laks",
+      "gravad laks",
+    ]);
+  });
+
+  it("gives the head only to alternatives that are a preparation word, not to nouns", () => {
+    expect(
+      alternativeTitles("Fiskemandens Karry, krydder eller marinerede sild", null),
+    ).toEqual(["Fiskemandens Karry", "krydder", "marinerede sild"]);
+  });
+
+  it("lets a capitalised preparation word inherit the Brand before it", () => {
+    expect(alternativeTitles("Tulip Kogt, Røget eller stegt skinke", null)).toEqual([
+      "Tulip Kogt skinke",
+      "Tulip Røget skinke",
+      "Tulip stegt skinke",
+    ]);
+  });
+
+  it.each([
+    ["Røget eller frisk laks", ["Røget", "frisk laks"]],
+    ["Glyngøre Tun i vand, olie eller tomat", ["Glyngøre Tun i vand", "olie", "tomat"]],
+    ["Dame eller herre fleecejakke", ["Dame", "herre fleecejakke"]],
+    ["Skinke- eller hamburgerryg", ["Skinke- eller hamburgerryg"]],
+    [
+      "Røget medister eller hakket grise- og kalvekød",
+      ["Røget medister", "hakket grisekød og kalvekød"],
+    ],
+  ])("distributes no head in %s", (title, expected) => {
+    expect(alternativeTitles(title, null)).toEqual(expected);
+  });
+});

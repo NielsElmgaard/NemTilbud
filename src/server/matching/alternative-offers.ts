@@ -8,6 +8,7 @@ import {
   stripTitlePackSizes,
   tokenizeNormalized,
 } from "./offer-classifier.js";
+import { isPreparationWord } from "./preparation-words.js";
 
 const ELLER_SEPARATOR = /\s+eller\s+/i;
 /** Captures the separator, so a part can tell a comma from "eller". */
@@ -15,6 +16,8 @@ const ALTERNATIVE_SEPARATOR = /(\s*,\s*|\s+eller\s+)/i;
 /** "med eller uden" qualifies one item; it does not list alternatives. */
 const MED_ELLER_UDEN = /\bmed\s+eller\s+uden\b/gi;
 const KEPT_SPACE = "\u0001";
+/** A word ending in a hyphen right before "," or "eller". */
+const HYPHENATED_BEFORE_SEPARATOR = /(\p{L}+)-(?=\s*,|\s+eller\s)/giu;
 
 function hasItemText(text: string): boolean {
   return tokenizeNormalized(text).length > 0;
@@ -60,6 +63,11 @@ interface BrandedAlternative {
  * the capital marks a Brand we do not know. An alternative that is only a
  * known Brand takes the item type of the last alternative, when that has a
  * Brand to tell its item type apart.
+ *
+ * An alternative that is only a preparation word ("Varmrøget") takes the
+ * head of a last alternative that starts with preparation words ("gravad
+ * laks" → "laks"); a capitalised preparation word is not taken for an
+ * unknown Brand, and one ending in a hyphen ("Varmrøget-,") loses it (#98).
  */
 export function alternativeTitles(
   title: string,
@@ -68,10 +76,11 @@ export function alternativeTitles(
   if (isMultiItemOffer(title, description)) {
     return [title];
   }
-  const text = expandEllipticalCompounds(stripTitlePackSizes(title)).replace(
-    MED_ELLER_UDEN,
-    (phrase) => phrase.replace(/\s+/g, KEPT_SPACE),
-  );
+  const text = expandEllipticalCompounds(stripTitlePackSizes(title))
+    .replace(HYPHENATED_BEFORE_SEPARATOR, (hyphenated, word: string) =>
+      isPreparationWord(word) ? word : hyphenated,
+    )
+    .replace(MED_ELLER_UDEN, (phrase) => phrase.replace(/\s+/g, KEPT_SPACE));
   if (!ELLER_SEPARATOR.test(text)) {
     return [title];
   }
@@ -90,7 +99,10 @@ export function alternativeTitles(
   for (const part of parts) {
     const own = extractBrand(part);
     const previousBrand = alternatives.at(-1)?.brand ?? null;
-    const marksUnknownBrand = !isAllCapitals && /^\p{Lu}/u.test(part);
+    const marksUnknownBrand =
+      !isAllCapitals &&
+      /^\p{Lu}/u.test(part) &&
+      !isPreparationWord(part.split(/\s+/)[0]!);
     if (own.brand !== null) {
       alternatives.push({
         text: part,
@@ -113,11 +125,47 @@ export function alternativeTitles(
     last.brand !== null && !last.isBrandOnly
       ? extractBrand(last.text).remainder
       : null;
-  return alternatives.map((alternative, index) =>
-    alternative.isBrandOnly && lastItemType && index < alternatives.length - 1
-      ? `${alternative.text} ${lastItemType}`
-      : alternative.text,
-  );
+  const head = preparedHead(last);
+  return alternatives.map((alternative, index) => {
+    if (index === alternatives.length - 1) {
+      return alternative.text;
+    }
+    if (alternative.isBrandOnly && lastItemType) {
+      return `${alternative.text} ${lastItemType}`;
+    }
+    if (head && isOnlyPreparationWord(alternative)) {
+      return `${alternative.text} ${head}`;
+    }
+    return alternative.text;
+  });
+}
+
+/** The text of an alternative after its Brand, if it has one. */
+function itemText(alternative: BrandedAlternative): string {
+  return alternative.brand === null
+    ? alternative.text
+    : extractBrand(alternative.text).remainder;
+}
+
+function isOnlyPreparationWord(alternative: BrandedAlternative): boolean {
+  const words = itemText(alternative).trim().split(/\s+/);
+  return words.length === 1 && isPreparationWord(words[0]!);
+}
+
+/**
+ * The head the last alternative shares with alternatives that are only a
+ * preparation word: its text after the leading preparation words
+ * ("gravad laks" → "laks"). None when it does not start with one.
+ */
+function preparedHead(last: BrandedAlternative): string | null {
+  const words = itemText(last).trim().split(/\s+/);
+  let count = 0;
+  while (count < words.length && isPreparationWord(words[count]!)) {
+    count += 1;
+  }
+  return count > 0 && count < words.length
+    ? words.slice(count).join(" ")
+    : null;
 }
 
 /** One alternative of an Offer and the Product it was classified to. */
