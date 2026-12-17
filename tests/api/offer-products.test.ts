@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
@@ -10,39 +8,28 @@ import type {
   ExternalCircular,
   ExternalOffer,
 } from "../../src/server/ingestion/circular-data-source.js";
+import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
+import {
+  expectedOfferProductLinks,
+  storedOfferProductLinks,
+} from "../helpers/offer-product-links.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
-const MIGRATIONS_DIR = path.resolve(process.cwd(), "migrations/d1");
 const OFFER_PRODUCTS_MIGRATION = "0004_offer_products.sql";
 
-function readMigrations(filter: (name: string) => boolean): string {
-  return fs
-    .readdirSync(MIGRATIONS_DIR)
-    .filter((name) => name.endsWith(".sql") && filter(name))
-    .sort()
-    .map((name) => fs.readFileSync(path.join(MIGRATIONS_DIR, name), "utf8"))
-    .join("\n");
-}
+const storedLinks = storedOfferProductLinks;
+const expectedLinks = expectedOfferProductLinks;
 
-type LinkRow = { offerId: string; productId: string };
-
-/** The Offer→Product links the link table should hold, read from `offers.product_id`. */
-function expectedLinks(sqlite: Database.Database): LinkRow[] {
-  return sqlite
+function insertCircular(sqlite: Database.Database): void {
+  sqlite
     .prepare(
-      `SELECT id AS offerId, product_id AS productId FROM offers
-       WHERE product_id IS NOT NULL ORDER BY id, product_id`,
+      `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
+         valid_to, raw_snapshot, first_synced_at, last_synced_at)
+       VALUES ('fake:netto-w49', 'netto', 'fake', 'netto-w49', 'Uge 49',
+         '2026-11-30T00:00:00.000Z', '2026-12-06T23:59:59.000Z', '{}',
+         '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
     )
-    .all() as LinkRow[];
-}
-
-function storedLinks(sqlite: Database.Database): LinkRow[] {
-  return sqlite
-    .prepare(
-      `SELECT offer_id AS offerId, product_id AS productId FROM offer_products
-       ORDER BY offer_id, product_id`,
-    )
-    .all() as LinkRow[];
+    .run();
 }
 
 function insertProduct(sqlite: Database.Database, id: string): void {
@@ -71,7 +58,7 @@ function insertOffer(
     .run(id, id, id, productId);
 }
 
-const W49 = {
+const WEEK_49_WINDOW = {
   validFrom: "2026-11-28T23:00:00.000Z",
   validTo: "2026-12-05T22:59:59.000Z",
   publishedAt: "2026-11-25T10:00:00.000Z",
@@ -83,7 +70,7 @@ function circular(chainExternalId: string): ExternalCircular {
     externalId: `${chainExternalId}-w49`,
     chainExternalId,
     label: "Uge 49",
-    ...W49,
+    ...WEEK_49_WINDOW,
     isNonFood: false,
     offerCount: 0,
     rawSnapshot: { id: `${chainExternalId}-w49` },
@@ -107,7 +94,7 @@ function offer(
     prePrice: null,
     currency: "DKK",
     imageUrl: null,
-    ...W49,
+    ...WEEK_49_WINDOW,
     circularPage: 1,
     rawQuantity: null,
     rawSnapshot: { id: externalId },
@@ -148,17 +135,9 @@ describe("offer_products link table beside offers.product_id (#102)", () => {
     const fakeD1 = createStrictFakeD1(sqlite);
 
     await fakeD1.exec!(
-      readMigrations((name) => name < OFFER_PRODUCTS_MIGRATION),
+      readAllD1MigrationsSql((name) => name < OFFER_PRODUCTS_MIGRATION),
     );
-    sqlite
-      .prepare(
-        `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
-           valid_to, raw_snapshot, first_synced_at, last_synced_at)
-         VALUES ('fake:netto-w49', 'netto', 'fake', 'netto-w49', 'Uge 49',
-           '2026-11-30T00:00:00.000Z', '2026-12-06T23:59:59.000Z', '{}',
-           '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
-      )
-      .run();
+    insertCircular(sqlite);
     insertProduct(sqlite, "product-milk");
     insertProduct(sqlite, "product-butter");
     insertOffer(sqlite, "offer-milk-a", "product-milk");
@@ -167,7 +146,7 @@ describe("offer_products link table beside offers.product_id (#102)", () => {
     insertOffer(sqlite, "offer-unmatched", null);
 
     await fakeD1.exec!(
-      readMigrations((name) => name >= OFFER_PRODUCTS_MIGRATION),
+      readAllD1MigrationsSql((name) => name >= OFFER_PRODUCTS_MIGRATION),
     );
 
     expect(storedLinks(sqlite)).toEqual([
@@ -323,26 +302,18 @@ describe("offer_products link table beside offers.product_id (#102)", () => {
         sqlite = new Database(":memory:");
         closables.push(sqlite);
         sqlite.pragma("foreign_keys = ON");
-        await createStrictFakeD1(sqlite).exec!(readMigrations(() => true));
+        await createStrictFakeD1(sqlite).exec!(readAllD1MigrationsSql());
       }
-      sqlite
-        .prepare(
-          `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
-             valid_to, raw_snapshot, first_synced_at, last_synced_at)
-           VALUES ('fake:netto-w49', 'netto', 'fake', 'netto-w49', 'Uge 49',
-             '2026-11-30T00:00:00.000Z', '2026-12-06T23:59:59.000Z', '{}',
-             '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
-        )
-        .run();
+      insertCircular(sqlite);
       insertProduct(sqlite, "product-milk");
       insertProduct(sqlite, "product-butter");
       insertOffer(sqlite, "offer-milk", "product-milk");
       insertOffer(sqlite, "offer-butter", "product-butter");
-      const link = sqlite.prepare(
+      const insertLink = sqlite.prepare(
         "INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)",
       );
-      link.run("offer-milk", "product-milk");
-      link.run("offer-butter", "product-butter");
+      insertLink.run("offer-milk", "product-milk");
+      insertLink.run("offer-butter", "product-butter");
       sqlite
         .prepare(
           `INSERT INTO alias_rules (rule_type, match_scope, match_key, source_label,
@@ -369,4 +340,46 @@ describe("offer_products link table beside offers.product_id (#102)", () => {
       expect(sqlite.pragma("foreign_key_check")).toEqual([]);
     },
   );
+
+  it("removes the link of a duplicate Offer that a sync merges away, keeping offer_products in step with offers.product_id", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    const app = createApp({
+      db,
+      dataSource: createMutableDataSource({
+        "rema-1000": [offer("rema-1000", "rema-milk", "Arla Letmælk", 12)],
+      }),
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+
+    // A stored duplicate of the same promotion under another external id.
+    const remaMilk = "rema-1000:fake:rema-1000-w49:rema-milk";
+    const duplicate = "rema-1000:fake:rema-1000-w49:rema-milk-copy";
+    const columns = (
+      db.sqlite.prepare("PRAGMA table_info(offers)").all() as Array<{ name: string }>
+    )
+      .map((col) => col.name)
+      .filter((name) => name !== "id" && name !== "external_id");
+    db.sqlite
+      .prepare(
+        `INSERT INTO offers (id, external_id, ${columns.join(", ")})
+         SELECT ?, 'rema-milk-copy', ${columns.join(", ")} FROM offers WHERE id = ?`,
+      )
+      .run(duplicate, remaMilk);
+    db.sqlite
+      .prepare(
+        "INSERT INTO offer_products (offer_id, product_id) SELECT ?, product_id FROM offers WHERE id = ?",
+      )
+      .run(duplicate, remaMilk);
+    expect(storedLinks(db.sqlite)).toHaveLength(2);
+
+    expect((await app.request("/api/sync", { method: "POST" })).status).toBe(200);
+
+    expect(
+      db.sqlite.prepare("SELECT COUNT(*) AS n FROM offers").get(),
+    ).toEqual({ n: 1 });
+    expect(storedLinks(db.sqlite)).toHaveLength(1);
+    expect(storedLinks(db.sqlite)).toEqual(expectedLinks(db.sqlite));
+  });
 });

@@ -15,6 +15,10 @@ import type {
   ExternalOffer,
 } from "../../src/server/ingestion/circular-data-source.js";
 import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
+import {
+  expectedOfferProductLinks,
+  storedOfferProductLinks,
+} from "../helpers/offer-product-links.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
 function createTestDataSource(
@@ -1351,18 +1355,9 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     const clock = () => new Date("2026-11-30T10:00:00.000Z");
 
     const linksInStep = () => {
-      const stored = sqlite
-        .prepare(
-          "SELECT offer_id AS offerId, product_id AS productId FROM offer_products ORDER BY offer_id, product_id",
-        )
-        .all();
-      const expected = sqlite
-        .prepare(
-          "SELECT id AS offerId, product_id AS productId FROM offers WHERE product_id IS NOT NULL ORDER BY id, product_id",
-        )
-        .all();
-      expect(stored).toEqual(expected);
-      return stored as Array<{ offerId: string; productId: string }>;
+      const stored = storedOfferProductLinks(sqlite);
+      expect(stored).toEqual(expectedOfferProductLinks(sqlite));
+      return stored;
     };
 
     const OFFER_COUNT = 115;

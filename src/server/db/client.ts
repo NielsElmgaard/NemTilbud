@@ -304,16 +304,19 @@ function ensureOfferProductsTable(sqlite: Database.Database): void {
   if (exists) {
     return;
   }
-  sqlite.exec(`
-    CREATE TABLE offer_products (
-      offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
-      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-      PRIMARY KEY (offer_id, product_id)
-    );
-    CREATE INDEX offer_products_product_id_idx ON offer_products(product_id);
-    INSERT INTO offer_products (offer_id, product_id)
-      SELECT id, product_id FROM offers WHERE product_id IS NOT NULL;
-  `);
+  // One transaction, so a crash cannot leave a created but unfilled table.
+  sqlite.transaction(() => {
+    sqlite.exec(`
+      CREATE TABLE offer_products (
+        offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+        product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        PRIMARY KEY (offer_id, product_id)
+      );
+      CREATE INDEX offer_products_product_id_idx ON offer_products(product_id);
+      INSERT INTO offer_products (offer_id, product_id)
+        SELECT id, product_id FROM offers WHERE product_id IS NOT NULL;
+    `);
+  })();
 }
 
 function executeSqliteProxy(
