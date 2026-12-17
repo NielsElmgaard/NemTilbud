@@ -8,7 +8,10 @@ import {
   stripTitlePackSizes,
   tokenizeNormalized,
 } from "./offer-classifier.js";
-import { isPreparationWord } from "./preparation-words.js";
+import {
+  expandEllipticalPreparationWords,
+  isPreparationWord,
+} from "./preparation-words.js";
 
 const ELLER_SEPARATOR = /\s+eller\s+/i;
 /** Captures the separator, so a part can tell a comma from "eller". */
@@ -66,8 +69,9 @@ interface BrandedAlternative {
  *
  * An alternative that is only a preparation word ("Varmrøget") takes the
  * head of a last alternative that starts with preparation words ("gravad
- * laks" → "laks"); a capitalised preparation word is not taken for an
- * unknown Brand, and one ending in a hyphen ("Varmrøget-,") loses it (#98).
+ * laks" → "laks"); an alternative that is only a capitalised preparation
+ * word is not taken for an unknown Brand, and a preparation word ending in a
+ * hyphen ("Varmrøget-,") loses it (#98).
  */
 export function alternativeTitles(
   title: string,
@@ -76,7 +80,9 @@ export function alternativeTitles(
   if (isMultiItemOffer(title, description)) {
     return [title];
   }
-  const text = expandEllipticalCompounds(stripTitlePackSizes(title))
+  const text = expandEllipticalPreparationWords(
+    expandEllipticalCompounds(stripTitlePackSizes(title)),
+  )
     .replace(HYPHENATED_BEFORE_SEPARATOR, (hyphenated, word: string) =>
       isPreparationWord(word) ? word : hyphenated,
     )
@@ -100,9 +106,7 @@ export function alternativeTitles(
     const own = extractBrand(part);
     const previousBrand = alternatives.at(-1)?.brand ?? null;
     const marksUnknownBrand =
-      !isAllCapitals &&
-      /^\p{Lu}/u.test(part) &&
-      !isPreparationWord(part.split(/\s+/)[0]!);
+      !isAllCapitals && /^\p{Lu}/u.test(part) && !isOnePreparationWord(part);
     if (own.brand !== null) {
       alternatives.push({
         text: part,
@@ -122,10 +126,8 @@ export function alternativeTitles(
 
   const last = alternatives.at(-1)!;
   const lastItemType =
-    last.brand !== null && !last.isBrandOnly
-      ? extractBrand(last.text).remainder
-      : null;
-  const head = preparedHead(last);
+    last.brand !== null && !last.isBrandOnly ? itemText(last) : null;
+  const head = sharedHead(last);
   return alternatives.map((alternative, index) => {
     if (index === alternatives.length - 1) {
       return alternative.text;
@@ -133,7 +135,7 @@ export function alternativeTitles(
     if (alternative.isBrandOnly && lastItemType) {
       return `${alternative.text} ${lastItemType}`;
     }
-    if (head && isOnlyPreparationWord(alternative)) {
+    if (head && isOnePreparationWord(itemText(alternative))) {
       return `${alternative.text} ${head}`;
     }
     return alternative.text;
@@ -147,9 +149,13 @@ function itemText(alternative: BrandedAlternative): string {
     : extractBrand(alternative.text).remainder;
 }
 
-function isOnlyPreparationWord(alternative: BrandedAlternative): boolean {
-  const words = itemText(alternative).trim().split(/\s+/);
-  return words.length === 1 && isPreparationWord(words[0]!);
+function words(text: string): string[] {
+  return text.trim().split(/\s+/);
+}
+
+function isOnePreparationWord(text: string): boolean {
+  const [word, ...rest] = words(text);
+  return rest.length === 0 && isPreparationWord(word!);
 }
 
 /**
@@ -157,14 +163,14 @@ function isOnlyPreparationWord(alternative: BrandedAlternative): boolean {
  * preparation word: its text after the leading preparation words
  * ("gravad laks" → "laks"). None when it does not start with one.
  */
-function preparedHead(last: BrandedAlternative): string | null {
-  const words = itemText(last).trim().split(/\s+/);
+function sharedHead(last: BrandedAlternative): string | null {
+  const lastWords = words(itemText(last));
   let count = 0;
-  while (count < words.length && isPreparationWord(words[count]!)) {
+  while (count < lastWords.length && isPreparationWord(lastWords[count]!)) {
     count += 1;
   }
-  return count > 0 && count < words.length
-    ? words.slice(count).join(" ")
+  return count > 0 && count < lastWords.length
+    ? lastWords.slice(count).join(" ")
     : null;
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { alternativeTitles } from "../../src/server/matching/alternative-offers.js";
+import { computeOfferNormalizedKey } from "../../src/server/matching/offer-classifier.js";
 
 /**
  * Splitting an Alternative Offer's Circular title into one title per
@@ -168,5 +169,11 @@ describe("alternativeTitles: preparation words (#98)", () => {
     ],
   ])("distributes no head in %s", (title, expected) => {
     expect(alternativeTitles(title, null)).toEqual(expected);
+  });
+
+  it("leaves the key of a title that lists no alternatives unchanged", () => {
+    expect(
+      computeOfferNormalizedKey("Kold- og varmrøget laks", null).normalizedKey,
+    ).toBe("kold-varmroeget-laks");
   });
 });
