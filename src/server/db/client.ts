@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle as drizzleSync } from "drizzle-orm/better-sqlite3";
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
+import { ITEM_TYPES } from "../matching/item-types.js";
 import {
   type AppDatabase,
   type D1DatabaseLike,
@@ -14,7 +15,6 @@ import {
 } from "./database.js";
 import * as schema from "./schema.js";
 import { INITIAL_CATEGORIES, INITIAL_CHAINS } from "./seed.js";
-import { ITEM_TYPES } from "../matching/item-types.js";
 
 export {
   type AppDatabase,

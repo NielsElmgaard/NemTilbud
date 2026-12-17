@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from "react";
-import { compareItemTypeOffers } from "../../shared/item-type-comparison.js";
 import { isProductGroupKey } from "../../shared/offer-filtering.js";
 import type {
   CategoryDto,
@@ -22,6 +21,7 @@ import { useProductHistoryQuery } from "../queries/use-offers-and-products-queri
 import {
   ItemTypeComparisonList,
   itemTypeComparisonCount,
+  useItemTypeComparison,
 } from "./ItemTypeComparisonList.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import { OfferAddButton } from "./OfferAddButton.js";
@@ -267,14 +267,10 @@ function OfferProductSection({
   const headingId = `offer-product-heading-${safeId}`;
   const historyId = `offer-product-history-${safeId}`;
   const comparisonId = `offer-product-comparison-${safeId}`;
-  const itemTypeId = product.itemTypeId ?? null;
-  const itemTypeName = product.itemTypeName ?? null;
-  const comparison = useMemo(
-    () =>
-      itemTypeId
-        ? compareItemTypeOffers(currentOffers, itemTypeId, offer)
-        : null,
-    [currentOffers, itemTypeId, offer],
+  const itemTypeComparison = useItemTypeComparison(
+    currentOffers,
+    product,
+    offer,
   );
 
   return (
@@ -311,25 +307,25 @@ function OfferProductSection({
           fetcher={fetcher}
         />
       ) : null}
-      {comparison && itemTypeName ? (
+      {itemTypeComparison ? (
         <>
           <button
             type="button"
-            className="offer-product-history-toggle"
+            className="offer-product-comparison-toggle"
             aria-expanded={isComparisonOpen}
             aria-controls={comparisonId}
             onClick={() => setIsComparisonOpen((open) => !open)}
           >
             {isComparisonOpen
-              ? `Skjul ${itemTypeName.toLowerCase()}`
-              : `Sammenlign ${itemTypeName.toLowerCase()} (${itemTypeComparisonCount(comparison)})`}
+              ? `Skjul ${itemTypeComparison.itemTypeName.toLowerCase()}`
+              : `Sammenlign ${itemTypeComparison.itemTypeName.toLowerCase()} (${itemTypeComparisonCount(itemTypeComparison.comparison)})`}
           </button>
           {isComparisonOpen ? (
             <div id={comparisonId} className="offer-product-comparison">
               <ItemTypeComparisonList
-                itemTypeName={itemTypeName}
+                itemTypeName={itemTypeComparison.itemTypeName}
                 unit={offer.standardUnit}
-                comparison={comparison}
+                comparison={itemTypeComparison.comparison}
               />
             </div>
           ) : null}
@@ -508,16 +504,10 @@ export function ProductDetailSheet({
   const offerProducts =
     focusedOffer.products.length > 1 ? focusedOffer.products : [];
   // A single-Product Offer is compared under its Product's Item Type.
-  const soleProduct =
-    focusedOffer.products.length === 1 ? focusedOffer.products[0] : undefined;
-  const soleItemTypeId = soleProduct?.itemTypeId ?? null;
-  const soleItemTypeName = soleProduct?.itemTypeName ?? null;
-  const itemTypeComparison = useMemo(
-    () =>
-      soleItemTypeId
-        ? compareItemTypeOffers(currentOffers, soleItemTypeId, focusedOffer)
-        : null,
-    [currentOffers, soleItemTypeId, focusedOffer],
+  const itemTypeComparison = useItemTypeComparison(
+    currentOffers,
+    focusedOffer.products.length === 1 ? focusedOffer.products[0] : undefined,
+    focusedOffer,
   );
   const itemTypeHeadingId = `item-type-comparison-${safeIdSuffix}`;
 
@@ -866,19 +856,19 @@ export function ProductDetailSheet({
             </section>
           ) : null}
 
-          {itemTypeComparison && soleItemTypeName ? (
+          {itemTypeComparison ? (
             <section
-              className="detail-sheet-alternatives"
+              className="detail-sheet-item-type-comparison"
               aria-labelledby={itemTypeHeadingId}
             >
               <h3 id={itemTypeHeadingId} className="detail-sheet-section-title">
-                {soleItemTypeName} på tilbud (
-                {itemTypeComparisonCount(itemTypeComparison)})
+                {itemTypeComparison.itemTypeName} på tilbud (
+                {itemTypeComparisonCount(itemTypeComparison.comparison)})
               </h3>
               <ItemTypeComparisonList
-                itemTypeName={soleItemTypeName}
+                itemTypeName={itemTypeComparison.itemTypeName}
                 unit={focusedOffer.standardUnit}
-                comparison={itemTypeComparison}
+                comparison={itemTypeComparison.comparison}
               />
             </section>
           ) : null}

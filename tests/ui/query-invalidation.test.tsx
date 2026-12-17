@@ -195,6 +195,8 @@ describe("TanStack Query explicit invalidation matrix (#27)", () => {
             categoryId: "maelk-og-mejeri",
             categoryName: "Mælk & mejeri",
             standardUnit: "kg",
+            itemTypeId: null,
+            itemTypeName: null,
           },
         ];
         return jsonResponse({ products });

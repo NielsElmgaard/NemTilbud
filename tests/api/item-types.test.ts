@@ -241,6 +241,34 @@ describe("Item Type backfill (ADR-0011, #125)", () => {
     expect([...products.values()].every((p) => p.itemTypeId === null)).toBe(true);
   });
 
+  it("the dry-run lists every Product without an Item Type, however few examples it shows elsewhere", async () => {
+    const { app, db } = createFixture();
+    await sync(app);
+    const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;
+    const pålæg = (await productsByName(app)).get("PÅLÆKKER Pålæg")!;
+    const clear = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, itemTypeId: null }),
+    });
+    expect(clear.status).toBe(201);
+    const service = new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const report = await service.run({ dryRun: true, maxExamples: 1 });
+
+    expect(report.itemTypes.productsWithoutItemTypeCount).toBe(2);
+    expect(report.itemTypes.productsWithoutItemType).toEqual([
+      { productId: coop.id, name: "Coop ovnklar flæskesteg" },
+      { productId: pålæg.id, name: "PÅLÆKKER Pålæg" },
+    ]);
+    const text = formatBackfillReportText(report);
+    expect(text).toContain(`Coop ovnklar flæskesteg [${coop.id}]`);
+    expect(text).toContain(`PÅLÆKKER Pålæg [${pålæg.id}]`);
+  });
+
   it("the apply sets the Item Types, keeps the Alias Rules', and a second run finds nothing to change", async () => {
     const { app, db } = await syncedWithoutItemTypes();
     const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;
@@ -270,5 +298,91 @@ describe("Item Type backfill (ADR-0011, #125)", () => {
     expect(second.itemTypes.productsWithoutItemType).toEqual([
       { productId: coop.id, name: "Coop ovnklar flæskesteg" },
     ]);
+  });
+});
+
+describe("Item Type when a Product turns non-food (ADR-0011)", () => {
+  // "Hele kyllinger" has the Item Type Hel kylling but no Category keyword,
+  // so a Non-food Circular listing makes its Offer, and its Product, non-food.
+  function createNonFoodFixture() {
+    const listing = { isNonFood: false };
+    const db = createDatabase(":memory:");
+    const dataSource: CircularDataSource = {
+      sourceName: "fake",
+      async fetchCirculars(chainExternalIds: string[]) {
+        return chainExternalIds
+          .filter((id) => id === "netto")
+          .map((id) => ({ ...circular(id), isNonFood: listing.isNonFood }));
+      },
+      async fetchOffers() {
+        return [offer("netto", "n1", "Hele kyllinger")];
+      },
+    };
+    const app = createApp({
+      db,
+      dataSource,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+    return { app, db, listing };
+  }
+
+  async function product(app: ReturnType<typeof createApp>) {
+    return (await productsByName(app)).get("Hele kyllinger")!;
+  }
+
+  it("sync clears the Item Type when it moves an existing Product to non-food", async () => {
+    const { app, listing } = createNonFoodFixture();
+    await sync(app);
+    expect((await product(app)).itemTypeId).toBe("hel-kylling");
+
+    listing.isNonFood = true;
+    await sync(app);
+    const nonFood = await product(app);
+    expect(nonFood.categoryId).toBe("nonfood-og-diverse");
+    expect(nonFood.itemTypeId).toBeNull();
+  });
+
+  it("at sync an Alias Rule's Item Type wins even when the Product turns non-food", async () => {
+    const { app, listing } = createNonFoodFixture();
+    await sync(app);
+    const rule = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        productId: (await product(app)).id,
+        itemTypeId: "medister",
+      }),
+    });
+    expect(rule.status).toBe(201);
+
+    listing.isNonFood = true;
+    await sync(app);
+    const nonFood = await product(app);
+    expect(nonFood.categoryId).toBe("nonfood-og-diverse");
+    expect(nonFood.itemTypeId).toBe("medister");
+  });
+
+  it("the backfill keeps an Alias Rule's Item Type on a non-food Product", async () => {
+    const { app, db, listing } = createNonFoodFixture();
+    listing.isNonFood = true;
+    await sync(app);
+    const nonFood = await product(app);
+    expect(nonFood.categoryId).toBe("nonfood-og-diverse");
+    expect(nonFood.itemTypeId).toBeNull();
+    const rule = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: nonFood.id, itemTypeId: "hel-kylling" }),
+    });
+    expect(rule.status).toBe(201);
+    const service = new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const report = await service.run({ dryRun: false });
+
+    expect(report.summary.itemTypeChangesCount).toBe(0);
+    expect((await product(app)).itemTypeId).toBe("hel-kylling");
   });
 });
