@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
+import {
+  BackfillService,
+  formatBackfillReportText,
+} from "../../src/server/backfill/backfill-service.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import type {
   CircularDataSource,
@@ -194,5 +198,77 @@ describe("Item Type at sync (ADR-0011, #125)", () => {
       body: JSON.stringify({ productId: "prod:nope", itemTypeId: null }),
     });
     expect(unknownProduct.status).toBe(404);
+  });
+});
+
+describe("Item Type backfill (ADR-0011, #125)", () => {
+  async function syncedWithoutItemTypes() {
+    const fixture = createFixture();
+    await sync(fixture.app);
+    const pålæg = (await productsByName(fixture.app)).get("PÅLÆKKER Pålæg")!;
+    const rule = await fixture.app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: pålæg.id, itemTypeId: "medister" }),
+    });
+    expect(rule.status).toBe(201);
+    // As in production before the backfill: no Product has an Item Type.
+    fixture.db.sqlite.exec("UPDATE products SET item_type_id = NULL");
+    return fixture;
+  }
+
+  it("the dry-run reports Item Type assignments and the Products without one, and changes nothing", async () => {
+    const { app, db } = await syncedWithoutItemTypes();
+    const service = new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    const report = await service.run({ dryRun: true });
+
+    expect(report.summary.itemTypeChangesCount).toBe(8);
+    expect(report.itemTypes.counts).toEqual([
+      { itemTypeId: "flaeskesteg", name: "Flæskesteg", productCount: 3 },
+      { itemTypeId: "hel-kylling", name: "Hel kylling", productCount: 2 },
+      { itemTypeId: "medister", name: "Medister", productCount: 1 },
+      { itemTypeId: "gravad-laks", name: "Gravad laks", productCount: 1 },
+      { itemTypeId: "roeget-laks", name: "Røget laks", productCount: 1 },
+    ]);
+    expect(report.itemTypes.productsWithoutItemTypeCount).toBe(0);
+    expect(report.summary.hasChanges).toBe(true);
+    expect(formatBackfillReportText(report)).toContain("Flæskesteg: 3");
+    const products = await productsByName(app);
+    expect([...products.values()].every((p) => p.itemTypeId === null)).toBe(true);
+  });
+
+  it("the apply sets the Item Types, keeps the Alias Rules', and a second run finds nothing to change", async () => {
+    const { app, db } = await syncedWithoutItemTypes();
+    const coop = (await productsByName(app)).get("Coop ovnklar flæskesteg")!;
+    const clear = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ productId: coop.id, itemTypeId: null }),
+    });
+    expect(clear.status).toBe(201);
+    const service = new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    });
+
+    await service.run({ dryRun: false });
+
+    const products = await productsByName(app);
+    expect(products.get("Flæskesteg Af Dansk Gris")?.itemTypeId).toBe("flaeskesteg");
+    expect(products.get("MADVÆRKET Flæskesteg")?.itemTypeId).toBe("flaeskesteg");
+    expect(products.get("Hel dansk kylling")?.itemTypeId).toBe("hel-kylling");
+    expect(products.get("PÅLÆKKER Pålæg")?.itemTypeId).toBe("medister");
+    expect(products.get("Coop ovnklar flæskesteg")?.itemTypeId).toBeNull();
+
+    const second = await service.run({ dryRun: true });
+    expect(second.summary.itemTypeChangesCount).toBe(0);
+    expect(second.summary.hasChanges).toBe(false);
+    expect(second.itemTypes.productsWithoutItemType).toEqual([
+      { productId: coop.id, name: "Coop ovnklar flæskesteg" },
+    ]);
   });
 });

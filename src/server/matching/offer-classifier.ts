@@ -2606,16 +2606,15 @@ function hasCompoundSplitEquivalence(
 }
 
 /**
- * The Item Type of a Product named `productName` that an Offer is classified
- * to (ADR-0011): none for a Multi-item Offer or a non-food Product.
+ * The Item Type the keywords give a Product (ADR-0011): none for a non-food
+ * Product or the Product of a Multi-item Offer.
  */
-export function offerProductItemType(
+export function productItemType(
   productName: string,
   categoryId: string,
-  title: string,
-  description: string | null,
+  fromMultiItemOffer: boolean,
 ): string | null {
-  if (isNonFoodCategory(categoryId) || isMultiItemOffer(title, description)) {
+  if (isNonFoodCategory(categoryId) || fromMultiItemOffer) {
     return null;
   }
   return classifyItemType(productName);
@@ -2626,11 +2625,10 @@ export class DeterministicOfferClassifier implements OfferClassifier {
     const result = this.classifyProduct(input);
     return {
       ...result,
-      itemTypeId: offerProductItemType(
+      itemTypeId: productItemType(
         result.productName,
         result.categoryId,
-        input.title,
-        input.description,
+        isMultiItemOffer(input.title, input.description),
       ),
     };
   }
