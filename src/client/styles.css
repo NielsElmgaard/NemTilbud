@@ -1216,7 +1216,8 @@ main {
   background: #e7ebf2;
 }
 
-.alternatives-list {
+.alternatives-list,
+.item-type-comparison-list {
   list-style: none;
   padding: 0;
   margin: 8px 0 0;
@@ -1225,7 +1226,8 @@ main {
   gap: 8px;
 }
 
-.alternative-item {
+.alternative-item,
+.item-type-comparison-item {
   display: flex;
   align-items: stretch;
   justify-content: space-between;
@@ -1328,7 +1330,8 @@ main {
   overflow-wrap: anywhere;
 }
 
-.offer-product-history-toggle {
+.offer-product-history-toggle,
+.offer-product-comparison-toggle {
   appearance: none;
   min-height: 44px;
   padding: 0 4px;
@@ -1341,7 +1344,8 @@ main {
   cursor: pointer;
 }
 
-.offer-product-history-toggle:focus-visible {
+.offer-product-history-toggle:focus-visible,
+.offer-product-comparison-toggle:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -1350,14 +1354,28 @@ main {
   width: 100%;
 }
 
+/* Other current Offers of the same Item Type (ADR-0011) */
+.offer-product-comparison {
+  width: 100%;
+}
+
+.item-type-comparison-note,
+.item-type-comparison-empty {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 /* A Product's view: the Alternative Offers it shares its price with */
-.alternative-shared-offer {
+.alternative-shared-offer,
+.item-type-comparison-offer {
   flex: 1 1 auto;
   min-width: 0;
   padding: 9px 10px;
 }
 
-.alternative-shared-title {
+.alternative-shared-title,
+.item-type-comparison-title {
   margin: 0 0 4px;
   font-weight: 600;
   overflow-wrap: anywhere;

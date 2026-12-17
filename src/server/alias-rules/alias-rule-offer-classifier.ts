@@ -8,6 +8,7 @@ import type {
 import {
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
+  productItemType,
 } from "../matching/offer-classifier.js";
 import {
   offerAliasTitleKey,
@@ -61,6 +62,44 @@ function resolveCategoryAliasRule(
   }
 
   return fallbackCategoryId;
+}
+
+/**
+ * The `item_type_assignment` Alias Rule on a Product key, if any: its Item
+ * Type, or none, wins over the Item Type keywords (ADR-0011).
+ */
+export function findItemTypeAliasRule(
+  rules: readonly PersistedAliasRuleRecord[],
+  productNormalizedKey: string,
+): PersistedAliasRuleRecord | undefined {
+  return rules.find(
+    (r) =>
+      r.ruleType === "item_type_assignment" &&
+      r.matchScope === "item_type_product_key" &&
+      r.matchKey === productNormalizedKey,
+  );
+}
+
+/**
+ * The Item Type a Product gets (ADR-0011): its `item_type_assignment` Alias
+ * Rule's, which wins over the keywords even for a non-food Product, else the
+ * keywords' (none for non-food or the Product of a Multi-item Offer). Sync
+ * and backfill both decide here, so they agree.
+ */
+export function resolveProductItemType(params: {
+  itemTypeRule: PersistedAliasRuleRecord | undefined;
+  productName: string;
+  categoryId: string;
+  fromMultiItemOffer: boolean;
+}): string | null {
+  if (params.itemTypeRule) {
+    return params.itemTypeRule.targetItemTypeId;
+  }
+  return productItemType(
+    params.productName,
+    params.categoryId,
+    params.fromMultiItemOffer,
+  );
 }
 
 /**
@@ -170,6 +209,17 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     if (rules.length === 0) {
       return this.baseClassifier.classify(input);
     }
+    const result = this.classifyWithRules(input, rules);
+    const itemTypeRule = findItemTypeAliasRule(rules, result.normalizedKey);
+    return itemTypeRule
+      ? { ...result, itemTypeId: itemTypeRule.targetItemTypeId }
+      : result;
+  }
+
+  private classifyWithRules(
+    input: OfferClassificationInput,
+    rules: readonly PersistedAliasRuleRecord[],
+  ): OfferClassificationResult {
 
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
     const normalizedTitle = offerAliasTitleKey(input.title, input.description);

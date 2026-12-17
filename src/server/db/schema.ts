@@ -28,6 +28,17 @@ export const categories = sqliteTable("categories", {
   createdAt: text("created_at").notNull(),
 });
 
+/** Item Types (ADR-0011): a grouping above Product; each belongs to one Category. */
+export const itemTypes = sqliteTable("item_types", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  categoryId: text("category_id")
+    .notNull()
+    .references(() => categories.id),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+});
+
 export const products = sqliteTable("products", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -36,6 +47,7 @@ export const products = sqliteTable("products", {
   categoryId: text("category_id")
     .notNull()
     .references(() => categories.id),
+  itemTypeId: text("item_type_id").references(() => itemTypes.id),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -203,6 +215,9 @@ export const aliasRules = sqliteTable(
     targetCategoryId: text("target_category_id").references(
       () => categories.id,
     ),
+    targetItemTypeId: text("target_item_type_id").references(
+      () => itemTypes.id,
+    ),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -237,6 +252,7 @@ export const watches = sqliteTable("watches", {
     onDelete: "set null",
   }),
   targetCategoryId: text("target_category_id").references(() => categories.id),
+  targetItemTypeId: text("target_item_type_id").references(() => itemTypes.id),
   targetQuery: text("target_query"),
   conditionType: text("condition_type").notNull(),
   thresholdValue: real("threshold_value"),

@@ -13,6 +13,7 @@ import type {
   AppSettingsDto,
   CategoryDto,
   ChainDto,
+  ItemTypeDto,
   CreateWatchRequest,
   MarkAllWatchMatchesSeenResponse,
   OfferDto,
@@ -196,8 +197,24 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const itemTypesFixture: ItemTypeDto[] = [
+  {
+    id: "flaeskesteg",
+    name: "Flæskesteg",
+    categoryId: "koed-og-fjerkrae",
+    sortOrder: 1,
+  },
+  {
+    id: "appelsiner",
+    name: "Appelsiner",
+    categoryId: "frugt-og-groent",
+    sortOrder: 14,
+  },
+];
+
 function createStatefulWatchesFetch(
   extraProducts: Array<{ productId: string; productName: string }> = [],
+  mapInitialMatches: (matches: WatchMatchDto[]) => WatchMatchDto[] = (m) => m,
 ) {
   let nextWatchId = 3;
   let nextShoppingEntryId = 1;
@@ -211,6 +228,8 @@ function createStatefulWatchesFetch(
       targetProductName: "Lurpak Smør",
       targetCategoryId: null,
       targetCategoryName: null,
+      targetItemTypeId: null,
+      targetItemTypeName: null,
       targetQuery: null,
       conditionType: "max_unit_price",
       thresholdValue: 55,
@@ -228,6 +247,8 @@ function createStatefulWatchesFetch(
       targetProductName: null,
       targetCategoryId: "skrabeaeg-og-aeg",
       targetCategoryName: "Skrabeæg & æg",
+      targetItemTypeId: null,
+      targetItemTypeName: null,
       targetQuery: null,
       conditionType: "any",
       thresholdValue: null,
@@ -245,6 +266,7 @@ function createStatefulWatchesFetch(
       watchId: 1,
       watchName: "Billig Lurpak",
       watchTargetType: "product",
+      watchItemTypeName: null,
       watchConditionType: "max_unit_price",
       watchThresholdValue: 55,
       watchThresholdUnit: "kg",
@@ -285,6 +307,7 @@ function createStatefulWatchesFetch(
       watchId: 2,
       watchName: "Alle skrabeæg",
       watchTargetType: "category",
+      watchItemTypeName: null,
       watchConditionType: "any",
       watchThresholdValue: null,
       watchThresholdUnit: null,
@@ -321,6 +344,8 @@ function createStatefulWatchesFetch(
       matchedAt: "2026-11-30T09:55:00.000Z",
     },
   ];
+
+  watchMatches = mapInitialMatches(watchMatches);
 
   const shoppingEntries: ShoppingListEntryDto[] = [];
 
@@ -363,6 +388,9 @@ function createStatefulWatchesFetch(
       if (url.pathname === "/api/categories") {
         return jsonResponse({ categories: categoriesFixture });
       }
+      if (url.pathname === "/api/item-types") {
+        return jsonResponse({ itemTypes: itemTypesFixture });
+      }
       if (url.pathname === "/api/settings") {
         return jsonResponse(settingsFixture);
       }
@@ -396,6 +424,9 @@ function createStatefulWatchesFetch(
         const cat = categoriesFixture.find(
           (c) => c.id === body.targetCategoryId,
         );
+        const itemType = itemTypesFixture.find(
+          (t) => t.id === body.targetItemTypeId,
+        );
         const prod =
           groupsFixture.find((g) => g.productId === body.targetProductId) ??
           extraProducts.find((p) => p.productId === body.targetProductId);
@@ -403,6 +434,7 @@ function createStatefulWatchesFetch(
           body.name?.trim() ||
           prod?.productName ||
           cat?.name ||
+          itemType?.name ||
           body.targetQuery?.trim() ||
           "Overvågning";
         const created: WatchDto = {
@@ -413,6 +445,8 @@ function createStatefulWatchesFetch(
           targetProductName: prod?.productName ?? null,
           targetCategoryId: body.targetCategoryId ?? null,
           targetCategoryName: cat?.name ?? null,
+          targetItemTypeId: body.targetItemTypeId ?? null,
+          targetItemTypeName: itemType?.name ?? null,
           targetQuery: body.targetQuery?.trim() ?? null,
           conditionType: body.conditionType,
           thresholdValue: body.thresholdValue ?? null,
@@ -1070,6 +1104,81 @@ describe("NemTilbud Ticket #8 Watches & Watch Matches ('Nye fund') Danish UI sea
     });
     expect(
       await screen.findByText("Kategori: Kaffe & te"),
+    ).toBeInTheDocument();
+  });
+
+  it("creates a Watch on an Item Type picked in the form (#127)", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = createStatefulWatchesFetch();
+
+    render(<App fetchImpl={fetchImpl} />);
+
+    const mainNav = await screen.findByRole("tablist", {
+      name: /hovednavigation/i,
+    });
+    await user.click(await within(mainNav).findByRole("tab", { name: /nye fund/i }));
+    const subTablist = await screen.findByRole("tablist", {
+      name: /nye fund og overvågninger/i,
+    });
+    await user.click(
+      within(subTablist).getByRole("tab", { name: /overvågninger/i }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /\+ ny overvågning/i }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: /ny overvågning/i,
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText(/overvågningstype/i),
+      "item_type",
+    );
+    await user.selectOptions(
+      await within(dialog).findByLabelText(/^vareart$/i),
+      "appelsiner",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: /opret overvågning/i }),
+    );
+
+    expect(await screen.findByText("Vareart: Appelsiner")).toBeInTheDocument();
+    const post = vi
+      .mocked(fetchImpl)
+      .mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/api/watches") && init?.method === "POST",
+      );
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      targetType: "item_type",
+      targetItemTypeId: "appelsiner",
+    });
+  });
+
+  it("names the Item Type on a Watch Match of an Item Type Watch (#127)", async () => {
+    const user = userEvent.setup();
+    const { fetchImpl } = createStatefulWatchesFetch([], (matches) =>
+      matches.map((m) =>
+        m.id === 102
+          ? {
+              ...m,
+              watchName: "Billige æg",
+              watchTargetType: "item_type",
+              watchItemTypeName: "Skrabeæg",
+            }
+          : m,
+      ),
+    );
+
+    render(<App fetchImpl={fetchImpl} />);
+
+    const mainNav = await screen.findByRole("tablist", {
+      name: /hovednavigation/i,
+    });
+    await user.click(await within(mainNav).findByRole("tab", { name: /nye fund/i }));
+
+    expect(
+      await screen.findByText("Billige æg · Vareart: Skrabeæg · Alle tilbud"),
     ).toBeInTheDocument();
   });
 });

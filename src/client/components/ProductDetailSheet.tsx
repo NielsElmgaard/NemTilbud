@@ -18,6 +18,11 @@ import {
   getOfferProductShoppingListQuantity,
 } from "../format.js";
 import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
+import {
+  ItemTypeComparisonList,
+  itemTypeComparisonCount,
+  useItemTypeComparison,
+} from "./ItemTypeComparisonList.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
 import { OfferAddButton } from "./OfferAddButton.js";
 import {
@@ -46,6 +51,11 @@ export interface ProductDetailSheetProps {
    * listed under their full title so it is clear the price is shared.
    */
   sharedAlternativeOffers?: readonly OfferDto[];
+  /**
+   * The current Offers, from which the view compares the Offer with others
+   * of the same Item Type (ADR-0011).
+   */
+  currentOffers?: readonly OfferDto[];
   addingOfferId?: string | null;
   /** Adds an Offer, for one of its Products when `productId` is given. */
   onAddOfferToShoppingList?: (
@@ -238,6 +248,7 @@ function OfferProductSection({
   offer,
   product,
   fetcher,
+  currentOffers,
   quantity,
   isAdding,
   onAdd,
@@ -245,14 +256,22 @@ function OfferProductSection({
   offer: OfferDto;
   product: OfferProductDto;
   fetcher: typeof fetch;
+  currentOffers: readonly OfferDto[];
   quantity: number;
   isAdding: boolean;
   onAdd?: (offer: OfferDto, productId: string) => void | Promise<void>;
 }) {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isComparisonOpen, setIsComparisonOpen] = useState(false);
   const safeId = `${offer.id}-${product.id}`.replace(/[^a-zA-Z0-9_-]/g, "_");
   const headingId = `offer-product-heading-${safeId}`;
   const historyId = `offer-product-history-${safeId}`;
+  const comparisonId = `offer-product-comparison-${safeId}`;
+  const itemTypeComparison = useItemTypeComparison(
+    currentOffers,
+    product,
+    offer,
+  );
 
   return (
     <section className="offer-product-section" aria-labelledby={headingId}>
@@ -287,6 +306,30 @@ function OfferProductSection({
           productId={product.id}
           fetcher={fetcher}
         />
+      ) : null}
+      {itemTypeComparison ? (
+        <>
+          <button
+            type="button"
+            className="offer-product-comparison-toggle"
+            aria-expanded={isComparisonOpen}
+            aria-controls={comparisonId}
+            onClick={() => setIsComparisonOpen((open) => !open)}
+          >
+            {isComparisonOpen
+              ? `Skjul ${itemTypeComparison.itemTypeName.toLowerCase()}`
+              : `Sammenlign ${itemTypeComparison.itemTypeName.toLowerCase()} (${itemTypeComparisonCount(itemTypeComparison.comparison)})`}
+          </button>
+          {isComparisonOpen ? (
+            <div id={comparisonId} className="offer-product-comparison">
+              <ItemTypeComparisonList
+                itemTypeName={itemTypeComparison.itemTypeName}
+                unit={offer.standardUnit}
+                comparison={itemTypeComparison.comparison}
+              />
+            </div>
+          ) : null}
+        </>
       ) : null}
     </section>
   );
@@ -385,6 +428,7 @@ export function ProductDetailSheet({
   shoppingListQuantitiesByOfferId,
   shoppingListQuantitiesByOfferProduct,
   sharedAlternativeOffers = EMPTY_OFFERS,
+  currentOffers = EMPTY_OFFERS,
   addingOfferId = null,
   onAddOfferToShoppingList,
   categories,
@@ -459,6 +503,13 @@ export function ProductDetailSheet({
   // An Alternative Offer gets one section per Product it links to (ADR-0010).
   const offerProducts =
     focusedOffer.products.length > 1 ? focusedOffer.products : [];
+  // A single-Product Offer is compared under its Product's Item Type.
+  const itemTypeComparison = useItemTypeComparison(
+    currentOffers,
+    focusedOffer.products.length === 1 ? focusedOffer.products[0] : undefined,
+    focusedOffer,
+  );
+  const itemTypeHeadingId = `item-type-comparison-${safeIdSuffix}`;
 
   const handleOpenCorrection = useCallback(() => {
     onOpenCorrectionControls?.();
@@ -692,6 +743,7 @@ export function ProductDetailSheet({
                   offer={focusedOffer}
                   product={product}
                   fetcher={resolvedFetcher}
+                  currentOffers={currentOffers}
                   quantity={getOfferProductShoppingListQuantity(
                     focusedOffer,
                     product.id,
@@ -801,6 +853,23 @@ export function ProductDetailSheet({
                   );
                 })}
               </ul>
+            </section>
+          ) : null}
+
+          {itemTypeComparison ? (
+            <section
+              className="detail-sheet-item-type-comparison"
+              aria-labelledby={itemTypeHeadingId}
+            >
+              <h3 id={itemTypeHeadingId} className="detail-sheet-section-title">
+                {itemTypeComparison.itemTypeName} på tilbud (
+                {itemTypeComparisonCount(itemTypeComparison.comparison)})
+              </h3>
+              <ItemTypeComparisonList
+                itemTypeName={itemTypeComparison.itemTypeName}
+                unit={focusedOffer.standardUnit}
+                comparison={itemTypeComparison.comparison}
+              />
             </section>
           ) : null}
 

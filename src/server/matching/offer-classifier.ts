@@ -1,3 +1,5 @@
+import { classifyItemType } from "./item-types.js";
+
 export interface ExistingProductCandidate {
   id: string;
   name: string;
@@ -27,6 +29,11 @@ export interface OfferClassificationResult {
   brand: string | null;
   categoryId: string;
   matchedExistingProduct: boolean;
+  /**
+   * The Product's Item Type (ADR-0011), or null when it fits none. Left out
+   * by a classifier that does not assign Item Types.
+   */
+  itemTypeId?: string | null;
 }
 
 /**
@@ -2040,6 +2047,8 @@ interface AnalyzedScoringText {
   mainWords: string[];
   postWords: string[];
   headWord: string | null;
+  /** The joined hyphenated compound that ends in the head word, if any. */
+  headCompound: string | null;
 }
 
 function analyzeScoringText(lowerText: string): AnalyzedScoringText {
@@ -2050,6 +2059,8 @@ function analyzeScoringText(lowerText: string): AnalyzedScoringText {
   const postClauseTokens = prepIndex >= 0 ? clauseTokens.slice(prepIndex + 1) : [];
   const mainWords = mainClauseTokens.flatMap(extractWordTokens);
   const postWords = postClauseTokens.flatMap(extractWordTokens);
+  const mainCompounds = mainClauseTokens.flatMap(joinHyphenatedCompound);
+  const postCompounds = postClauseTokens.flatMap(joinHyphenatedCompound);
 
   let mainClauseText = lowerText;
   if (prepIndex >= 0) {
@@ -2078,13 +2089,32 @@ function analyzeScoringText(lowerText: string): AnalyzedScoringText {
     }
   }
 
+  const headToken = [...mainClauseTokens]
+    .reverse()
+    .find((tok) => headWord !== null && tok.split("-").at(-1) === headWord);
+  const headCompound = headToken ? joinHyphenatedCompound(headToken)[0] ?? null : null;
+
   return {
     lowerText,
     mainClauseText,
-    mainWords,
-    postWords,
+    mainWords: [...mainWords, ...mainCompounds],
+    postWords: [...postWords, ...postCompounds],
     headWord,
+    headCompound,
   };
+}
+
+/**
+ * A hyphenated compound ("kyllinge-brystfilet") written as one word
+ * ("kyllingebrystfilet"), so it can hit the compound's keyword. Only letter
+ * parts are joined, so ranges like "4-7" stay apart.
+ */
+function joinHyphenatedCompound(clauseToken: string): string[] {
+  const parts = clauseToken.split("-");
+  if (parts.length < 2 || !parts.every((part) => /^[a-zæøåéöäß]+$/.test(part))) {
+    return [];
+  }
+  return [parts.join("")];
 }
 
 const NON_OST_SUFFIXES = [
@@ -2164,7 +2194,7 @@ function scoreCategoryRule(
       word,
       rule,
       true,
-      word === analyzed.headWord,
+      word === analyzed.headWord || word === analyzed.headCompound,
     );
     if (wordScore > 0) {
       matchedWords.add(word);
@@ -2598,8 +2628,37 @@ function hasCompoundSplitEquivalence(
   );
 }
 
+/**
+ * The Item Type the keywords give a Product (ADR-0011): none for a non-food
+ * Product or the Product of a Multi-item Offer.
+ */
+export function productItemType(
+  productName: string,
+  categoryId: string,
+  fromMultiItemOffer: boolean,
+): string | null {
+  if (isNonFoodCategory(categoryId) || fromMultiItemOffer) {
+    return null;
+  }
+  return classifyItemType(productName, categoryId);
+}
+
 export class DeterministicOfferClassifier implements OfferClassifier {
   classify(input: OfferClassificationInput): OfferClassificationResult {
+    const result = this.classifyProduct(input);
+    return {
+      ...result,
+      itemTypeId: productItemType(
+        result.productName,
+        result.categoryId,
+        isMultiItemOffer(input.title, input.description),
+      ),
+    };
+  }
+
+  private classifyProduct(
+    input: OfferClassificationInput,
+  ): OfferClassificationResult {
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
     const categoryId = classifyCategory(
       input.title,

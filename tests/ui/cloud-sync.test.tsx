@@ -128,6 +128,7 @@ const lurpakMatch: WatchMatchDto = {
   watchId: 1,
   watchName: "Lurpak under 15 kr",
   watchTargetType: "brand",
+  watchItemTypeName: null,
   watchConditionType: "max_total_price",
   watchThresholdValue: 15,
   watchThresholdUnit: null,

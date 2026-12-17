@@ -38,6 +38,7 @@ _Avoid_: SKU, article, vare
 
 **Item Type**:
 A generic kind of grocery item (e.g. Flæskesteg, Hel kylling, Appelsiner) grouping **Products** across **Brands**, chain private labels and items without a **Brand**, so that like items can be compared across **Chains**; it sits between **Product** and **Category**. A **Product** belongs to at most one **Item Type**; one that fits none, such as a broad range or a non-food item, has none.
+Each **Item Type** belongs to one **Category** (Category › Item Type › Product), and keywords give a **Product** an Item Type only in that Category; "Rødkål" is fresh red cabbage in Frugt & grønt, "Rødkål på glas" sits in Kolonial & konserves.
 _Avoid_: Commodity, product group, varetype
 
 **Wrong Merge**:

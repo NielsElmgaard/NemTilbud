@@ -11,8 +11,10 @@ import type {
 } from "../../shared/types.js";
 import {
   AliasRuleOfferClassifier,
+  findItemTypeAliasRule,
   hasCategoryReassignmentRule,
   offerProductTitles,
+  resolveProductItemType,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
@@ -36,6 +38,7 @@ import {
 } from "../matching/non-food-resolution.js";
 import {
   DeterministicOfferClassifier,
+  isMultiItemOffer,
   isNonFoodCategory,
   shouldRepairNonFoodCategory,
   shouldUpgradeFallbackCategory,
@@ -618,6 +621,7 @@ export class SyncService {
             ({ title, classification: alternativeClassification }) =>
               this.resolveClassifiedProduct({
                 ...params,
+                fromMultiItemOffer: false,
                 classification: alternativeClassification,
                 resolvedCategory: this.resolveCategory({
                   context,
@@ -631,6 +635,10 @@ export class SyncService {
         : [
             this.resolveClassifiedProduct({
               ...params,
+              fromMultiItemOffer: isMultiItemOffer(
+                offer.title,
+                offer.description,
+              ),
               classification,
               resolvedCategory,
             }),
@@ -710,10 +718,13 @@ export class SyncService {
   /**
    * The Product a classification names: an existing one, whose Category is
    * repaired when the Offer's resolved Category calls for it, or a new one,
-   * queued for creation. Returns its id.
+   * queued for creation. Either way its Item Type follows the resolved
+   * Category, unless an Alias Rule sets it (ADR-0011). Returns its id.
    */
   private resolveClassifiedProduct(
     params: ChainProductState & {
+      context: ChainSyncContext;
+      fromMultiItemOffer: boolean;
       listedInNonFoodCircular: boolean;
       classification: OfferClassificationResult;
       resolvedCategory: ResolvedCategory;
@@ -726,6 +737,8 @@ export class SyncService {
       newlyCreatedProducts,
       repairedCategoryByProductId,
       productStatements,
+      context,
+      fromMultiItemOffer,
       listedInNonFoodCircular,
       classification,
       resolvedCategory: {
@@ -734,6 +747,16 @@ export class SyncService {
         hasCategoryOverride,
       },
     } = params;
+    const itemTypeOf = (product: { name: string; normalizedKey: string }) =>
+      resolveProductItemType({
+        itemTypeRule: findItemTypeAliasRule(
+          context.persistedAliasRules,
+          product.normalizedKey,
+        ),
+        productName: product.name,
+        categoryId: resolvedCategoryId,
+        fromMultiItemOffer,
+      });
 
     let resolvedProductId = classification.productId;
     let existingProductToRepair: ExistingProductCandidate | undefined;
@@ -757,6 +780,10 @@ export class SyncService {
               normalizedKey: classification.normalizedKey,
               brand: classification.brand,
               categoryId: resolvedCategoryId,
+              itemTypeId: itemTypeOf({
+                name: classification.productName,
+                normalizedKey: classification.normalizedKey,
+              }),
               createdAt: chainSyncTime,
               updatedAt: chainSyncTime,
             })
@@ -811,6 +838,7 @@ export class SyncService {
           .update(products)
           .set({
             categoryId: resolvedCategoryId,
+            itemTypeId: itemTypeOf(existingProductToRepair),
             updatedAt: chainSyncTime,
           })
           .where(eq(products.id, existingProductToRepair.id)),

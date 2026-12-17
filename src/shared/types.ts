@@ -116,6 +116,18 @@ export interface CategoryDto {
   sortOrder: number;
 }
 
+/** An Item Type (ADR-0011), as a Watch picks it. */
+export interface ItemTypeDto {
+  id: string;
+  name: string;
+  categoryId: string;
+  sortOrder: number;
+}
+
+export interface ItemTypesResponse {
+  itemTypes: ItemTypeDto[];
+}
+
 export interface ProductSummaryDto {
   id: string;
   name: string;
@@ -123,6 +135,9 @@ export interface ProductSummaryDto {
   categoryId: string;
   categoryName: string;
   standardUnit: StandardUnit | null;
+  /** The Product's Item Type (ADR-0011), or null when it has none. */
+  itemTypeId: string | null;
+  itemTypeName: string | null;
 }
 
 export interface ProductsResponse {
@@ -154,6 +169,9 @@ export interface OfferProductDto {
   id: string;
   name: string;
   brand: string | null;
+  /** The Product's Item Type (ADR-0011), or null when it has none. */
+  itemTypeId?: string | null;
+  itemTypeName?: string | null;
   /** The Offer's Price Verdict against this Product's own history. */
   priceVerdict?: PriceVerdictDto | null;
 }
@@ -299,9 +317,19 @@ export interface SyncRunResponse {
 export type AliasRuleType =
   | "product_merge"
   | "offer_product_reassignment"
-  | "category_reassignment";
+  | "category_reassignment"
+  | "item_type_assignment";
 
-export type AliasRuleMatchScope = "product_key" | "title";
+/**
+ * What an Alias Rule's match key holds. `item_type_product_key` is a Product
+ * key, like `product_key`, kept apart so that an Item Type rule and a
+ * Category rule on the same Product coexist under the unique
+ * (match_scope, match_key) index.
+ */
+export type AliasRuleMatchScope =
+  | "product_key"
+  | "title"
+  | "item_type_product_key";
 
 export interface AliasRuleDto {
   id: number;
@@ -314,6 +342,9 @@ export interface AliasRuleDto {
   targetProductName: string | null;
   targetCategoryId: string | null;
   targetCategoryName: string | null;
+  /** An `item_type_assignment` rule's Item Type; null clears it (ADR-0011). */
+  targetItemTypeId?: string | null;
+  targetItemTypeName?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -332,6 +363,12 @@ export interface ReassignAliasRuleRequest {
   productId?: string;
   targetProductId?: string;
   targetCategoryId?: string;
+}
+
+/** Assigns a Product an Item Type, or none with `itemTypeId: null` (ADR-0011). */
+export interface AssignItemTypeRequest {
+  productId: string;
+  itemTypeId: string | null;
 }
 
 export interface AliasRuleMutationResponse {
@@ -436,7 +473,12 @@ export interface ClearShoppingListResponse {
   scope: ClearShoppingListScope;
 }
 
-export type WatchTargetType = "product" | "brand" | "category" | "keyword";
+export type WatchTargetType =
+  | "product"
+  | "brand"
+  | "category"
+  | "item_type"
+  | "keyword";
 
 export type WatchConditionType = "any" | "max_total_price" | "max_unit_price";
 
@@ -448,6 +490,9 @@ export interface WatchDto {
   targetProductName: string | null;
   targetCategoryId: string | null;
   targetCategoryName: string | null;
+  /** An `item_type` Watch's Item Type (ADR-0011); its name is null once it is gone. */
+  targetItemTypeId: string | null;
+  targetItemTypeName: string | null;
   targetQuery: string | null;
   conditionType: WatchConditionType;
   thresholdValue: number | null;
@@ -467,6 +512,7 @@ export interface CreateWatchRequest {
   targetType: WatchTargetType;
   targetProductId?: string | null;
   targetCategoryId?: string | null;
+  targetItemTypeId?: string | null;
   targetQuery?: string | null;
   conditionType: WatchConditionType;
   thresholdValue?: number | null;
@@ -480,6 +526,7 @@ export interface UpdateWatchRequest {
   targetType?: WatchTargetType;
   targetProductId?: string | null;
   targetCategoryId?: string | null;
+  targetItemTypeId?: string | null;
   targetQuery?: string | null;
   conditionType?: WatchConditionType;
   thresholdValue?: number | null;
@@ -524,6 +571,8 @@ export interface WatchMatchDto {
   watchId: number;
   watchName: string;
   watchTargetType: WatchTargetType;
+  /** An `item_type` Watch's Item Type name (ADR-0011), else null. */
+  watchItemTypeName: string | null;
   watchConditionType: WatchConditionType;
   watchThresholdValue: number | null;
   watchThresholdUnit: StandardUnit | null;

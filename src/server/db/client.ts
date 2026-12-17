@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle as drizzleSync } from "drizzle-orm/better-sqlite3";
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
+import { ITEM_TYPES } from "../matching/item-types.js";
 import {
   type AppDatabase,
   type D1DatabaseLike,
@@ -48,12 +49,21 @@ CREATE TABLE IF NOT EXISTS categories (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS item_types (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS products (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   normalized_key TEXT NOT NULL UNIQUE,
   brand TEXT,
   category_id TEXT NOT NULL REFERENCES categories(id),
+  item_type_id TEXT REFERENCES item_types(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -159,6 +169,7 @@ CREATE TABLE IF NOT EXISTS alias_rules (
   source_product_id TEXT,
   target_product_id TEXT REFERENCES products(id) ON DELETE CASCADE,
   target_category_id TEXT REFERENCES categories(id),
+  target_item_type_id TEXT REFERENCES item_types(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -194,6 +205,7 @@ CREATE TABLE IF NOT EXISTS watches (
   target_type TEXT NOT NULL,
   target_product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
   target_category_id TEXT REFERENCES categories(id),
+  target_item_type_id TEXT REFERENCES item_types(id),
   target_query TEXT,
   condition_type TEXT NOT NULL,
   threshold_value REAL,
@@ -260,6 +272,28 @@ const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   {
     name: "trip_plan_max_chains",
     definition: "INTEGER NOT NULL DEFAULT 2",
+  },
+];
+
+const ITEM_TYPES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "category_id", definition: "TEXT REFERENCES categories(id)" },
+];
+
+const PRODUCTS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "item_type_id", definition: "TEXT REFERENCES item_types(id)" },
+];
+
+const ALIAS_RULES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "target_item_type_id",
+    definition: "TEXT REFERENCES item_types(id)",
+  },
+];
+
+const WATCHES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "target_item_type_id",
+    definition: "TEXT REFERENCES item_types(id)",
   },
 ];
 
@@ -374,9 +408,14 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "item_types", ITEM_TYPES_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "products", PRODUCTS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "alias_rules", ALIAS_RULES_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "watches", WATCHES_COLUMN_MIGRATIONS);
   ensureOfferProductsIsOnlyLink(sqlite);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
+    CREATE INDEX IF NOT EXISTS products_item_type_id_idx ON products(item_type_id);
   `);
 
   const syncDb = drizzleSync(sqlite, { schema });
@@ -409,6 +448,27 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
         createdAt: nowIso,
       })
       .onConflictDoNothing()
+      .run();
+  }
+
+  for (const itemType of ITEM_TYPES) {
+    syncDb
+      .insert(schema.itemTypes)
+      .values({
+        id: itemType.id,
+        name: itemType.name,
+        categoryId: itemType.categoryId,
+        sortOrder: itemType.sortOrder,
+        createdAt: nowIso,
+      })
+      .onConflictDoUpdate({
+        target: schema.itemTypes.id,
+        set: {
+          name: itemType.name,
+          categoryId: itemType.categoryId,
+          sortOrder: itemType.sortOrder,
+        },
+      })
       .run();
   }
 

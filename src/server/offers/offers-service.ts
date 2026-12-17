@@ -187,11 +187,15 @@ export class OffersService {
         isNonFood: row.offer.isNonFood,
         isUpcoming: row.offer.validFrom > nowIso,
         isExpired: row.offer.validTo < nowIso,
-        products: linkedProducts.map(({ id, name, brand }) => ({
-          id,
-          name,
-          brand,
-        })),
+        products: linkedProducts.map(
+          ({ id, name, brand, itemTypeId, itemTypeName }) => ({
+            id,
+            name,
+            brand,
+            itemTypeId,
+            itemTypeName,
+          }),
+        ),
         brand: row.offer.brand ?? primaryProduct?.brand ?? null,
         categoryId: resolvedCategoryId,
         categoryName: resolvedCategory?.name ?? null,

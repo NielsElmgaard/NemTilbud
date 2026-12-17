@@ -95,6 +95,9 @@ export interface LinkedProduct {
   name: string;
   brand: string | null;
   categoryId: string;
+  /** The Product's Item Type (ADR-0011), or null when it has none. */
+  itemTypeId: string | null;
+  itemTypeName: string | null;
 }
 
 /**
@@ -116,17 +119,21 @@ export function parseLinkedProductIds(value: string | null): string[] {
 
 /**
  * Like {@link linkedProductIdsColumn}, holding each linked Product's id,
- * name, Brand and Category. Parse it with {@link parseLinkedProducts}.
+ * name, Brand, Category and Item Type. Parse it with {@link parseLinkedProducts}.
  */
 export const linkedProductsColumn = sql<string>`(
   SELECT json_group_array(json_object(
     'id', linked_product.id,
     'name', linked_product.name,
     'brand', linked_product.brand,
-    'categoryId', linked_product.category_id
+    'categoryId', linked_product.category_id,
+    'itemTypeId', linked_product.item_type_id,
+    'itemTypeName', linked_item_type.name
   ))
   FROM offer_products AS linked
   INNER JOIN products AS linked_product ON linked_product.id = linked.product_id
+  LEFT JOIN item_types AS linked_item_type
+    ON linked_item_type.id = linked_product.item_type_id
   WHERE linked.offer_id = ${offers.id}
 )`;
 

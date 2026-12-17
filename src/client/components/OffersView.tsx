@@ -309,6 +309,26 @@ export const OffersView = memo(function OffersView({
 
   const rawGroups = offersQuery.data ?? EMPTY_GROUPS;
 
+  // The detail view compares an Offer with other current Offers of its Item
+  // Type (ADR-0011), so another window loads the current Offers for it.
+  const currentOffersQuery = useOffersQuery(
+    fetcher,
+    {
+      window: "current",
+      chainIds: activeChainIds,
+      includeNonFood,
+    },
+    isBootstrapped && activeWindow !== "current" && detailProductId !== null,
+  );
+  const currentGroups =
+    activeWindow === "current"
+      ? rawGroups
+      : (currentOffersQuery.data ?? EMPTY_GROUPS);
+  const currentOffers = useMemo(
+    () => currentGroups.flatMap((g) => [g.bestOffer, ...g.alternativeOffers]),
+    [currentGroups],
+  );
+
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const deferredCategoryId = useDeferredValue(selectedCategoryId);
   const deferredGoodOffersOnly = useDeferredValue(goodOffersOnly);
@@ -630,6 +650,7 @@ export const OffersView = memo(function OffersView({
             shoppingListQuantitiesByOfferProduct
           }
           sharedAlternativeOffers={sharedAlternativeOffers}
+          currentOffers={currentOffers}
           addingOfferId={addingOfferId}
           onAddOfferToShoppingList={onAddOfferToShoppingList}
           categories={categories}
