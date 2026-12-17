@@ -15,7 +15,10 @@ import type {
   ExternalOffer,
 } from "../../src/server/ingestion/circular-data-source.js";
 import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
-import { oneLinkPerOffer } from "../helpers/offer-product-links.js";
+import {
+  offerColumns,
+  oneLinkPerOffer,
+} from "../helpers/offer-product-links.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
 function createTestDataSource(
@@ -1353,7 +1356,7 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     expect(secondReport.summary.offersUpdatedCount).toBe(0);
   });
 
-  it("links Offers through offer_products alone through sync, Alias Rules over >100 Offers, and backfill on a database built from the D1 migrations, which clear offers.product_id (#109)", async () => {
+  it("links Offers through offer_products alone through sync, Alias Rules over >100 Offers, and backfill on a database built from the D1 migrations, which drop offers.product_id (#109)", async () => {
     const sqlite = new Database(":memory:");
     closables.push(sqlite);
     sqlite.pragma("foreign_keys = ON");
@@ -1361,6 +1364,12 @@ describe("D1 compatibility at HTTP API + SQLite seam", () => {
     await fakeD1.exec!(readAllD1MigrationsSql());
     const d1AppDb = createD1Database(fakeD1);
     const clock = () => new Date("2026-11-30T10:00:00.000Z");
+    expect(offerColumns(sqlite)).not.toContain("product_id");
+    const offerIndexes = (
+      sqlite.prepare("PRAGMA index_list(offers)").all() as Array<{ name: string }>
+    ).map((idx) => idx.name);
+    expect(offerIndexes).not.toContain("offers_product_id_idx");
+    expect(offerIndexes).not.toContain("offers_product_valid_to_idx");
 
 
 
