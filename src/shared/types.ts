@@ -157,6 +157,9 @@ export interface OfferProductDto {
   id: string;
   name: string;
   brand: string | null;
+  /** The Product's Item Type (ADR-0011), or null when it has none. */
+  itemTypeId?: string | null;
+  itemTypeName?: string | null;
   /** The Offer's Price Verdict against this Product's own history. */
   priceVerdict?: PriceVerdictDto | null;
 }
