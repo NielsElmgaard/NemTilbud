@@ -198,8 +198,18 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const itemTypesFixture: ItemTypeDto[] = [
-  { id: "flaeskesteg", name: "Flæskesteg", sortOrder: 1 },
-  { id: "appelsiner", name: "Appelsiner", sortOrder: 14 },
+  {
+    id: "flaeskesteg",
+    name: "Flæskesteg",
+    categoryId: "koed-og-fjerkrae",
+    sortOrder: 1,
+  },
+  {
+    id: "appelsiner",
+    name: "Appelsiner",
+    categoryId: "frugt-og-groent",
+    sortOrder: 14,
+  },
 ];
 
 function createStatefulWatchesFetch(

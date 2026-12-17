@@ -216,7 +216,7 @@ describe("Watch on an Item Type (ADR-0011, #127)", () => {
     // An Item Type taken out of the code list keeps its row, but no Product
     // gets it any more.
     db.sqlite.exec(
-      "INSERT INTO item_types (id, name, sort_order, created_at) VALUES ('udgaaet', 'Udgået', 999, '2026-11-01T00:00:00.000Z')",
+      "INSERT INTO item_types (id, name, category_id, sort_order, created_at) VALUES ('udgaaet', 'Udgået', 'frugt-og-groent', 999, '2026-11-01T00:00:00.000Z')",
     );
     const watch = (await (
       await createWatch(app, {
@@ -243,6 +243,7 @@ describe("Watch on an Item Type (ADR-0011, #127)", () => {
     expect(body.itemTypes[0]).toEqual({
       id: "flaeskesteg",
       name: "Flæskesteg",
+      categoryId: "koed-og-fjerkrae",
       sortOrder: 1,
     });
     expect(body.itemTypes.map((t) => t.name)).toContain("Appelsiner");

@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS categories (
 CREATE TABLE IF NOT EXISTS item_types (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  category_id TEXT NOT NULL REFERENCES categories(id),
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -274,6 +275,10 @@ const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   },
 ];
 
+const ITEM_TYPES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "category_id", definition: "TEXT REFERENCES categories(id)" },
+];
+
 const PRODUCTS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   { name: "item_type_id", definition: "TEXT REFERENCES item_types(id)" },
 ];
@@ -403,6 +408,7 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "offers", OFFERS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "app_settings", APP_SETTINGS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "item_types", ITEM_TYPES_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "products", PRODUCTS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "alias_rules", ALIAS_RULES_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "watches", WATCHES_COLUMN_MIGRATIONS);
@@ -451,10 +457,18 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
       .values({
         id: itemType.id,
         name: itemType.name,
+        categoryId: itemType.categoryId,
         sortOrder: itemType.sortOrder,
         createdAt: nowIso,
       })
-      .onConflictDoNothing()
+      .onConflictDoUpdate({
+        target: schema.itemTypes.id,
+        set: {
+          name: itemType.name,
+          categoryId: itemType.categoryId,
+          sortOrder: itemType.sortOrder,
+        },
+      })
       .run();
   }
 

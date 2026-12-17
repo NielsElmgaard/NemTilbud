@@ -10,6 +10,7 @@ import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 const expectedItemTypes = ITEM_TYPES.map((t) => ({
   id: t.id,
   name: t.name,
+  category_id: t.categoryId,
   sort_order: t.sortOrder,
 }));
 
@@ -27,7 +28,7 @@ describe("Item Type storage (ADR-0011, #125)", () => {
     d1.exec(readAllD1MigrationsSql());
 
     expect(
-      d1.prepare("SELECT id, name, sort_order FROM item_types ORDER BY sort_order").all(),
+      d1.prepare("SELECT id, name, category_id, sort_order FROM item_types ORDER BY sort_order").all(),
     ).toEqual(expectedItemTypes);
     const productColumns = d1.prepare("PRAGMA table_info(products)").all() as Array<{
       name: string;
@@ -46,7 +47,44 @@ describe("Item Type storage (ADR-0011, #125)", () => {
 
     expect(
       local.sqlite
-        .prepare("SELECT id, name, sort_order FROM item_types ORDER BY sort_order")
+        .prepare("SELECT id, name, category_id, sort_order FROM item_types ORDER BY sort_order")
+        .all(),
+    ).toEqual(expectedItemTypes);
+  });
+
+  it("each Item Type's Category is a seeded Category", () => {
+    const d1 = new Database(":memory:");
+    toClose.push(d1);
+    d1.exec(readAllD1MigrationsSql());
+
+    expect(
+      d1
+        .prepare(
+          "SELECT i.id FROM item_types i LEFT JOIN categories c ON c.id = i.category_id WHERE c.id IS NULL",
+        )
+        .all(),
+    ).toEqual([]);
+    expect(
+      d1.prepare("SELECT category_id FROM item_types WHERE id = 'roedkaal-paa-glas'").get(),
+    ).toEqual({ category_id: "kolonial-og-konserves" });
+  });
+
+  it("a local database whose Item Types have no Category gets each one's Category", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nemtilbud-item-types-"));
+    const dbPath = path.join(dir, "branch.sqlite");
+    const branch = new Database(dbPath);
+    branch.exec(readAllD1MigrationsSql((name) => name < "0007"));
+    branch.exec(
+      "CREATE TABLE item_types (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);" +
+        "INSERT INTO item_types VALUES ('roedkaal', 'Rødkål', 27, '2026-12-17T00:00:00.000Z');",
+    );
+    branch.close();
+    const local = createDatabase(dbPath);
+    toClose.push({ close: () => fs.rmSync(dir, { recursive: true, force: true }) }, local);
+
+    expect(
+      local.sqlite
+        .prepare("SELECT id, name, category_id, sort_order FROM item_types ORDER BY sort_order")
         .all(),
     ).toEqual(expectedItemTypes);
   });

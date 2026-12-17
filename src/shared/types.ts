@@ -120,6 +120,7 @@ export interface CategoryDto {
 export interface ItemTypeDto {
   id: string;
   name: string;
+  categoryId: string;
   sortOrder: number;
 }
 

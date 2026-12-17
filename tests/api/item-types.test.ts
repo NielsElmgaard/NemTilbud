@@ -302,8 +302,9 @@ describe("Item Type backfill (ADR-0011, #125)", () => {
 });
 
 describe("Item Type when a Product turns non-food (ADR-0011)", () => {
-  // "Hele kyllinger" has the Item Type Hel kylling but no Category keyword,
-  // so a Non-food Circular listing makes its Offer, and its Product, non-food.
+  // "Hele kyllinger" has no Category keyword, so a Non-food Circular listing
+  // makes its Offer, and its Product, non-food. It falls back to Kolonial &
+  // konserves, where its Hel kylling keyword gives no Item Type.
   function createNonFoodFixture() {
     const listing = { isNonFood: false };
     const db = createDatabase(":memory:");
@@ -331,8 +332,9 @@ describe("Item Type when a Product turns non-food (ADR-0011)", () => {
   }
 
   it("sync clears the Item Type when it moves an existing Product to non-food", async () => {
-    const { app, listing } = createNonFoodFixture();
+    const { app, db, listing } = createNonFoodFixture();
     await sync(app);
+    db.sqlite.exec("UPDATE products SET item_type_id = 'hel-kylling'");
     expect((await product(app)).itemTypeId).toBe("hel-kylling");
 
     listing.isNonFood = true;

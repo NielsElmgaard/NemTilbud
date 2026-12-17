@@ -28,10 +28,13 @@ export const categories = sqliteTable("categories", {
   createdAt: text("created_at").notNull(),
 });
 
-/** Item Types (ADR-0011): a grouping above Product, between Product and Category. */
+/** Item Types (ADR-0011): a grouping above Product; each belongs to one Category. */
 export const itemTypes = sqliteTable("item_types", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  categoryId: text("category_id")
+    .notNull()
+    .references(() => categories.id),
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: text("created_at").notNull(),
 });

@@ -2617,7 +2617,7 @@ export function productItemType(
   if (isNonFoodCategory(categoryId) || fromMultiItemOffer) {
     return null;
   }
-  return classifyItemType(productName);
+  return classifyItemType(productName, categoryId);
 }
 
 export class DeterministicOfferClassifier implements OfferClassifier {

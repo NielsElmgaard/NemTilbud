@@ -266,6 +266,7 @@ export function createApp(options: CreateAppOptions): Hono {
       itemTypes: rows.map((row) => ({
         id: row.id,
         name: row.name,
+        categoryId: row.categoryId,
         sortOrder: row.sortOrder,
       })),
     } satisfies ItemTypesResponse);

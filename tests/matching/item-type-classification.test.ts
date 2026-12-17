@@ -7,6 +7,7 @@ import {
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
   type OfferClassificationInput,
+  productItemType,
 } from "../../src/server/matching/offer-classifier.js";
 
 function input(
@@ -76,7 +77,6 @@ describe("Item Type classification (ADR-0011, #125)", () => {
       "KiMs Franske Kartofler",
       "Peka brunede kartofler",
       "Danske brune kartofler",
-      "Beauvais herregårds rødkål",
       "Løgismose æble & ribsgele",
       "Stryhns røget medister",
       "REMA 1000 Hakket dansk oksekød med grønt",
@@ -192,5 +192,38 @@ describe("Item Type classification (ADR-0011, #125)", () => {
     expect(classifier.classify(input("Flæskesteg Af Dansk Gris")).itemTypeId).toBe(
       "flaeskesteg",
     );
+  });
+
+  describe("each Item Type belongs to one Category", () => {
+    it("gives fresh Rødkål in Frugt & grønt and Rødkål på glas in Kolonial & konserves", () => {
+      expect(productItemType("Rødkål", "frugt-og-groent", false)).toBe("roedkaal");
+      expect(productItemType("Rødkål", "kolonial-og-konserves", false)).toBe(
+        "roedkaal-paa-glas",
+      );
+      expect(
+        productItemType("Beauvais herregårds rødkål", "kolonial-og-konserves", false),
+      ).toBe("roedkaal-paa-glas");
+      expect(
+        productItemType("Herregårdsrødkål", "kolonial-og-konserves", false),
+      ).toBe("roedkaal-paa-glas");
+    });
+
+    it("gives Rødkål på glas to Løgismose rødkål and REMA 1000 Rødkål whatever their Category", () => {
+      expect(productItemType("Løgismose rødkål", "frugt-og-groent", false)).toBe(
+        "roedkaal-paa-glas",
+      );
+      expect(productItemType("REMA 1000 Rødkål", "frugt-og-groent", false)).toBe(
+        "roedkaal-paa-glas",
+      );
+    });
+
+    it("gives no Item Type when the Product's Category is not the Item Type's", () => {
+      expect(
+        productItemType("Flæskesteg Af Dansk Gris", "koed-og-fjerkrae", false),
+      ).toBe("flaeskesteg");
+      expect(
+        productItemType("Flæskesteg Af Dansk Gris", "kolonial-og-konserves", false),
+      ).toBeNull();
+    });
   });
 });

@@ -15,6 +15,7 @@ Items without a **Brand** ("Flæskesteg Af Dansk Gris") were matched to one **Pr
 - A **Watch** can target an Item Type.
 - The **Price Verdict** stays per Product. Falling back to the Item Type's history would change what a verdict means without saying so.
 - Each Product linked to an **Alternative Offer** (ADR-0010) has its own Item Type.
+- Each Item Type belongs to one **Category**, and its keywords give a Product the Item Type only when the Product has that Category, so the same word can name two Item Types (fresh "Rødkål" in Frugt & grønt, "Rødkål på glas" in Kolonial & konserves). A few whole Product names are pinned to an Item Type whatever their Category, and an Alias Rule still wins over both.
 
 ## Considered Options
 
