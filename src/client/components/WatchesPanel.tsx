@@ -3,6 +3,7 @@ import type {
   CategoryDto,
   ChainDto,
   CreateWatchRequest,
+  ItemTypeDto,
   StandardUnit,
   UpdateWatchRequest,
   WatchConditionType,
@@ -23,6 +24,7 @@ export interface WatchesPanelProps {
   watches: WatchDto[];
   chains: ChainDto[];
   categories: CategoryDto[];
+  itemTypes: ItemTypeDto[];
   products: WatchProductOption[];
   isBusy: boolean;
   onCreateWatch: (payload: CreateWatchRequest) => Promise<boolean>;
@@ -39,6 +41,8 @@ function formatTargetSummary(watch: WatchDto): string {
       return `Mærke: ${watch.targetQuery ?? ""}`;
     case "category":
       return `Kategori: ${watch.targetCategoryName ?? watch.targetCategoryId ?? "Ukendt"}`;
+    case "item_type":
+      return `Vareart: ${watch.targetItemTypeName ?? watch.targetItemTypeId ?? "Ukendt"}`;
     case "keyword":
       return `Søgeord: "${watch.targetQuery ?? ""}"`;
   }
@@ -59,6 +63,7 @@ export function WatchesPanel({
   watches,
   chains,
   categories,
+  itemTypes,
   products,
   isBusy,
   onCreateWatch,
@@ -74,6 +79,7 @@ export function WatchesPanel({
   const [targetCategoryId, setTargetCategoryId] = useState<string>(
     categories[0]?.id ?? "",
   );
+  const [targetItemTypeId, setTargetItemTypeId] = useState<string>("");
   const [targetQuery, setTargetQuery] = useState<string>("");
   const [conditionType, setConditionType] = useState<WatchConditionType>("any");
   const [thresholdValue, setThresholdValue] = useState<string>("");
@@ -119,6 +125,7 @@ export function WatchesPanel({
     setTargetType("keyword");
     setTargetProductId(products[0]?.productId ?? "");
     setTargetCategoryId(categories[0]?.id ?? "");
+    setTargetItemTypeId("");
     setTargetQuery("");
     setConditionType("any");
     setThresholdValue("");
@@ -146,6 +153,7 @@ export function WatchesPanel({
     setTargetCategoryId(
       watch.targetCategoryId ?? categories[0]?.id ?? "",
     );
+    setTargetItemTypeId(watch.targetItemTypeId ?? "");
     setTargetQuery(watch.targetQuery ?? "");
     setConditionType(watch.conditionType);
     setThresholdValue(
@@ -183,6 +191,10 @@ export function WatchesPanel({
       targetType === "category"
         ? targetCategoryId || categories[0]?.id || ""
         : null;
+    const resolvedItemTypeId =
+      targetType === "item_type"
+        ? targetItemTypeId || itemTypes[0]?.id || ""
+        : null;
     const resolvedQuery =
       targetType === "brand" || targetType === "keyword"
         ? targetQuery.trim()
@@ -194,6 +206,10 @@ export function WatchesPanel({
     }
     if (targetType === "category" && !resolvedCategoryId) {
       setValidationError("Vælg en kategori at overvåge.");
+      return;
+    }
+    if (targetType === "item_type" && !resolvedItemTypeId) {
+      setValidationError("Vælg en vareart at overvåge.");
       return;
     }
     if (
@@ -230,6 +246,7 @@ export function WatchesPanel({
       targetType,
       targetProductId: resolvedProductId,
       targetCategoryId: resolvedCategoryId,
+      targetItemTypeId: resolvedItemTypeId,
       targetQuery: resolvedQuery,
       conditionType,
       thresholdValue: parsedThreshold,
@@ -254,7 +271,7 @@ export function WatchesPanel({
         <div>
           <h2 className="section-heading">Mine overvågninger</h2>
           <p className="watch-section-subtitle">
-            Overvåg produkter, mærker, kategorier eller søgeord automatisk ved
+            Overvåg produkter, mærker, varearter, kategorier eller søgeord automatisk ved
             hver opdatering af tilbudsaviserne.
           </p>
         </div>
@@ -307,6 +324,7 @@ export function WatchesPanel({
                   <option value="keyword">Søgeord</option>
                   <option value="product">Produkt</option>
                   <option value="brand">Mærke</option>
+                  <option value="item_type">Vareart</option>
                   <option value="category">Kategori</option>
                 </select>
               </label>
@@ -348,6 +366,26 @@ export function WatchesPanel({
                         {category.name}
                       </option>
                     ))}
+                  </select>
+                </label>
+              ) : targetType === "item_type" ? (
+                <label className="watch-field">
+                  <span className="watch-field-label">Vareart</span>
+                  <select
+                    className="filter-select"
+                    value={targetItemTypeId || itemTypes[0]?.id || ""}
+                    onChange={(e) => setTargetItemTypeId(e.target.value)}
+                    disabled={isBusy || itemTypes.length === 0}
+                  >
+                    {itemTypes.length === 0 ? (
+                      <option value="">Ingen varearter indlæst</option>
+                    ) : (
+                      itemTypes.map((itemType) => (
+                        <option key={itemType.id} value={itemType.id}>
+                          {itemType.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </label>
               ) : targetType === "brand" ? (

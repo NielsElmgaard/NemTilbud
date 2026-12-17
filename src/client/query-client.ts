@@ -18,6 +18,7 @@ export const authSessionQueryKey = () => ["auth-session"] as const;
 export const syncStatusQueryKey = () => ["sync-status"] as const;
 export const chainsQueryKey = () => ["chains"] as const;
 export const categoriesQueryKey = () => ["categories"] as const;
+export const itemTypesQueryKey = () => ["item-types"] as const;
 export const settingsQueryKey = () => ["settings"] as const;
 
 export const offersQueryPrefix = () => ["offers"] as const;
