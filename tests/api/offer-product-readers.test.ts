@@ -382,8 +382,12 @@ describe("The API uses an Offer's Product set (#104)", () => {
     const offer = await getOffer(app, "netto-cola-eller-fanta");
 
     expect(offer.products).toEqual([
-      { id: "cola", name: "Cola", brand: "Coca-Cola" },
-      { id: "fanta", name: "Appelsinvand", brand: "Fanta" },
+      expect.objectContaining({ id: "cola", name: "Cola", brand: "Coca-Cola" }),
+      expect.objectContaining({
+        id: "fanta",
+        name: "Appelsinvand",
+        brand: "Fanta",
+      }),
     ]);
     expect(offer).not.toHaveProperty("productId");
     expect(offer).not.toHaveProperty("productName");
@@ -583,5 +587,186 @@ describe("The API uses an Offer's Product set (#104)", () => {
         productName: "Appelsinvand",
       }),
     ]);
+  });
+});
+
+describe("Alternative Offer detail and Shopping List entries (#106)", () => {
+  /** Cola has been 8 kr./l and Fanta 20 kr./l in each of the last 3 months. */
+  const PAST_COLA_AND_FANTA: SeedOffer[] = [1, 2, 3].flatMap((monthsAgo) => [
+    {
+      id: `netto-cola-${monthsAgo}`,
+      chainId: "netto",
+      productIds: ["cola"],
+      unitPrice: 8,
+      ...pastWeek(monthsAgo),
+    },
+    {
+      id: `netto-fanta-${monthsAgo}`,
+      chainId: "netto",
+      productIds: ["fanta"],
+      unitPrice: 20,
+      ...pastWeek(monthsAgo),
+    },
+  ]);
+
+  it("gives each of an Alternative Offer's Products its own Price Verdict", async () => {
+    const { app } = setUp([...PAST_COLA_AND_FANTA, ALTERNATIVE_OFFER]);
+
+    const offer = await getOffer(app, ALTERNATIVE_OFFER.id);
+
+    expect(
+      offer.products.map((p) => [p.id, p.priceVerdict?.status]),
+    ).toEqual([
+      ["cola", "high"],
+      ["fanta", "great"],
+    ]);
+  });
+
+  async function postOfferEntry(
+    app: ReturnType<typeof createApp>,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    return app.request("/api/shopping-list", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "offer", ...body }),
+    });
+  }
+
+  it("links an entry added from one Product's section of an Alternative Offer to that Product", async () => {
+    const { app } = setUp([ALTERNATIVE_OFFER]);
+
+    const res = await postOfferEntry(app, {
+      selectedOfferId: ALTERNATIVE_OFFER.id,
+      productId: "fanta",
+    });
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      selectedOfferId: ALTERNATIVE_OFFER.id,
+      productId: "fanta",
+      productName: "Appelsinvand",
+      brand: "Fanta",
+      categoryId: "drikkevarer",
+    });
+  });
+
+  it("keeps entries for different Products of one Alternative Offer, and the card's, apart", async () => {
+    const { app } = setUp([ALTERNATIVE_OFFER]);
+
+    for (const productId of ["cola", "fanta", undefined, "fanta"]) {
+      await postOfferEntry(app, { selectedOfferId: ALTERNATIVE_OFFER.id, productId });
+    }
+
+    const list = (await (await app.request("/api/shopping-list")).json()) as {
+      entries: ShoppingListEntryDto[];
+    };
+    expect(
+      list.entries.map((e) => [e.productId, e.quantity]),
+    ).toEqual([
+      ["cola", 1],
+      ["fanta", 2],
+      [null, 1],
+    ]);
+  });
+
+  it("refuses a Product the Offer does not link to", async () => {
+    const { app } = setUp([ALTERNATIVE_OFFER]);
+
+    const res = await postOfferEntry(app, {
+      selectedOfferId: ALTERNATIVE_OFFER.id,
+      productId: "pepsi",
+    });
+
+    expect(res.status).toBe(400);
+  });
+
+  async function planFor(
+    app: ReturnType<typeof createApp>,
+    eligibleChainIds: string[],
+  ): Promise<OptimizeTripPlanResponse> {
+    return (await (
+      await app.request("/api/trip-plan/optimize", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          eligibleChainIds,
+          maxChains: 1,
+          priorityMode: "max_coverage_then_lowest_total",
+        }),
+      })
+    ).json()) as OptimizeTripPlanResponse;
+  }
+
+  function assignedOfferIds(plan: OptimizeTripPlanResponse): string[] {
+    return (plan.recommendedPlan?.chainGroups ?? []).flatMap((group) =>
+      group.entries.map((entry) => entry.assignedOffer.offerId),
+    );
+  }
+
+  it("covers a card-added entry at another Chain through its Category", async () => {
+    const { app } = setUp([
+      ALTERNATIVE_OFFER,
+      {
+        id: "rema-dyr-sodavand",
+        chainId: "rema-1000",
+        productIds: [],
+        unitPrice: 14,
+        ...CURRENT_WEEK,
+      },
+      {
+        id: "rema-billig-kaffe",
+        chainId: "rema-1000",
+        productIds: [],
+        unitPrice: 2,
+        categoryId: "kaffe-og-te",
+        ...CURRENT_WEEK,
+      },
+    ]);
+    await postOfferEntry(app, { selectedOfferId: ALTERNATIVE_OFFER.id });
+
+    expect(assignedOfferIds(await planFor(app, ["rema-1000"]))).toEqual([
+      "rema-dyr-sodavand",
+    ]);
+  });
+
+  it("keeps a card-added entry on its own Offer at that Offer's Chain", async () => {
+    const { app } = setUp([
+      ALTERNATIVE_OFFER,
+      {
+        id: "netto-billigt-vand",
+        chainId: "netto",
+        productIds: [],
+        unitPrice: 2,
+        ...CURRENT_WEEK,
+      },
+    ]);
+    await postOfferEntry(app, { selectedOfferId: ALTERNATIVE_OFFER.id });
+
+    expect(assignedOfferIds(await planFor(app, ["netto"]))).toEqual([
+      ALTERNATIVE_OFFER.id,
+    ]);
+  });
+
+  it("does not cover an entry for an unmatched Offer through its Category", async () => {
+    const { app } = setUp([
+      {
+        id: "netto-ukendt-sodavand",
+        chainId: "netto",
+        productIds: [],
+        unitPrice: 10,
+        ...CURRENT_WEEK,
+      },
+      {
+        id: "rema-sodavand",
+        chainId: "rema-1000",
+        productIds: [],
+        unitPrice: 10,
+        ...CURRENT_WEEK,
+      },
+    ]);
+    await postOfferEntry(app, { selectedOfferId: "netto-ukendt-sodavand" });
+
+    expect(assignedOfferIds(await planFor(app, ["rema-1000"]))).toEqual([]);
   });
 });

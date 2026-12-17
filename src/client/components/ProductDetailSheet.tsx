@@ -3,6 +3,7 @@ import { isProductGroupKey } from "../../shared/offer-filtering.js";
 import type {
   CategoryDto,
   OfferDto,
+  OfferProductDto,
   ProductOfferGroupDto,
 } from "../../shared/types.js";
 import {
@@ -13,10 +14,12 @@ import {
   formatUnitPrice,
   formatValidityWindow,
   getChainBadgeStyle,
-  getOfferShoppingListQuantity,
+  getOfferEntryShoppingListQuantity,
+  getOfferProductShoppingListQuantity,
 } from "../format.js";
 import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
+import { OfferAddButton } from "./OfferAddButton.js";
 import {
   OfferCorrectionControls,
   type TargetProductOption,
@@ -27,6 +30,7 @@ import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
 import { SheetModal } from "./SheetModal.js";
 
 const EMPTY_CATEGORIES: readonly CategoryDto[] = [];
+const EMPTY_OFFERS: readonly OfferDto[] = [];
 const EMPTY_TARGET_PRODUCTS: readonly TargetProductOption[] = [];
 const defaultFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, init);
@@ -35,8 +39,19 @@ export interface ProductDetailSheetProps {
   group: ProductOfferGroupDto;
   fetcher?: typeof fetch;
   shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
+  /** Quantities keyed by `offerProductQuantityKey`. */
+  shoppingListQuantitiesByOfferProduct?: ReadonlyMap<string, number>;
+  /**
+   * Alternative Offers that link to this group's Product among others,
+   * listed under their full title so it is clear the price is shared.
+   */
+  sharedAlternativeOffers?: readonly OfferDto[];
   addingOfferId?: string | null;
-  onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
+  /** Adds an Offer, for one of its Products when `productId` is given. */
+  onAddOfferToShoppingList?: (
+    offer: OfferDto,
+    productId?: string,
+  ) => void | Promise<void>;
   categories?: readonly CategoryDto[];
   availableTargetProducts?: readonly TargetProductOption[];
   isCorrectionSubmitting?: boolean;
@@ -71,8 +86,10 @@ function ProductHistoryPanel({
   productId: string;
   fetcher: typeof fetch;
   id?: string;
+  /** The tab that controls the panel; without one it is not a tab panel. */
   labelledBy?: string;
 }) {
+  const role = labelledBy ? "tabpanel" : undefined;
   const historyQuery = useProductHistoryQuery(fetcher, productId, true);
   const history = historyQuery.data ?? null;
   const isLoading = historyQuery.isPending;
@@ -109,7 +126,7 @@ function ProductHistoryPanel({
     return (
       <div
         id={id}
-        role="tabpanel"
+        role={role}
         aria-labelledby={labelledBy}
         className="history-loading"
       >
@@ -122,7 +139,7 @@ function ProductHistoryPanel({
     return (
       <div
         id={id}
-        role="tabpanel"
+        role={role}
         aria-labelledby={labelledBy}
         className="detail-sheet-history"
       >
@@ -140,7 +157,7 @@ function ProductHistoryPanel({
   return (
     <div
       id={id}
-      role="tabpanel"
+      role={role}
       aria-labelledby={labelledBy}
       className="detail-sheet-history"
     >
@@ -212,10 +229,162 @@ function ProductHistoryPanel({
   );
 }
 
+/**
+ * One Product of an Alternative Offer (ADR-0010): its name, the Offer's Price
+ * Verdict against this Product's history, its price history on demand, and a
+ * Shopping List action that links the entry to this Product.
+ */
+function OfferProductSection({
+  offer,
+  product,
+  fetcher,
+  quantity,
+  isAdding,
+  onAdd,
+}: {
+  offer: OfferDto;
+  product: OfferProductDto;
+  fetcher: typeof fetch;
+  quantity: number;
+  isAdding: boolean;
+  onAdd?: (offer: OfferDto, productId: string) => void | Promise<void>;
+}) {
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const safeId = `${offer.id}-${product.id}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const headingId = `offer-product-heading-${safeId}`;
+  const historyId = `offer-product-history-${safeId}`;
+
+  return (
+    <section className="offer-product-section" aria-labelledby={headingId}>
+      <div className="offer-product-top">
+        <h4 id={headingId} className="offer-product-name">
+          {product.name}
+        </h4>
+        {onAdd ? (
+          <OfferAddButton
+            itemName={product.name}
+            quantity={quantity}
+            disabled={isAdding}
+            onClick={() => void onAdd(offer, product.id)}
+          />
+        ) : null}
+      </div>
+      {product.priceVerdict ? (
+        <PriceVerdictBadge verdict={product.priceVerdict} compact />
+      ) : null}
+      <button
+        type="button"
+        className="offer-product-history-toggle"
+        aria-expanded={isHistoryOpen}
+        aria-controls={historyId}
+        onClick={() => setIsHistoryOpen((open) => !open)}
+      >
+        {isHistoryOpen ? "Skjul prishistorik" : "Vis prishistorik"}
+      </button>
+      {isHistoryOpen ? (
+        <ProductHistoryPanel
+          id={historyId}
+          productId={product.id}
+          fetcher={fetcher}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * The Alternative Offers a Product shares its price with, each under its full
+ * Circular title (ADR-0010).
+ */
+function SharedAlternativeOffersSection({
+  productId,
+  productName,
+  offers,
+  quantitiesByOfferProduct,
+  addingOfferId,
+  onAdd,
+}: {
+  productId: string;
+  productName: string;
+  offers: readonly OfferDto[];
+  quantitiesByOfferProduct?: ReadonlyMap<string, number>;
+  addingOfferId: string | null;
+  onAdd?: (offer: OfferDto, productId: string) => void | Promise<void>;
+}) {
+  const headingId = `shared-alternative-offers-${productId.replace(
+    /[^a-zA-Z0-9_-]/g,
+    "_",
+  )}`;
+  return (
+    <section className="detail-sheet-alternatives" aria-labelledby={headingId}>
+      <h3 id={headingId} className="detail-sheet-section-title">
+        Også på tilbud som alternativ ({offers.length})
+      </h3>
+      <ul className="alternatives-list">
+        {offers.map((offer) => {
+          const unitPrice = formatUnitPrice(
+            offer.unitPriceMin,
+            offer.unitPriceMax,
+            offer.standardUnit,
+          );
+          const quantity = getOfferProductShoppingListQuantity(
+            offer,
+            productId,
+            quantitiesByOfferProduct,
+          );
+          return (
+            <li key={offer.id} className="alternative-item">
+              <div className="alternative-shared-offer">
+                <p className="alternative-shared-title">{offer.title}</p>
+                <div className="alternative-top">
+                  <span
+                    className="chain-badge chain-badge-sm"
+                    style={getChainBadgeStyle(offer.chainColor)}
+                  >
+                    {offer.chainName}
+                  </span>
+                  <span className="alternative-price">
+                    {formatDanishPrice(offer.totalPrice)}
+                  </span>
+                </div>
+                <div className="alternative-details">
+                  {unitPrice ? (
+                    <span className="alternative-unit-price">{unitPrice}</span>
+                  ) : null}
+                  {offer.packSizeDisplay ? (
+                    <span className="alternative-pack">
+                      {offer.packSizeDisplay}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="alternative-validity">
+                  {formatValidityWindow(offer.validFrom, offer.validTo)}
+                </div>
+              </div>
+              {onAdd ? (
+                <div className="alternative-row-actions">
+                  <OfferAddButton
+                    itemName={`${productName} fra ${offer.title}`}
+                    quantity={quantity}
+                    disabled={addingOfferId === offer.id}
+                    onClick={() => void onAdd(offer, productId)}
+                  />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function ProductDetailSheet({
   group,
   fetcher,
   shoppingListQuantitiesByOfferId,
+  shoppingListQuantitiesByOfferProduct,
+  sharedAlternativeOffers = EMPTY_OFFERS,
   addingOfferId = null,
   onAddOfferToShoppingList,
   categories,
@@ -281,11 +450,15 @@ export function ProductDetailSheet({
     focusedOffer.title.trim().toLowerCase() !==
     group.productName.trim().toLowerCase();
 
-  const focusedOfferQty = getOfferShoppingListQuantity(
+  const focusedOfferQty = getOfferEntryShoppingListQuantity(
     focusedOffer,
     shoppingListQuantitiesByOfferId,
+    shoppingListQuantitiesByOfferProduct,
   );
   const isAddingFocusedOffer = addingOfferId === focusedOffer.id;
+  // An Alternative Offer gets one section per Product it links to (ADR-0010).
+  const offerProducts =
+    focusedOffer.products.length > 1 ? focusedOffer.products : [];
 
   const handleOpenCorrection = useCallback(() => {
     onOpenCorrectionControls?.();
@@ -508,6 +681,29 @@ export function ProductDetailSheet({
             </div>
           </section>
 
+          {offerProducts.length > 0 ? (
+            <section className="detail-sheet-offer-products">
+              <h3 className="detail-sheet-section-title">
+                Gælder for ({offerProducts.length})
+              </h3>
+              {offerProducts.map((product) => (
+                <OfferProductSection
+                  key={`${focusedOffer.id}:${product.id}`}
+                  offer={focusedOffer}
+                  product={product}
+                  fetcher={resolvedFetcher}
+                  quantity={getOfferProductShoppingListQuantity(
+                    focusedOffer,
+                    product.id,
+                    shoppingListQuantitiesByOfferProduct,
+                  )}
+                  isAdding={isAddingFocusedOffer}
+                  onAdd={onAddOfferToShoppingList}
+                />
+              ))}
+            </section>
+          ) : null}
+
           {nextWeekWarning ? (
             <NextWeekWarningBadge warning={nextWeekWarning} defaultExpanded />
           ) : null}
@@ -524,9 +720,10 @@ export function ProductDetailSheet({
                     offer.unitPriceMax,
                     offer.standardUnit,
                   );
-                  const existingQty = getOfferShoppingListQuantity(
+                  const existingQty = getOfferEntryShoppingListQuantity(
                     offer,
                     shoppingListQuantitiesByOfferId,
+                    shoppingListQuantitiesByOfferProduct,
                   );
                   const isAdding = addingOfferId === offer.id;
                   const isFocused = offer.id === focusedOffer.id;
@@ -605,6 +802,17 @@ export function ProductDetailSheet({
                 })}
               </ul>
             </section>
+          ) : null}
+
+          {hasCanonicalProduct && sharedAlternativeOffers.length > 0 ? (
+            <SharedAlternativeOffersSection
+              productId={group.productId}
+              productName={group.productName}
+              offers={sharedAlternativeOffers}
+              quantitiesByOfferProduct={shoppingListQuantitiesByOfferProduct}
+              addingOfferId={addingOfferId}
+              onAdd={onAddOfferToShoppingList}
+            />
           ) : null}
             </div>
           )}

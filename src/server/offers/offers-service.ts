@@ -232,7 +232,11 @@ export class OffersService {
       );
 
     for (const row of mappedRows) {
-      row.offer.priceVerdict = verdictsByOfferId.get(row.offer.id) ?? null;
+      const verdicts = verdictsByOfferId.get(row.offer.id);
+      row.offer.priceVerdict = verdicts?.best ?? null;
+      for (const product of row.offer.products) {
+        product.priceVerdict = verdicts?.byProductId.get(product.id) ?? null;
+      }
       row.offer.nextWeekWarning = warningsByOfferId.get(row.offer.id) ?? null;
     }
 

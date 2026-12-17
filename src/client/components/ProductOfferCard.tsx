@@ -10,7 +10,7 @@ import {
   formatDanishPrice,
   formatSignedPercent,
   formatUnitPrice,
-  getOfferShoppingListQuantity,
+  getOfferEntryShoppingListQuantity,
 } from "../format.js";
 import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 import { OfferAddButton } from "./OfferAddButton.js";
@@ -64,6 +64,8 @@ export interface ProductOfferCardProps {
   onOpenDetail?: (group: ProductOfferGroupDto) => void;
   onAddOfferToShoppingList?: (offer: OfferDto) => void | Promise<void>;
   shoppingListQuantitiesByOfferId?: ReadonlyMap<string, number>;
+  /** Quantities keyed by `offerProductQuantityKey`. */
+  shoppingListQuantitiesByOfferProduct?: ReadonlyMap<string, number>;
   addingOfferId?: string | null;
   mergeSourceProduct?: { productId: string; productName: string } | null;
   isCorrectionSubmitting?: boolean;
@@ -80,6 +82,7 @@ export const ProductOfferCard = memo(function ProductOfferCard({
   onOpenDetail,
   onAddOfferToShoppingList,
   shoppingListQuantitiesByOfferId,
+  shoppingListQuantitiesByOfferProduct,
   addingOfferId = null,
   mergeSourceProduct = null,
   isCorrectionSubmitting = false,
@@ -108,9 +111,10 @@ export const ProductOfferCard = memo(function ProductOfferCard({
     isMergeMode &&
     mergeSourceProduct.productId !== group.productId;
 
-  const bestOfferQty = getOfferShoppingListQuantity(
+  const bestOfferQty = getOfferEntryShoppingListQuantity(
     bestOffer,
     shoppingListQuantitiesByOfferId,
+    shoppingListQuantitiesByOfferProduct,
   );
   const isAddingBestOffer = addingOfferId === bestOffer.id;
 

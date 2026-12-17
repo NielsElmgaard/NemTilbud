@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import type {
   ClearShoppingListResponse,
   ClearShoppingListScope,
@@ -55,6 +55,35 @@ export interface ShoppingListWarningContext {
 export interface AddOfferEntryInput {
   selectedOfferId: string;
   quantity?: number;
+  /**
+   * The Product the entry is for, when added from one Product's section of an
+   * Alternative Offer (ADR-0010). Must be one the Offer links to.
+   */
+  productId?: string | null;
+}
+
+/**
+ * The Product a new Offer entry links to: the Offer's one Product, or for an
+ * Alternative Offer the requested alternative's Product, or none when added
+ * from the Offer card (ADR-0010).
+ */
+function resolveEntryProductId(
+  linkedProductIds: readonly string[],
+  requestedProductId: unknown,
+): string | null {
+  const sole = soleLinkedProduct(linkedProductIds);
+  if (requestedProductId === undefined || requestedProductId === null) {
+    return sole ?? null;
+  }
+  if (
+    typeof requestedProductId !== "string" ||
+    !linkedProductIds.includes(requestedProductId)
+  ) {
+    throw new ShoppingListValidationError(
+      "productId skal være et af tilbuddets produkter",
+    );
+  }
+  return requestedProductId;
 }
 
 export interface AddFreeTextEntryInput {
@@ -192,9 +221,10 @@ export class ShoppingListService {
       );
     }
 
-    const productId =
-      soleLinkedProduct(parseLinkedProductIds(offerRow.linkedProductIdsJson)) ??
-      null;
+    const linkedProductIds = parseLinkedProductIds(
+      offerRow.linkedProductIdsJson,
+    );
+    const productId = resolveEntryProductId(linkedProductIds, input.productId);
     const nowIso = this.clock().toISOString();
 
     const existing = await this.db.db
@@ -204,6 +234,9 @@ export class ShoppingListService {
         and(
           eq(shoppingListEntries.kind, "offer"),
           eq(shoppingListEntries.selectedOfferId, selectedOfferId),
+          productId === null
+            ? isNull(shoppingListEntries.productId)
+            : eq(shoppingListEntries.productId, productId),
           eq(shoppingListEntries.checked, false),
         ),
       )
@@ -293,6 +326,7 @@ export class ShoppingListService {
         {
           selectedOfferId: body.selectedOfferId,
           quantity: body.quantity,
+          productId: body.productId,
         },
         context,
       );

@@ -21,6 +21,7 @@ import type {
   UpdateWatchRequest,
   WatchDto,
 } from "../shared/types.js";
+import { offerProductQuantityKey } from "./format.js";
 import { LoginView } from "./components/LoginView.js";
 import {
   OffersView,
@@ -511,9 +512,9 @@ function AppContent({
   };
 
   const handleAddOfferToShoppingList = useCallback(
-    async (offer: OfferDto) => {
+    async (offer: OfferDto, productId?: string) => {
       await runWithErrorBanner(async () => {
-        await runAddOffer(offer);
+        await runAddOffer({ offer, productId });
       }, "Kunne ikke tilføje tilbud til indkøbsliste.");
     },
     [runAddOffer, runWithErrorBanner],
@@ -626,6 +627,25 @@ function AppContent({
     [runConvertWatchMatch, runWithErrorBanner],
   );
 
+  const shoppingListQuantitiesByOfferProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of shoppingList.entries) {
+      if (
+        entry.kind === "offer" &&
+        !entry.checked &&
+        entry.selectedOfferId &&
+        entry.productId
+      ) {
+        const key = offerProductQuantityKey(
+          entry.selectedOfferId,
+          entry.productId,
+        );
+        map.set(key, (map.get(key) ?? 0) + entry.quantity);
+      }
+    }
+    return map;
+  }, [shoppingList.entries]);
+
   const shoppingListQuantitiesByOfferId = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of shoppingList.entries) {
@@ -720,7 +740,7 @@ function AppContent({
   const isSavingSettings = saveSettingsMutation.isPending;
   const isSavingTripPlanDefaults = saveTripPlanDefaultsMutation.isPending;
   const addingOfferId = addOfferMutation.isPending
-    ? (addOfferMutation.variables?.id ?? null)
+    ? (addOfferMutation.variables?.offer.id ?? null)
     : null;
   const isUpdatingShoppingList =
     addFreeTextMutation.isPending ||
@@ -1196,6 +1216,9 @@ function AppContent({
             includeNonFood={includeNonFood}
             allProducts={allProducts}
             shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+            shoppingListQuantitiesByOfferProduct={
+              shoppingListQuantitiesByOfferProduct
+            }
             addingOfferId={addingOfferId}
             isCorrectionSubmitting={isCorrectionSubmitting}
             hasGlobalError={Boolean(bannerMessage)}

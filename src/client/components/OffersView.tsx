@@ -8,7 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { filterAndSortProductGroups } from "../../shared/offer-filtering.js";
+import {
+  filterAndSortProductGroups,
+  isProductGroupKey,
+} from "../../shared/offer-filtering.js";
 import type {
   CategoryDto,
   ChainDto,
@@ -56,12 +59,16 @@ interface OffersResultsProps {
   isLoading: boolean;
   groups: readonly ProductOfferGroupDto[];
   shoppingListQuantitiesByOfferId: ReadonlyMap<string, number>;
+  shoppingListQuantitiesByOfferProduct: ReadonlyMap<string, number>;
   addingOfferId: string | null;
   mergeSourceProduct: { productId: string; productName: string } | null;
   isCorrectionSubmitting: boolean;
   groupedByCategory: readonly CategorySection[] | null;
   onOpenDetail: (group: ProductOfferGroupDto) => void;
-  onAddOfferToShoppingList: (offer: OfferDto) => void | Promise<void>;
+  onAddOfferToShoppingList: (
+    offer: OfferDto,
+    productId?: string,
+  ) => void | Promise<void>;
   onConfirmMerge: (targetProductId: string) => Promise<void>;
   onCancelMerge: () => void;
 }
@@ -73,6 +80,7 @@ const OffersResults = memo(function OffersResults({
   groups,
   groupedByCategory,
   shoppingListQuantitiesByOfferId,
+  shoppingListQuantitiesByOfferProduct,
   addingOfferId,
   mergeSourceProduct,
   isCorrectionSubmitting,
@@ -95,6 +103,9 @@ const OffersResults = memo(function OffersResults({
           onOpenDetail={onOpenDetail}
           onAddOfferToShoppingList={onAddOfferToShoppingList}
           shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+          shoppingListQuantitiesByOfferProduct={
+            shoppingListQuantitiesByOfferProduct
+          }
           addingOfferId={addingOfferId}
           mergeSourceProduct={mergeSourceProduct}
           isCorrectionSubmitting={isCorrectionSubmitting}
@@ -168,6 +179,7 @@ export interface OffersViewProps {
   includeNonFood: boolean;
   allProducts: readonly ProductSummaryDto[];
   shoppingListQuantitiesByOfferId: ReadonlyMap<string, number>;
+  shoppingListQuantitiesByOfferProduct: ReadonlyMap<string, number>;
   addingOfferId: string | null;
   isCorrectionSubmitting: boolean;
   hasGlobalError: boolean;
@@ -175,7 +187,10 @@ export interface OffersViewProps {
   onToggleChain: (chainId: string) => void;
   onResetChains: () => void;
   onIncludeNonFoodChange: (include: boolean) => void;
-  onAddOfferToShoppingList: (offer: OfferDto) => void | Promise<void>;
+  onAddOfferToShoppingList: (
+    offer: OfferDto,
+    productId?: string,
+  ) => void | Promise<void>;
   onConfirmMerge: (
     sourceProductId: string,
     targetProductId: string,
@@ -208,6 +223,7 @@ export const OffersView = memo(function OffersView({
   includeNonFood,
   allProducts,
   shoppingListQuantitiesByOfferId,
+  shoppingListQuantitiesByOfferProduct,
   addingOfferId,
   isCorrectionSubmitting,
   hasGlobalError,
@@ -444,6 +460,26 @@ export const OffersView = memo(function OffersView({
     [detailProductId, groups, rawGroups],
   );
 
+  // The Alternative Offers that link to the open Product among others, so its
+  // view shows where its price is shared (ADR-0010).
+  const sharedAlternativeOffers = useMemo(
+    () =>
+      activeDetailGroup && isProductGroupKey(activeDetailGroup.productId)
+        ? rawGroups
+            // Every Offer in the list; a group's alternativeOffers are its
+            // other Chains' Offers, not Alternative Offers.
+            .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+            .filter(
+              (offer) =>
+                offer.products.length > 1 &&
+                offer.products.some(
+                  (p) => p.id === activeDetailGroup.productId,
+                ),
+            )
+        : [],
+    [activeDetailGroup, rawGroups],
+  );
+
   const isLoading = isBootstrapping || offersQuery.isPending;
   const offersError =
     !hasGlobalError && offersQuery.error
@@ -572,6 +608,9 @@ export const OffersView = memo(function OffersView({
         groups={groups}
         groupedByCategory={groupedByCategory}
         shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+        shoppingListQuantitiesByOfferProduct={
+          shoppingListQuantitiesByOfferProduct
+        }
         addingOfferId={addingOfferId}
         mergeSourceProduct={mergeSourceProduct}
         isCorrectionSubmitting={isCorrectionSubmitting}
@@ -587,6 +626,10 @@ export const OffersView = memo(function OffersView({
           group={activeDetailGroup}
           fetcher={fetcher}
           shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+          shoppingListQuantitiesByOfferProduct={
+            shoppingListQuantitiesByOfferProduct
+          }
+          sharedAlternativeOffers={sharedAlternativeOffers}
           addingOfferId={addingOfferId}
           onAddOfferToShoppingList={onAddOfferToShoppingList}
           categories={categories}

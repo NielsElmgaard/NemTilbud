@@ -215,6 +215,16 @@ export interface OfferVerdictInput {
   standardUnit: StandardUnit | null;
 }
 
+/**
+ * An Offer's Price Verdict and, per linked Product, the verdict against that
+ * Product's own history (ADR-0010).
+ */
+export interface OfferPriceVerdicts {
+  /** The best of the per-Product verdicts. */
+  best: PriceVerdictDto;
+  byProductId: ReadonlyMap<string, PriceVerdictDto>;
+}
+
 export class PriceHistoryService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
@@ -226,8 +236,8 @@ export class PriceHistoryService {
 
   async computeVerdictsForOffers(
     targetOffers: readonly OfferVerdictInput[],
-  ): Promise<Map<string, PriceVerdictDto>> {
-    const result = new Map<string, PriceVerdictDto>();
+  ): Promise<Map<string, OfferPriceVerdicts>> {
+    const result = new Map<string, OfferPriceVerdicts>();
     if (targetOffers.length === 0) {
       return result;
     }
@@ -332,20 +342,23 @@ export class PriceHistoryService {
           standardUnit: offer.standardUnit,
           historicalUnitPrices,
         });
-      const perProductVerdicts = offer.standardUnit
-        ? offer.productIds.map((productId) =>
-            verdictFor(
-              historyByProductAndUnit.get(
-                `${productId}::${offer.standardUnit}`,
-              ) ?? [],
-            ),
-          )
-        : [];
-
-      result.set(
-        offer.id,
-        pickBestPriceVerdict(perProductVerdicts) ?? verdictFor([]),
+      const byProductId = new Map(
+        offer.productIds.map((productId) => [
+          productId,
+          verdictFor(
+            offer.standardUnit
+              ? (historyByProductAndUnit.get(
+                  `${productId}::${offer.standardUnit}`,
+                ) ?? [])
+              : [],
+          ),
+        ]),
       );
+
+      result.set(offer.id, {
+        best: pickBestPriceVerdict([...byProductId.values()]) ?? verdictFor([]),
+        byProductId,
+      });
     }
 
     return result;

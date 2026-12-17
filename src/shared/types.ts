@@ -154,6 +154,8 @@ export interface OfferProductDto {
   id: string;
   name: string;
   brand: string | null;
+  /** The Offer's Price Verdict against this Product's own history. */
+  priceVerdict?: PriceVerdictDto | null;
 }
 
 export interface OfferDto extends MemberPricingFields {
@@ -405,6 +407,12 @@ export interface AddOfferShoppingListEntryRequest {
   kind: "offer";
   selectedOfferId: string;
   quantity?: number;
+  /**
+   * The Product to link the entry to, when added from one Product's section
+   * of an Alternative Offer (ADR-0010). Omit to link the Offer's one Product,
+   * or for an Alternative Offer its Offer and Category only.
+   */
+  productId?: string | null;
 }
 
 export interface AddFreeTextShoppingListEntryRequest {
