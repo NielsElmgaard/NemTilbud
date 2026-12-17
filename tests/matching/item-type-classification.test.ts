@@ -103,6 +103,27 @@ describe("Item Type classification (ADR-0011, #125)", () => {
     expect(classify("Salling røget laks").itemTypeId).toBe("roeget-laks");
   });
 
+  it("splits hakket okse-, grise- and grise- og kalvekød by the fat band in the name", () => {
+    const cases: Array<[string, string | null]> = [
+      ["Netto hakket oksekød 4-7%", "hakket-oksekoed-4-7"],
+      ["Netto hakket oksekød 8-12%", "hakket-oksekoed-8-12"],
+      ["REMA 1000 hakket oksekød 15-18%", "hakket-oksekoed-14-18"],
+      ["Hakket Oksekød 14-18 % Af Dansk Kødkvæg", "hakket-oksekoed-14-18"],
+      ["Hakket dansk grisekød 8 - 12 %", "hakket-grisekoed-8-12"],
+      ["Hakket Dansk Grisekød 14-18 %", "hakket-grisekoed-14-18"],
+      ["Hakket Dansk Grise- Og Kalvekød 8-12 %", "hakket-grise-og-kalvekoed-8-12"],
+      ["Hakket gris & kalv 4-7%", "hakket-grise-og-kalvekoed-4-7"],
+      ["MADVÆRKET Hakket oksekød", null],
+      ["MADVÆRKET Hakket grise- og kalvekød", null],
+      ["hakket grisekød", null],
+      ["REMA 1000 skinkekød 4-7%", null],
+      ["Dansk hakket kyllingekød 7-10%", "hakket-kyllingekoed"],
+    ];
+    for (const [title, itemTypeId] of cases) {
+      expect(classify(title).itemTypeId, title).toBe(itemTypeId);
+    }
+  });
+
   it("gives no Item Type to a Product named for several alternatives", () => {
     expect(
       classify("Xtra kyllingebryst eller -inderfilet", {

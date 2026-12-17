@@ -12,6 +12,8 @@
  * When several Item Types match, the one whose keyword ends last in the
  * main clause wins, as a Danish head noun comes last. A name that lists
  * alternatives ("kyllingebryst eller -inderfilet") is no one Item Type.
+ * A rule with fat bands also needs one of them in the name ("8-12 %",
+ * "8-12%", "8 - 12 %"): minced meat with no band gets no Item Type.
  */
 export interface ItemTypeRule {
   id: string;
@@ -19,6 +21,33 @@ export interface ItemTypeRule {
   keywords: readonly string[];
   compoundHeads?: readonly string[];
   excludes?: readonly string[];
+  fatBands?: readonly string[];
+}
+
+/** The fat bands minced meat is split by; REMA 1000 sells 15-18 % as 14-18 %. */
+const MINCED_MEAT_FAT_BANDS: ReadonlyArray<{
+  id: string;
+  name: string;
+  bands: readonly string[];
+}> = [
+  { id: "4-7", name: "4-7 %", bands: ["4-7"] },
+  { id: "8-12", name: "8-12 %", bands: ["8-12"] },
+  { id: "14-18", name: "14-18 %", bands: ["14-18", "15-18"] },
+];
+
+function mincedMeatByFatBand(
+  id: string,
+  name: string,
+  keywords: readonly string[],
+  excludes?: readonly string[],
+): ItemTypeRule[] {
+  return MINCED_MEAT_FAT_BANDS.map((band) => ({
+    id: `${id}-${band.id}`,
+    name: `${name} ${band.name}`,
+    keywords,
+    ...(excludes ? { excludes } : {}),
+    fatBands: band.bands,
+  }));
 }
 
 export const ITEM_TYPE_RULES: readonly ItemTypeRule[] = [
@@ -41,27 +70,22 @@ export const ITEM_TYPE_RULES: readonly ItemTypeRule[] = [
       "brystfilet af dansk kylling",
     ],
   },
-  {
-    id: "hakket-grise-og-kalvekoed",
-    name: "Hakket grise- og kalvekød",
-    keywords: [
-      "grise- og kalvekød",
-      "grisekød og kalvekød",
-      "gris & kalv",
-      "gris og kalv",
-    ],
-  },
-  {
-    id: "hakket-grisekoed",
-    name: "Hakket grisekød",
-    keywords: ["hakket grisekød", "hakket dansk grisekød"],
-  },
-  {
-    id: "hakket-oksekoed",
-    name: "Hakket oksekød",
-    keywords: ["hakket oksekød", "hakket dansk oksekød"],
-    excludes: ["med grønt"],
-  },
+  ...mincedMeatByFatBand(
+    "hakket-grise-og-kalvekoed",
+    "Hakket grise- og kalvekød",
+    ["grise- og kalvekød", "grisekød og kalvekød", "gris & kalv", "gris og kalv"],
+  ),
+  ...mincedMeatByFatBand(
+    "hakket-grisekoed",
+    "Hakket grisekød",
+    ["hakket grisekød", "hakket dansk grisekød"],
+  ),
+  ...mincedMeatByFatBand(
+    "hakket-oksekoed",
+    "Hakket oksekød",
+    ["hakket oksekød", "hakket dansk oksekød"],
+    ["med grønt"],
+  ),
   {
     id: "hakket-kyllingekoed",
     name: "Hakket kyllingekød",
@@ -186,6 +210,7 @@ interface CompiledItemTypeRule {
   keywords: Array<{ keyword: string; pattern: RegExp; wholeName: boolean }>;
   compoundHeads: readonly string[];
   excludes: RegExp[];
+  fatBands: readonly string[] | null;
 }
 
 const COMPILED_ITEM_TYPE_RULES: readonly CompiledItemTypeRule[] =
@@ -198,7 +223,17 @@ const COMPILED_ITEM_TYPE_RULES: readonly CompiledItemTypeRule[] =
     })),
     compoundHeads: rule.compoundHeads ?? [],
     excludes: (rule.excludes ?? []).map(wholeWordPattern),
+    fatBands: rule.fatBands ?? null,
   }));
+
+const FAT_BAND_PATTERN = /(?<![0-9])(\d{1,2})\s*-\s*(\d{1,2})\s*%/g;
+
+/** The fat bands a name states, as "8-12". */
+function fatBandsIn(name: string): string[] {
+  return [...name.matchAll(FAT_BAND_PATTERN)].map(
+    (match) => `${match[1]}-${match[2]}`,
+  );
+}
 
 /** The end of the last match of a pattern in text, or -1. */
 function lastMatchEnd(pattern: RegExp, text: string): number {
@@ -230,10 +265,17 @@ export function classifyItemType(productName: string): string | null {
   }
   const prepositionAt = name.search(PREPOSITION_PATTERN);
   const mainClause = prepositionAt >= 0 ? name.slice(0, prepositionAt) : name;
+  const fatBands = fatBandsIn(name);
 
   let best: { id: string; end: number; length: number } | null = null;
   for (const rule of COMPILED_ITEM_TYPE_RULES) {
     if (rule.excludes.some((pattern) => name.search(pattern) >= 0)) {
+      continue;
+    }
+    if (
+      rule.fatBands !== null &&
+      !rule.fatBands.some((band) => fatBands.includes(band))
+    ) {
       continue;
     }
     let end = -1;
