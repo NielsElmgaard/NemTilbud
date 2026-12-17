@@ -249,6 +249,7 @@ export const watches = sqliteTable("watches", {
     onDelete: "set null",
   }),
   targetCategoryId: text("target_category_id").references(() => categories.id),
+  targetItemTypeId: text("target_item_type_id").references(() => itemTypes.id),
   targetQuery: text("target_query"),
   conditionType: text("condition_type").notNull(),
   thresholdValue: real("threshold_value"),

@@ -10,6 +10,7 @@ import type {
   ProductSummaryDto,
   ReassignAliasRuleRequest,
   AssignItemTypeRequest,
+  ItemTypesResponse,
   StandardUnit,
   UpdateAppSettingsRequest,
   UpdateShoppingListEntryRequest,
@@ -252,6 +253,22 @@ export function createApp(options: CreateAppOptions): Hono {
         sortOrder: row.sortOrder,
       })),
     });
+  });
+
+  app.get("/api/item-types", async (c) => {
+    const rows = await db.db
+      .select()
+      .from(itemTypes)
+      .orderBy(asc(itemTypes.sortOrder))
+      .all();
+
+    return c.json({
+      itemTypes: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        sortOrder: row.sortOrder,
+      })),
+    } satisfies ItemTypesResponse);
   });
 
   app.post("/api/sync", async (c) => {
