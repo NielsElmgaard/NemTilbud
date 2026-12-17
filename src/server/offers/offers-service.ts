@@ -11,6 +11,10 @@ import type {
   StandardUnit,
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/database.js";
+import {
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+} from "../db/offer-product-links.js";
 import { categories, chains, circulars, offers, products } from "../db/schema.js";
 import { PriceHistoryService } from "../history/price-history-service.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
@@ -127,6 +131,7 @@ export class OffersService {
           packSizeDisplay: offers.packSizeDisplay,
           ...memberPricingSelection,
         },
+        productIdsJson: linkedProductIdsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
@@ -155,6 +160,8 @@ export class OffersService {
 
     const mappedRows: Array<{
       offer: OfferDto;
+      /** The Offer's linked Products (ADR-0010). */
+      productIds: string[];
       categorySortOrder: number;
     }> = [];
 
@@ -199,6 +206,7 @@ export class OffersService {
 
       mappedRows.push({
         offer: dto,
+        productIds: parseLinkedProductIds(row.productIdsJson),
         categorySortOrder: resolvedCategory?.sortOrder ?? 999,
       });
     }
@@ -207,7 +215,7 @@ export class OffersService {
       await this.priceHistoryService.computeVerdictsForOffers(
         mappedRows.map((row) => ({
           id: row.offer.id,
-          productId: row.offer.productId,
+          productIds: row.productIds,
           unitPriceMin: row.offer.unitPriceMin,
           unitPriceMax: row.offer.unitPriceMax,
           standardUnit: row.offer.standardUnit,
@@ -216,7 +224,7 @@ export class OffersService {
 
     const warningsByOfferId =
       await this.nextWeekWarningService.computeWarningsForOffers(
-        mappedRows.map((r) => r.offer),
+        mappedRows.map((r) => ({ ...r.offer, productIds: r.productIds })),
         {
           activeChainIds,
           includeNonFood,

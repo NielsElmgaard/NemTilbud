@@ -8,6 +8,10 @@ import {
   queryInChunks,
 } from "../db/database.js";
 import {
+  linkedProductIdsColumn,
+  parseLinkedProductIds,
+} from "../db/offer-product-links.js";
+import {
   circulars,
   offers,
   shoppingListEntries,
@@ -22,7 +26,10 @@ import {
   type OfferClusterSummary,
 } from "./offer-deduplication.js";
 
-export type ExistingOfferRow = typeof offers.$inferSelect;
+/** A stored Offer with its linked Products (ADR-0010). */
+export type ExistingOfferRow = typeof offers.$inferSelect & {
+  productIds: readonly string[];
+};
 
 /**
  * Applies canonical Offer deduplication (ADR-0008) to stored rows: keeps the
@@ -302,17 +309,19 @@ export class OfferDuplicateReconciler {
           .all()
       ).map((c) => c.id),
     );
-    const existingChainOffers = (
-      await this.db.db
-        .select()
-        .from(offers)
-        .where(eq(offers.chainId, chainId))
-        .all()
-    ).map((row) => ({
+    const storedRows = await this.db.db
+      .select({ offer: offers, productIdsJson: linkedProductIdsColumn })
+      .from(offers)
+      .where(eq(offers.chainId, chainId))
+      .all();
+    const existingChainOffers: ExistingOfferRow[] = storedRows.map(
+      ({ offer: row, productIdsJson }) => ({
       ...row,
+      productIds: parseLinkedProductIds(productIdsJson),
       listedInNonFoodCircular:
         row.listedInNonFoodCircular || nonFoodCircularIds.has(row.circularId),
-    }));
+    }),
+    );
 
     if (existingChainOffers.length <= 1) {
       return existingChainOffers;

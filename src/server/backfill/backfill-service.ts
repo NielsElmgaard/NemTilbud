@@ -28,7 +28,10 @@ import {
   type OfferClusterSummary,
   summarizeOfferCluster,
 } from "../ingestion/offer-deduplication.js";
-import { OfferDuplicateReconciler } from "../ingestion/offer-duplicate-reconciler.js";
+import {
+  type ExistingOfferRow,
+  OfferDuplicateReconciler,
+} from "../ingestion/offer-duplicate-reconciler.js";
 import {
   makesProductNonFood,
   resolveOfferNonFood,
@@ -394,9 +397,9 @@ class ScopeKeyIndex {
  * merge that keeps the bounds never persists the listing (#77).
  */
 function withStoredNonFoodCircularListing(
-  summaries: readonly OfferClusterSummary<OfferRow>[],
+  summaries: readonly OfferClusterSummary<ExistingOfferRow>[],
   storedRows: readonly OfferRow[],
-): OfferClusterSummary<OfferRow>[] {
+): OfferClusterSummary<ExistingOfferRow>[] {
   const storedById = new Map(storedRows.map((row) => [row.id, row]));
   return summaries.map((summary) => ({
     ...summary,
@@ -1551,13 +1554,17 @@ export class BackfillService {
       BackfillService["planDatabaseMutations"]
     >["offerUpdates"],
     listedOfferIds: ReadonlySet<string>,
-  ): OfferRow[] {
+  ): ExistingOfferRow[] {
     const setByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u.set]));
-    return allOfferRows.map((row) => ({
-      ...row,
-      ...setByOfferId.get(row.id),
-      listedInNonFoodCircular: listedOfferIds.has(row.id),
-    }));
+    return allOfferRows.map((row) => {
+      const projected = { ...row, ...setByOfferId.get(row.id) };
+      return {
+        ...projected,
+        // The backfill links each Offer to the one Product it writes.
+        productIds: projected.productId ? [projected.productId] : [],
+        listedInNonFoodCircular: listedOfferIds.has(row.id),
+      };
+    });
   }
 
   /**
@@ -1567,9 +1574,9 @@ export class BackfillService {
    * backfill never leaves canonical duplicates behind.
    */
   private planDuplicateOfferMerges(
-    projectedRows: readonly OfferRow[],
-  ): OfferClusterSummary<OfferRow>[] {
-    const rowsByChain = new Map<string, OfferRow[]>();
+    projectedRows: readonly ExistingOfferRow[],
+  ): OfferClusterSummary<ExistingOfferRow>[] {
+    const rowsByChain = new Map<string, ExistingOfferRow[]>();
     for (const row of projectedRows) {
       const bucket = rowsByChain.get(row.chainId) ?? [];
       bucket.push(row);

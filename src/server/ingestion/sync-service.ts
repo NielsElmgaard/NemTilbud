@@ -705,6 +705,7 @@ export class SyncService {
       isNonFood: resolvedIsNonFood,
       listedInNonFoodCircular,
       productId: resolvedProductId,
+      productIds: resolvedProductId ? [resolvedProductId] : [],
       categoryId: resolvedCategoryId,
       brand: classification.brand,
       unitPriceMin: unitPrice.unitPriceMin,

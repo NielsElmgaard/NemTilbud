@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { asc, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type {
   CreateShoppingListEntryRequest,
@@ -21,7 +21,7 @@ import {
 } from "./alias-rules/alias-rules-service.js";
 import { registerPasswordAuth } from "./auth/password-auth.js";
 import type { AppDatabase } from "./db/database.js";
-import { categories, chains, offers, products } from "./db/schema.js";
+import { categories, chains, offerProducts, offers, products } from "./db/schema.js";
 import type {
   CircularDataSource,
   Clock,
@@ -310,13 +310,12 @@ export function createApp(options: CreateAppOptions): Hono {
       productRows.length > 0
         ? await db.db
             .select({
-              productId: offers.productId,
+              productId: offerProducts.productId,
               standardUnit: offers.standardUnit,
             })
-            .from(offers)
-            .where(
-              and(isNotNull(offers.productId), isNotNull(offers.standardUnit)),
-            )
+            .from(offerProducts)
+            .innerJoin(offers, eq(offerProducts.offerId, offers.id))
+            .where(isNotNull(offers.standardUnit))
             .orderBy(desc(offers.validTo), desc(offers.id))
             .all()
         : [];

@@ -53,3 +53,62 @@ export function mirrorOfferProductLinksForProduct(
 ): BatchItem<"sqlite">[] {
   return mirrorLinksOf(db, eq(offers.productId, productId));
 }
+
+/** A Product linked to an Offer, as readers need it. */
+export interface LinkedProduct {
+  id: string;
+  name: string;
+  brand: string | null;
+  categoryId: string;
+}
+
+/**
+ * A select column holding the ids of the Products an Offer links to through
+ * `offer_products` (ADR-0010), read in the query that selects the Offer so a
+ * reader needs no extra query per batch of Offers. Parse it with
+ * {@link parseLinkedProductIds}.
+ */
+export const linkedProductIdsColumn = sql<string>`(
+  SELECT json_group_array(linked.product_id)
+  FROM offer_products AS linked
+  WHERE linked.offer_id = ${offers.id}
+)`;
+
+/** The Product ids in a {@link linkedProductIdsColumn} value, sorted. */
+export function parseLinkedProductIds(value: string | null): string[] {
+  return value ? (JSON.parse(value) as string[]).sort() : [];
+}
+
+/**
+ * Like {@link linkedProductIdsColumn}, holding each linked Product's id,
+ * name, Brand and Category. Parse it with {@link parseLinkedProducts}.
+ */
+export const linkedProductsColumn = sql<string>`(
+  SELECT json_group_array(json_object(
+    'id', linked_product.id,
+    'name', linked_product.name,
+    'brand', linked_product.brand,
+    'categoryId', linked_product.category_id
+  ))
+  FROM offer_products AS linked
+  INNER JOIN products AS linked_product ON linked_product.id = linked.product_id
+  WHERE linked.offer_id = ${offers.id}
+)`;
+
+/** The Products in a {@link linkedProductsColumn} value, sorted by id. */
+export function parseLinkedProducts(value: string | null): LinkedProduct[] {
+  return value
+    ? (JSON.parse(value) as LinkedProduct[]).sort((a, b) =>
+        a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+      )
+    : [];
+}
+
+/**
+ * The Product that stands for an Offer where a reader needs one (a fallback
+ * Brand or Category, the Product a Watch Match or warning names): the first
+ * by id, until a source says which alternative an Offer is mainly for.
+ */
+export function primaryLinkedProduct<T>(linked: readonly T[]): T | undefined {
+  return linked[0];
+}

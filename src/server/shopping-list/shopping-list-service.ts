@@ -516,7 +516,7 @@ export class ShoppingListService {
 
         warningTargetsByOfferId.set(offer.id, {
           id: offer.id,
-          productId: resolvedProductId,
+          productIds: resolvedProductId ? [resolvedProductId] : [],
           categoryId: resolvedCategoryId,
           unitPriceMin: offer.unitPriceMin,
           standardUnit: (offer.standardUnit as StandardUnit | null) ?? null,

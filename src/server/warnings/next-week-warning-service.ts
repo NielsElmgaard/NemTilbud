@@ -5,14 +5,21 @@ import type {
   StandardUnit,
 } from "../../shared/types.js";
 import type { AppDatabase } from "../db/database.js";
-import { chains, offers, products } from "../db/schema.js";
+import {
+  type LinkedProduct,
+  linkedProductsColumn,
+  parseLinkedProducts,
+  primaryLinkedProduct,
+} from "../db/offer-product-links.js";
+import { chains, offers } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 
 const STRICT_LOWER_EPSILON = 0.005;
 
 export interface WarningTargetOffer {
   id: string;
-  productId: string | null;
+  /** The Offer's linked Products (ADR-0010). */
+  productIds: readonly string[];
   categoryId: string | null;
   unitPriceMin: number | null;
   standardUnit: StandardUnit | null;
@@ -29,8 +36,7 @@ export interface ComputeNextWeekWarningsOptions {
 interface UpcomingOfferCandidate {
   id: string;
   title: string;
-  productId: string | null;
-  productName: string | null;
+  products: readonly LinkedProduct[];
   brand: string | null;
   categoryId: string | null;
   chainId: string;
@@ -79,11 +85,19 @@ function compareUpcomingCandidates(
   return a.chainName.localeCompare(b.chainName, "da-DK");
 }
 
+/**
+ * The upcoming Offer's Product a warning names: the one it shares with the
+ * target for a Product warning, else its first.
+ */
 function buildWarningDto(
   kind: NextWeekWarningKind,
   candidate: UpcomingOfferCandidate,
   currentUnitPrice: number,
+  sharedProductId?: string,
 ): NextWeekWarningDto {
+  const namedProduct =
+    candidate.products.find((p) => p.id === sharedProductId) ??
+    primaryLinkedProduct(candidate.products);
   const savingsPerUnit = roundTo2(currentUnitPrice - candidate.unitPriceMin);
   const savingsPercent =
     currentUnitPrice > 0
@@ -94,8 +108,8 @@ function buildWarningDto(
     kind,
     upcomingOfferId: candidate.id,
     upcomingTitle: candidate.title,
-    upcomingProductId: candidate.productId,
-    upcomingProductName: candidate.productName,
+    upcomingProductId: namedProduct?.id ?? null,
+    upcomingProductName: namedProduct?.name ?? null,
     upcomingBrand: candidate.brand,
     upcomingChainId: candidate.chainId,
     upcomingChainName: candidate.chainName,
@@ -179,7 +193,6 @@ export class NextWeekWarningService {
         offer: {
           id: offers.id,
           title: offers.title,
-          productId: offers.productId,
           brand: offers.brand,
           categoryId: offers.categoryId,
           validFrom: offers.validFrom,
@@ -191,20 +204,15 @@ export class NextWeekWarningService {
           packSizeDisplay: offers.packSizeDisplay,
           minBuyQuantity: offers.minBuyQuantity,
         },
+        productsJson: linkedProductsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
           color: chains.color,
         },
-        product: {
-          name: products.name,
-          brand: products.brand,
-          categoryId: products.categoryId,
-        },
       })
       .from(offers)
       .innerJoin(chains, eq(offers.chainId, chains.id))
-      .leftJoin(products, eq(offers.productId, products.id))
       .where(and(...conditions))
       .all();
 
@@ -213,13 +221,14 @@ export class NextWeekWarningService {
       if (row.offer.unitPriceMin === null || row.offer.standardUnit === null) {
         continue;
       }
+      const linkedProducts = parseLinkedProducts(row.productsJson);
+      const firstProduct = primaryLinkedProduct(linkedProducts);
       candidates.push({
         id: row.offer.id,
         title: row.offer.title,
-        productId: row.offer.productId,
-        productName: row.product?.name ?? null,
-        brand: row.offer.brand ?? row.product?.brand ?? null,
-        categoryId: row.offer.categoryId ?? row.product?.categoryId ?? null,
+        products: linkedProducts,
+        brand: row.offer.brand ?? firstProduct?.brand ?? null,
+        categoryId: row.offer.categoryId ?? firstProduct?.categoryId ?? null,
         chainId: row.chain.id,
         chainName: row.chain.name,
         chainColor: row.chain.color,
@@ -239,8 +248,8 @@ export class NextWeekWarningService {
     const byProductAndUnit = new Map<string, UpcomingOfferCandidate[]>();
     const byCategoryAndUnit = new Map<string, UpcomingOfferCandidate[]>();
     for (const candidate of candidates) {
-      if (candidate.productId !== null) {
-        const productKey = `${candidate.productId}:${candidate.standardUnit}`;
+      for (const product of candidate.products) {
+        const productKey = `${product.id}:${candidate.standardUnit}`;
         const list = byProductAndUnit.get(productKey);
         if (list) {
           list.push(candidate);
@@ -273,20 +282,33 @@ export class NextWeekWarningService {
       const currentUnitPrice = target.unitPriceMin;
       let warning: NextWeekWarningDto | null = null;
 
-      if (target.productId !== null) {
-        const productKey = `${target.productId}:${target.standardUnit}`;
-        const bestProductCandidate = byProductAndUnit.get(productKey)?.[0];
+      // The cheapest upcoming Offer sharing any of the target's Products.
+      let bestProductMatch:
+        | { candidate: UpcomingOfferCandidate; productId: string }
+        | undefined;
+      for (const productId of target.productIds) {
+        const candidate = byProductAndUnit.get(
+          `${productId}:${target.standardUnit}`,
+        )?.[0];
         if (
-          bestProductCandidate &&
-          bestProductCandidate.unitPriceMin <
-            currentUnitPrice - STRICT_LOWER_EPSILON
+          candidate &&
+          (bestProductMatch === undefined ||
+            compareUpcomingCandidates(candidate, bestProductMatch.candidate) < 0)
         ) {
-          warning = buildWarningDto(
-            "product",
-            bestProductCandidate,
-            currentUnitPrice,
-          );
+          bestProductMatch = { candidate, productId };
         }
+      }
+      if (
+        bestProductMatch &&
+        bestProductMatch.candidate.unitPriceMin <
+          currentUnitPrice - STRICT_LOWER_EPSILON
+      ) {
+        warning = buildWarningDto(
+          "product",
+          bestProductMatch.candidate,
+          currentUnitPrice,
+          bestProductMatch.productId,
+        );
       }
 
       if (warning === null && target.categoryId !== null) {
@@ -295,8 +317,9 @@ export class NextWeekWarningService {
         const bestCategoryCandidate = categoryCandidates.find(
           (candidate) =>
             candidate.id !== target.id &&
-            (target.productId === null ||
-              candidate.productId !== target.productId) &&
+            !candidate.products.some((p) =>
+              target.productIds.includes(p.id),
+            ) &&
             candidate.unitPriceMin < currentUnitPrice - STRICT_LOWER_EPSILON,
         );
         if (bestCategoryCandidate) {
