@@ -14,8 +14,8 @@ import {
   formatUnitPrice,
   formatValidityWindow,
   getChainBadgeStyle,
+  getOfferEntryShoppingListQuantity,
   getOfferProductShoppingListQuantity,
-  getOfferShoppingListQuantity,
 } from "../format.js";
 import { useProductHistoryQuery } from "../queries/use-offers-and-products-queries.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
@@ -450,9 +450,10 @@ export function ProductDetailSheet({
     focusedOffer.title.trim().toLowerCase() !==
     group.productName.trim().toLowerCase();
 
-  const focusedOfferQty = getOfferShoppingListQuantity(
+  const focusedOfferQty = getOfferEntryShoppingListQuantity(
     focusedOffer,
     shoppingListQuantitiesByOfferId,
+    shoppingListQuantitiesByOfferProduct,
   );
   const isAddingFocusedOffer = addingOfferId === focusedOffer.id;
   // An Alternative Offer gets one section per Product it links to (ADR-0010).
@@ -719,9 +720,10 @@ export function ProductDetailSheet({
                     offer.unitPriceMax,
                     offer.standardUnit,
                   );
-                  const existingQty = getOfferShoppingListQuantity(
+                  const existingQty = getOfferEntryShoppingListQuantity(
                     offer,
                     shoppingListQuantitiesByOfferId,
+                    shoppingListQuantitiesByOfferProduct,
                   );
                   const isAdding = addingOfferId === offer.id;
                   const isFocused = offer.id === focusedOffer.id;

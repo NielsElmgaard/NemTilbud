@@ -246,6 +246,17 @@ describe("Alternative Offer detail view (#106)", () => {
         within(dialog).getByRole("region", { name: "Cola" }),
       ).getByRole("button", { name: "Tilføj Cola til indkøbsliste" }),
     ).toBeInTheDocument();
+    // The Offer's own button counts only the entry it adds to: the card's.
+    expect(
+      within(dialog).getByRole("button", {
+        name: "På indkøbslisten (1) · +1",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "På indkøbslisten (1) · tilføj Coca-Cola eller Fanta til indkøbsliste",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("lists the Alternative Offer under its full title in a Product's own view", async () => {

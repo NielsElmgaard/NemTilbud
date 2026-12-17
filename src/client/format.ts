@@ -193,7 +193,6 @@ export function getChainBadgeStyle(backgroundColor: string): {
   return { backgroundColor, color };
 }
 
-/** Sum Shopping List quantities across an Offer's id and any collapsed mergedOfferIds. */
 /**
  * The key of an Offer and one of its Products in a Shopping List quantity
  * map: entries added for one Product of an Alternative Offer count apart from
@@ -223,6 +222,32 @@ export function getOfferProductShoppingListQuantity(
   return total;
 }
 
+/**
+ * The Shopping List quantity an Offer's own add action adds to: for an
+ * Alternative Offer only its entries without a Product, not those added for
+ * one of its Products (ADR-0010).
+ */
+export function getOfferEntryShoppingListQuantity(
+  offer: Pick<OfferDto, "id" | "mergedOfferIds" | "products">,
+  quantitiesByOfferId: ReadonlyMap<string, number> | undefined,
+  quantitiesByOfferProduct: ReadonlyMap<string, number> | undefined,
+): number {
+  const total = getOfferShoppingListQuantity(offer, quantitiesByOfferId);
+  if (offer.products.length < 2) {
+    return total;
+  }
+  let forProducts = 0;
+  for (const product of offer.products) {
+    forProducts += getOfferProductShoppingListQuantity(
+      offer,
+      product.id,
+      quantitiesByOfferProduct,
+    );
+  }
+  return total - forProducts;
+}
+
+/** Sum Shopping List quantities across an Offer's id and any collapsed mergedOfferIds. */
 export function getOfferShoppingListQuantity(
   offer: Pick<OfferDto, "id" | "mergedOfferIds">,
   quantitiesByOfferId: ReadonlyMap<string, number> | undefined,

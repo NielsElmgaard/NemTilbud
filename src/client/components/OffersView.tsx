@@ -59,6 +59,7 @@ interface OffersResultsProps {
   isLoading: boolean;
   groups: readonly ProductOfferGroupDto[];
   shoppingListQuantitiesByOfferId: ReadonlyMap<string, number>;
+  shoppingListQuantitiesByOfferProduct: ReadonlyMap<string, number>;
   addingOfferId: string | null;
   mergeSourceProduct: { productId: string; productName: string } | null;
   isCorrectionSubmitting: boolean;
@@ -79,6 +80,7 @@ const OffersResults = memo(function OffersResults({
   groups,
   groupedByCategory,
   shoppingListQuantitiesByOfferId,
+  shoppingListQuantitiesByOfferProduct,
   addingOfferId,
   mergeSourceProduct,
   isCorrectionSubmitting,
@@ -101,6 +103,9 @@ const OffersResults = memo(function OffersResults({
           onOpenDetail={onOpenDetail}
           onAddOfferToShoppingList={onAddOfferToShoppingList}
           shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+          shoppingListQuantitiesByOfferProduct={
+            shoppingListQuantitiesByOfferProduct
+          }
           addingOfferId={addingOfferId}
           mergeSourceProduct={mergeSourceProduct}
           isCorrectionSubmitting={isCorrectionSubmitting}
@@ -461,6 +466,8 @@ export const OffersView = memo(function OffersView({
     () =>
       activeDetailGroup && isProductGroupKey(activeDetailGroup.productId)
         ? rawGroups
+            // Every Offer in the list; a group's alternativeOffers are its
+            // other Chains' Offers, not Alternative Offers.
             .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
             .filter(
               (offer) =>
@@ -601,6 +608,9 @@ export const OffersView = memo(function OffersView({
         groups={groups}
         groupedByCategory={groupedByCategory}
         shoppingListQuantitiesByOfferId={shoppingListQuantitiesByOfferId}
+        shoppingListQuantitiesByOfferProduct={
+          shoppingListQuantitiesByOfferProduct
+        }
         addingOfferId={addingOfferId}
         mergeSourceProduct={mergeSourceProduct}
         isCorrectionSubmitting={isCorrectionSubmitting}

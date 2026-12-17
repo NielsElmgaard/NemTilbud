@@ -331,8 +331,9 @@ export class TripPlanService {
       }
 
       if (categoryFallbackEntryIds.has(entry.id)) {
-        // The Category only stands in at other Chains: at its own Offer's
-        // Chain the entry keeps that Offer.
+        // While its own Offer is valid, the Category only stands in at other
+        // Chains: at that Offer's Chain the entry keeps it. Once the Offer has
+        // expired, the Category stands in at every Chain.
         for (const offerId of offerIdsByCategoryId.get(entry.categoryId!) ??
           []) {
           const candidate = offerById.get(offerId);
