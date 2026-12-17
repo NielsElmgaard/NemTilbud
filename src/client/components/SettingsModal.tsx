@@ -49,7 +49,7 @@ function formatRuleTypeLabel(ruleType: AliasRuleType): string {
     case "offer_product_reassignment":
       return "Tilbudsflytning";
     case "item_type_assignment":
-      return "Vareartskift";
+      return "Vareart";
   }
 }
 
