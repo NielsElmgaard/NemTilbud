@@ -22,6 +22,7 @@ import {
 import {
   categories,
   chains,
+  itemTypes,
   offers,
   products,
   watches,
@@ -49,6 +50,7 @@ const VALID_TARGET_TYPES: ReadonlySet<string> = new Set([
   "product",
   "brand",
   "category",
+  "item_type",
   "keyword",
 ]);
 
@@ -93,10 +95,12 @@ export class WatchService {
         watch: watches,
         productName: products.name,
         categoryName: categories.name,
+        itemTypeName: itemTypes.name,
       })
       .from(watches)
       .leftJoin(products, eq(watches.targetProductId, products.id))
       .leftJoin(categories, eq(watches.targetCategoryId, categories.id))
+      .leftJoin(itemTypes, eq(watches.targetItemTypeId, itemTypes.id))
       .orderBy(desc(watches.isActive), desc(watches.id))
       .all();
 
@@ -111,10 +115,12 @@ export class WatchService {
         watch: watches,
         productName: products.name,
         categoryName: categories.name,
+        itemTypeName: itemTypes.name,
       })
       .from(watches)
       .leftJoin(products, eq(watches.targetProductId, products.id))
       .leftJoin(categories, eq(watches.targetCategoryId, categories.id))
+      .leftJoin(itemTypes, eq(watches.targetItemTypeId, itemTypes.id))
       .where(eq(watches.id, id))
       .get();
 
@@ -135,6 +141,7 @@ export class WatchService {
       targetType: input.targetType,
       targetProductId: input.targetProductId ?? null,
       targetCategoryId: input.targetCategoryId ?? null,
+      targetItemTypeId: input.targetItemTypeId ?? null,
       targetQuery: input.targetQuery ?? null,
       conditionType: input.conditionType,
       thresholdValue: input.thresholdValue ?? null,
@@ -152,6 +159,7 @@ export class WatchService {
         targetType: validated.targetType,
         targetProductId: validated.targetProductId,
         targetCategoryId: validated.targetCategoryId,
+        targetItemTypeId: validated.targetItemTypeId,
         targetQuery: validated.targetQuery,
         conditionType: validated.conditionType,
         thresholdValue: validated.thresholdValue,
@@ -219,6 +227,13 @@ export class WatchService {
           ? null
           : existing.targetCategoryId;
 
+    const nextTargetItemTypeId =
+      patch.targetItemTypeId !== undefined
+        ? patch.targetItemTypeId
+        : targetTypeChanged
+          ? null
+          : existing.targetItemTypeId;
+
     const nextTargetQuery =
       patch.targetQuery !== undefined
         ? patch.targetQuery
@@ -256,6 +271,7 @@ export class WatchService {
       targetType: nextTargetType,
       targetProductId: nextTargetProductId,
       targetCategoryId: nextTargetCategoryId,
+      targetItemTypeId: nextTargetItemTypeId,
       targetQuery: nextTargetQuery,
       conditionType: nextConditionType,
       thresholdValue: nextThresholdValue,
@@ -273,6 +289,7 @@ export class WatchService {
         targetType: validated.targetType,
         targetProductId: validated.targetProductId,
         targetCategoryId: validated.targetCategoryId,
+        targetItemTypeId: validated.targetItemTypeId,
         targetQuery: validated.targetQuery,
         conditionType: validated.conditionType,
         thresholdValue: validated.thresholdValue,
@@ -318,11 +335,13 @@ export class WatchService {
         offer: offers,
         offerProductIdsJson: linkedProductIdsColumn,
         chain: chains,
+        itemTypeName: itemTypes.name,
       })
       .from(watchMatches)
       .innerJoin(watches, eq(watchMatches.watchId, watches.id))
       .innerJoin(offers, eq(watchMatches.offerId, offers.id))
       .innerJoin(chains, eq(offers.chainId, chains.id))
+      .leftJoin(itemTypes, eq(watches.targetItemTypeId, itemTypes.id))
       .orderBy(
         asc(watchMatches.isSeen),
         desc(watchMatches.matchedAt),
@@ -365,11 +384,13 @@ export class WatchService {
         offer: offers,
         offerProductIdsJson: linkedProductIdsColumn,
         chain: chains,
+        itemTypeName: itemTypes.name,
       })
       .from(watchMatches)
       .innerJoin(watches, eq(watchMatches.watchId, watches.id))
       .innerJoin(offers, eq(watchMatches.offerId, offers.id))
       .innerJoin(chains, eq(offers.chainId, chains.id))
+      .leftJoin(itemTypes, eq(watches.targetItemTypeId, itemTypes.id))
       .where(eq(watchMatches.id, id))
       .get();
 
@@ -439,6 +460,7 @@ export class WatchService {
       offer: typeof offers.$inferSelect;
       offerProductIdsJson: string;
       chain: typeof chains.$inferSelect;
+      itemTypeName: string | null;
     }>,
   ): Promise<WatchMatchDto[]> {
     if (rows.length === 0) {
@@ -494,6 +516,8 @@ export class WatchService {
         watchId: match.watchId,
         watchName: watch.name,
         watchTargetType: watch.targetType as WatchTargetType,
+        watchItemTypeName:
+          watch.targetType === "item_type" ? row.itemTypeName : null,
         watchConditionType: watch.conditionType as WatchConditionType,
         watchThresholdValue: watch.thresholdValue,
         watchThresholdUnit: (watch.thresholdUnit as StandardUnit | null) ?? null,
@@ -536,6 +560,7 @@ export class WatchService {
     targetType: WatchTargetType;
     targetProductId: string | null;
     targetCategoryId: string | null;
+    targetItemTypeId: string | null;
     targetQuery: string | null;
     conditionType: WatchConditionType;
     thresholdValue: number | null;
@@ -547,6 +572,7 @@ export class WatchService {
     targetType: WatchTargetType;
     targetProductId: string | null;
     targetCategoryId: string | null;
+    targetItemTypeId: string | null;
     targetQuery: string | null;
     conditionType: WatchConditionType;
     thresholdValue: number | null;
@@ -559,7 +585,7 @@ export class WatchService {
       !VALID_TARGET_TYPES.has(input.targetType)
     ) {
       throw new WatchValidationError(
-        "targetType skal være 'product', 'brand', 'category' eller 'keyword'",
+        "targetType skal være 'product', 'brand', 'category', 'item_type' eller 'keyword'",
       );
     }
 
@@ -578,6 +604,7 @@ export class WatchService {
 
     let targetProductId: string | null = null;
     let targetCategoryId: string | null = null;
+    let targetItemTypeId: string | null = null;
     let targetQuery: string | null = null;
     let derivedName = "";
 
@@ -617,6 +644,24 @@ export class WatchService {
       }
       targetCategoryId = category.id;
       derivedName = category.name;
+    } else if (input.targetType === "item_type") {
+      const rawId =
+        typeof input.targetItemTypeId === "string"
+          ? input.targetItemTypeId.trim()
+          : "";
+      if (!rawId) {
+        throw new WatchValidationError("targetItemTypeId skal angives");
+      }
+      const itemType = await this.db.db
+        .select({ id: itemTypes.id, name: itemTypes.name })
+        .from(itemTypes)
+        .where(eq(itemTypes.id, rawId))
+        .get();
+      if (!itemType) {
+        throw new WatchNotFoundError(`Vareart ikke fundet: ${rawId}`);
+      }
+      targetItemTypeId = itemType.id;
+      derivedName = itemType.name;
     } else {
       const rawQuery =
         typeof input.targetQuery === "string" ? input.targetQuery.trim() : "";
@@ -705,6 +750,7 @@ export class WatchService {
       targetType: input.targetType,
       targetProductId,
       targetCategoryId,
+      targetItemTypeId,
       targetQuery,
       conditionType: input.conditionType,
       thresholdValue,
@@ -718,6 +764,7 @@ export class WatchService {
     watch: typeof watches.$inferSelect;
     productName: string | null;
     categoryName: string | null;
+    itemTypeName: string | null;
   }): WatchDto {
     return {
       id: row.watch.id,
@@ -727,6 +774,8 @@ export class WatchService {
       targetProductName: row.productName,
       targetCategoryId: row.watch.targetCategoryId,
       targetCategoryName: row.categoryName,
+      targetItemTypeId: row.watch.targetItemTypeId,
+      targetItemTypeName: row.itemTypeName,
       targetQuery: row.watch.targetQuery,
       conditionType: row.watch.conditionType as WatchConditionType,
       thresholdValue: row.watch.thresholdValue,

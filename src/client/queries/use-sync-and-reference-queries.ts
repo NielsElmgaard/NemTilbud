@@ -8,6 +8,8 @@ import type {
   AppSettingsDto,
   CategoryDto,
   ChainDto,
+  ItemTypeDto,
+  ItemTypesResponse,
   SyncRunResponse,
   SyncStatusResponse,
   UpdateAppSettingsRequest,
@@ -15,6 +17,7 @@ import type {
 import {
   categoriesQueryKey,
   chainsQueryKey,
+  itemTypesQueryKey,
   offersQueryPrefix,
   productHistoryQueryPrefix,
   productsQueryKey,
@@ -28,6 +31,7 @@ import { fetchJson, fetchJsonOrNotFound } from "./api-client.js";
 
 const EMPTY_CHAINS: ChainDto[] = [];
 const EMPTY_CATEGORIES: CategoryDto[] = [];
+const EMPTY_ITEM_TYPES: ItemTypeDto[] = [];
 export const DEFAULT_SYNC_POLL_INTERVAL_MS = 2000;
 
 /** Invalidate all domain caches affected by a completed Circular sync. */
@@ -98,6 +102,24 @@ export function useCategoriesQuery(fetcher: typeof fetch, enabled = true) {
         "Kunne ikke hente kategorier",
       );
       return body.categories ?? EMPTY_CATEGORIES;
+    },
+    enabled,
+  });
+}
+
+/** Query the Item Types (ADR-0011) a Watch can target. */
+export function useItemTypesQuery(fetcher: typeof fetch, enabled: boolean) {
+  return useQuery({
+    queryKey: itemTypesQueryKey(),
+    queryFn: async ({ signal }) => {
+      const body = await fetchJsonOrNotFound<Partial<ItemTypesResponse>>(
+        fetcher,
+        "/api/item-types",
+        { signal },
+        { itemTypes: EMPTY_ITEM_TYPES },
+        "Kunne ikke hente varearter",
+      );
+      return body.itemTypes ?? EMPTY_ITEM_TYPES;
     },
     enabled,
   });

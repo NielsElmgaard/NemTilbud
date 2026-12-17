@@ -231,6 +231,7 @@ export class WatchEvaluator {
             targetType,
             targetProductId: watch.targetProductId,
             targetCategoryId: watch.targetCategoryId,
+            targetItemTypeId: watch.targetItemTypeId,
             targetQuery: watch.targetQuery,
             offer,
             linkedProducts,
@@ -304,6 +305,7 @@ export class WatchEvaluator {
     targetType: WatchTargetType;
     targetProductId: string | null;
     targetCategoryId: string | null;
+    targetItemTypeId: string | null;
     targetQuery: string | null;
     offer: typeof offers.$inferSelect;
     /** The Offer's linked Products: a target matches when any one does (ADR-0010). */
@@ -321,6 +323,14 @@ export class WatchEvaluator {
         return (
           params.targetCategoryId !== null &&
           params.resolvedCategoryId === params.targetCategoryId
+        );
+      case "item_type":
+        // A Watch whose Item Type is gone matches nothing, as no Product has it.
+        return (
+          params.targetItemTypeId !== null &&
+          params.linkedProducts.some(
+            (p) => p.itemTypeId === params.targetItemTypeId,
+          )
         );
       case "brand": {
         const query = params.targetQuery;

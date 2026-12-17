@@ -142,6 +142,9 @@ export function WatchMatchesView({
                     ) : null}
                     <span>
                       {match.watchName} ·{" "}
+                      {match.watchItemTypeName !== null
+                        ? `Vareart: ${match.watchItemTypeName} · `
+                        : null}
                       {formatWatchCondition(
                         match.watchConditionType,
                         match.watchThresholdValue,

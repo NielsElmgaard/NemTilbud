@@ -116,6 +116,17 @@ export interface CategoryDto {
   sortOrder: number;
 }
 
+/** An Item Type (ADR-0011), as a Watch picks it. */
+export interface ItemTypeDto {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface ItemTypesResponse {
+  itemTypes: ItemTypeDto[];
+}
+
 export interface ProductSummaryDto {
   id: string;
   name: string;
@@ -461,7 +472,12 @@ export interface ClearShoppingListResponse {
   scope: ClearShoppingListScope;
 }
 
-export type WatchTargetType = "product" | "brand" | "category" | "keyword";
+export type WatchTargetType =
+  | "product"
+  | "brand"
+  | "category"
+  | "item_type"
+  | "keyword";
 
 export type WatchConditionType = "any" | "max_total_price" | "max_unit_price";
 
@@ -473,6 +489,9 @@ export interface WatchDto {
   targetProductName: string | null;
   targetCategoryId: string | null;
   targetCategoryName: string | null;
+  /** An `item_type` Watch's Item Type (ADR-0011); its name is null once it is gone. */
+  targetItemTypeId: string | null;
+  targetItemTypeName: string | null;
   targetQuery: string | null;
   conditionType: WatchConditionType;
   thresholdValue: number | null;
@@ -492,6 +511,7 @@ export interface CreateWatchRequest {
   targetType: WatchTargetType;
   targetProductId?: string | null;
   targetCategoryId?: string | null;
+  targetItemTypeId?: string | null;
   targetQuery?: string | null;
   conditionType: WatchConditionType;
   thresholdValue?: number | null;
@@ -505,6 +525,7 @@ export interface UpdateWatchRequest {
   targetType?: WatchTargetType;
   targetProductId?: string | null;
   targetCategoryId?: string | null;
+  targetItemTypeId?: string | null;
   targetQuery?: string | null;
   conditionType?: WatchConditionType;
   thresholdValue?: number | null;
@@ -549,6 +570,8 @@ export interface WatchMatchDto {
   watchId: number;
   watchName: string;
   watchTargetType: WatchTargetType;
+  /** An `item_type` Watch's Item Type name (ADR-0011), else null. */
+  watchItemTypeName: string | null;
   watchConditionType: WatchConditionType;
   watchThresholdValue: number | null;
   watchThresholdUnit: StandardUnit | null;

@@ -204,6 +204,7 @@ CREATE TABLE IF NOT EXISTS watches (
   target_type TEXT NOT NULL,
   target_product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
   target_category_id TEXT REFERENCES categories(id),
+  target_item_type_id TEXT REFERENCES item_types(id),
   target_query TEXT,
   condition_type TEXT NOT NULL,
   threshold_value REAL,
@@ -278,6 +279,13 @@ const PRODUCTS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
 ];
 
 const ALIAS_RULES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  {
+    name: "target_item_type_id",
+    definition: "TEXT REFERENCES item_types(id)",
+  },
+];
+
+const WATCHES_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   {
     name: "target_item_type_id",
     definition: "TEXT REFERENCES item_types(id)",
@@ -397,6 +405,7 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "sync_runs", SYNC_RUNS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "products", PRODUCTS_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "alias_rules", ALIAS_RULES_COLUMN_MIGRATIONS);
+  ensureColumns(sqlite, "watches", WATCHES_COLUMN_MIGRATIONS);
   ensureOfferProductsIsOnlyLink(sqlite);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);

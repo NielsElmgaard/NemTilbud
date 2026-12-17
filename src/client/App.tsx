@@ -14,6 +14,7 @@ import type {
   CategoryDto,
   ChainDto,
   ClearShoppingListScope,
+  ItemTypeDto,
   CreateWatchRequest,
   OfferDto,
   ProductOfferGroupDto,
@@ -69,6 +70,7 @@ import {
   invalidateSyncDependentQueries,
   useCategoriesQuery,
   useChainsQuery,
+  useItemTypesQuery,
   useSettingsQuery,
   useSyncMutation,
   useSyncStatusQuery,
@@ -100,6 +102,7 @@ export interface AppProps {
 
 const EMPTY_CHAINS: ChainDto[] = [];
 const EMPTY_CATEGORIES: CategoryDto[] = [];
+const EMPTY_ITEM_TYPES: ItemTypeDto[] = [];
 const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
 
 const defaultFetch: typeof fetch = (input, init) =>
@@ -351,6 +354,12 @@ function AppContent({
     isBootstrapped &&
       (activeTab === "watch-matches" || hasOpenedCorrectionControls),
   );
+
+  const itemTypesQuery = useItemTypesQuery(
+    fetcher,
+    isBootstrapped && activeTab === "watch-matches",
+  );
+  const itemTypes = itemTypesQuery.data ?? EMPTY_ITEM_TYPES;
 
   const shoppingListQuery = useShoppingListQuery(
     fetcher,
@@ -1166,6 +1175,7 @@ function AppContent({
                 watches={watches}
                 chains={chains}
                 categories={categories}
+                itemTypes={itemTypes}
                 products={watchProductOptions}
                 isBusy={isUpdatingWatches}
                 onCreateWatch={handleCreateWatch}

@@ -533,6 +533,7 @@ const watchMatchesResponse: WatchMatchesResponse = {
       watchId: 1,
       watchName: "Billig agurk",
       watchTargetType: "keyword",
+      watchItemTypeName: null,
       watchConditionType: "max_total_price",
       watchThresholdValue: 6.5,
       watchThresholdUnit: null,
