@@ -262,6 +262,21 @@ describe("Backfill splits stored Alternative Offers (#107)", () => {
     expect(await readThroughApi(db)).toEqual(after);
   });
 
+  it("a combined Product that only a Shopping List entry for its Offer points at survives a second apply", async () => {
+    const { db, service } = setup();
+    db.sqlite.exec("DELETE FROM watches");
+
+    await service.run({ dryRun: false });
+    const second = await service.run({ dryRun: false });
+
+    expect(second.summary.hasChanges).toBe(false);
+    const after = await readThroughApi(db);
+    expect(after.productIds).toContain("prod:coca-cola-fanta");
+    expect(after.shoppingList.map((e) => e.productId)).toEqual([
+      "prod:coca-cola-fanta",
+    ]);
+  });
+
   it("the local CLI and the D1 CLI report the same split", async () => {
     const local = createDatabase(":memory:");
     const remote = createDatabase(":memory:");
@@ -297,7 +312,7 @@ describe("Backfill splits stored Alternative Offers (#107)", () => {
     const text = formatBackfillReportText(await service.run({ dryRun: true }));
 
     expect(text).toContain(
-      "Alternative tilbud: 3 splittet, -1 kombinerede produkter slettet",
+      "Alternative tilbud: 3 splittet, -1 kombinerede produkter slettet (tæller med i forældreløse)",
     );
     expect(text).toContain("Peger på kombinerede produkter (beholdes uden tilbud):");
     expect(text).toContain('  - Watch "Cola eller Fanta" -> prod:coca-cola-fanta');

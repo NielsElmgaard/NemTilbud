@@ -4,7 +4,7 @@ import type { StandardUnit } from "../../shared/types.js";
 import {
   AliasRuleOfferClassifier,
   hasCategoryReassignmentRule,
-  hasTitleReassignmentRule,
+  offerProductTitles,
 } from "../alias-rules/alias-rule-offer-classifier.js";
 import {
   AliasRulesService,
@@ -38,10 +38,7 @@ import {
   type ExistingOfferRow,
   OfferDuplicateReconciler,
 } from "../ingestion/offer-duplicate-reconciler.js";
-import {
-  alternativeTitles,
-  classifyAlternatives,
-} from "../matching/alternative-offers.js";
+import { classifyAlternatives } from "../matching/alternative-offers.js";
 import {
   makesProductNonFood,
   resolveOfferNonFood,
@@ -182,7 +179,10 @@ export interface BackfillAuditSummary {
   aliasRulesUpdatedCount: number;
   /** Alternative Offers newly linked to one Product per alternative (ADR-0010). */
   alternativeOffersSplitCount: number;
-  /** Combined Products deleted because nothing points at them any more. */
+  /**
+   * Combined Products deleted because nothing points at them any more; also
+   * counted in `orphanedProductsDeletedCount`.
+   */
   combinedProductsDeletedCount: number;
   hasChanges: boolean;
 }
@@ -856,6 +856,7 @@ export class BackfillService {
           },
         },
       });
+    // Every classification but an Alternative Offer's whole title tracks.
     const effectiveClassifier = freshOnlyClassifier(true);
     const untrackedClassifier = freshOnlyClassifier(false);
 
@@ -890,14 +891,12 @@ export class BackfillService {
       // As on sync, an Alternative Offer links to one Product per
       // alternative, unless a title-scoped Alias Rule assigns its whole
       // title to one Product (ADR-0010).
-      const titles = hasTitleReassignmentRule(
+      const titles = offerProductTitles(
         persistedAliasRules,
         offer.title,
         offer.description,
         aliasTargetCandidates,
-      )
-        ? [offer.title]
-        : alternativeTitles(offer.title, offer.description);
+      );
       const classificationInput = {
         title: offer.title,
         description: offer.description,
@@ -1339,7 +1338,12 @@ export class BackfillService {
       }
     }
     for (const row of existingShoppingListRows) {
-      if (row.productId && !row.selectedOfferId) {
+      // An entry for an Alternative Offer keeps its own Product (see below).
+      if (
+        row.productId &&
+        (!row.selectedOfferId ||
+          (newProductIdsByOfferId.get(row.selectedOfferId)?.length ?? 0) > 1)
+      ) {
         referencedZeroOfferProductIds.add(row.productId);
       }
     }
@@ -1353,7 +1357,7 @@ export class BackfillService {
     // linked to and that none of its alternatives keeps (ADR-0010).
     const combinedProductIds = new Set<string>();
     for (const plan of offerPlans) {
-      if (plan.alternatives.length === 0) {
+      if ((newProductIdsByOfferId.get(plan.offer.id)?.length ?? 0) < 2) {
         continue;
       }
       for (const productId of plan.offer.storedProductIds) {
@@ -1362,7 +1366,7 @@ export class BackfillService {
         }
       }
     }
-    const productIdsPointedAtByUser = new Set<string>(
+    const referencedProductIds = new Set<string>(
       [
         ...existingWatchRows.map((row) => row.targetProductId),
         ...existingShoppingListRows.map((row) => row.productId),
@@ -1381,7 +1385,7 @@ export class BackfillService {
       // A combined Product keeps whatever points at it, without Offers; it
       // never passes a reference on to the Product with most of its Offers.
       if (combinedProductIds.has(oldProd.id)) {
-        if (!productIdsPointedAtByUser.has(oldProd.id)) {
+        if (!referencedProductIds.has(oldProd.id)) {
           productsToDelete.push(oldProd);
           combinedProductsDeletedCount += 1;
         }
@@ -2131,7 +2135,7 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     `Flettede dublet-tilbud: ${summary.duplicateOffersMergedCount}`,
     `Produkter: +${summary.productsCreatedCount} oprettet, ${summary.productsUpdatedCount} opdateret, ${summary.productsMergedCount} flettet, ${summary.productsSplitCount} splittet, -${summary.orphanedProductsDeletedCount} forældreløse slettet`,
     `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, watches=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
-    `Alternative tilbud: ${summary.alternativeOffersSplitCount} splittet, -${summary.combinedProductsDeletedCount} kombinerede produkter slettet`,
+    `Alternative tilbud: ${summary.alternativeOffersSplitCount} splittet, -${summary.combinedProductsDeletedCount} kombinerede produkter slettet (tæller med i forældreløse)`,
   ];
 
   const references = report.combinedProductReferences;
