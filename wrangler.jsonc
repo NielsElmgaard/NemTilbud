@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "nemtilbud",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "742aa6c6-3486-4d80-91cc-e55a6e1282df",
       "migrations_dir": "migrations/d1"
     }
   ]
