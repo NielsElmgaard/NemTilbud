@@ -9,6 +9,7 @@ import type {
 import type {
   OfferDto,
   OffersResponse,
+  ProductsResponse,
   WatchMatchesResponse,
 } from "../../src/shared/types.js";
 
@@ -237,5 +238,34 @@ describe("Sync splits Alternative Offers (#105)", () => {
         .get("Coca-Cola eller Fanta")!
         .products.map((p) => p.id),
     ).toEqual([target.id]);
+  });
+
+  it("puts a wine alternative named only by its name in the wine Category of its Offer, without its vintage (#137)", async () => {
+    const title =
+      "THOR APPASSIMENTO, PETER WEINBACH RIESLING MEDIUM DRY ELLER CRUDO 2025";
+    const { db, app, sync, offersByTitle } = setup({
+      meny: [
+        offer("meny", "wine", title, "Italien/Tyskland. 75 cl. Literpris 73,33."),
+      ],
+    });
+    closables.push(db);
+    await sync();
+
+    const linkedIds = (await offersByTitle())
+      .get(title)!
+      .products.map((p) => p.id);
+    const { products } = (await (
+      await app.request("/api/products")
+    ).json()) as ProductsResponse;
+    expect(
+      products
+        .filter((p) => linkedIds.includes(p.id))
+        .map((p) => [p.name, p.categoryId])
+        .sort(),
+    ).toEqual([
+      ["Crudo", "oel-vin-og-spiritus"],
+      ["Peter Weinbach Riesling Medium Dry", "oel-vin-og-spiritus"],
+      ["Thor Appassimento", "oel-vin-og-spiritus"],
+    ]);
   });
 });

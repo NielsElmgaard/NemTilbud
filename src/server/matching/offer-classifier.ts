@@ -20,6 +20,12 @@ export interface OfferClassificationInput {
   chainId: string;
   existingProducts: readonly ExistingProductCandidate[];
   categories: readonly CategoryReference[];
+  /**
+   * The Category to use when the Offer's own text gives only the fallback
+   * food Category: an Alternative Offer's alternative passes the Category of
+   * beer, wine and spirits its whole Offer is in (#137). Left out otherwise.
+   */
+  inheritedCategoryId?: string;
 }
 
 export interface OfferClassificationResult {
@@ -47,6 +53,8 @@ export interface OfferClassifier {
 
 export const NONFOOD_CATEGORY_ID = "nonfood-og-diverse";
 export const FALLBACK_FOOD_CATEGORY_ID = "kolonial-og-konserves";
+/** The Category of beer, wine and spirits (Øl, vin & spiritus). */
+export const BEER_WINE_SPIRITS_CATEGORY_ID = "oel-vin-og-spiritus";
 
 export function isNonFoodCategory(categoryId: string): boolean {
   return categoryId === NONFOOD_CATEGORY_ID;
@@ -2315,10 +2323,10 @@ export function classifyCategoryFromOfferText(
       return fromDescription;
     }
     if (
-      validCategoryIds.has("oel-vin-og-spiritus") &&
+      validCategoryIds.has(BEER_WINE_SPIRITS_CATEGORY_ID) &&
       /\b\d+(?:[.,]\d+)?\s*%\s*alc\b/i.test(lowerDesc)
     ) {
-      return "oel-vin-og-spiritus";
+      return BEER_WINE_SPIRITS_CATEGORY_ID;
     }
   }
 
@@ -2342,6 +2350,32 @@ export function classifyOfferCategory(
     classifyCategoryFromOfferText(title, description, validCategoryIds) ??
     fallbackFoodCategory(validCategoryIds)
   );
+}
+
+/**
+ * The Category a classification input is classified into, before any Product
+ * is matched: the one its text gives (see {@link classifyOfferCategory}), or
+ * its inherited Category when the text gives only the fallback food Category.
+ */
+export function classifyInputCategory(
+  input: Pick<
+    OfferClassificationInput,
+    "title" | "description" | "isNonFood" | "categories" | "inheritedCategoryId"
+  >,
+): string {
+  const validCategoryIds = new Set(input.categories.map((c) => c.id));
+  const categoryId = classifyOfferCategory(
+    input.title,
+    input.description,
+    input.isNonFood,
+    validCategoryIds,
+  );
+  const inherited = input.inheritedCategoryId;
+  return categoryId === FALLBACK_FOOD_CATEGORY_ID &&
+    inherited !== undefined &&
+    validCategoryIds.has(inherited)
+    ? inherited
+    : categoryId;
 }
 
 /** Computes Jaccard token similarity between two normalized token arrays. */
@@ -2534,7 +2568,6 @@ export function splitNormalizedKey(normalizedKey: string): string[] {
  * The Category whose Products leave a vintage out of their key and name: a
  * year on a wine, beer or spirit does not make a different Product (#92).
  */
-const VINTAGE_CATEGORY_ID = "oel-vin-og-spiritus";
 
 /**
  * A vintage: a standalone four-digit year from 1950 to 2099, not part of a
@@ -2551,7 +2584,7 @@ const VINTAGE_PATTERN =
  * title keeps it.
  */
 function stripVintages(text: string, categoryId: string): string {
-  if (categoryId !== VINTAGE_CATEGORY_ID) {
+  if (categoryId !== BEER_WINE_SPIRITS_CATEGORY_ID) {
     return text;
   }
   return text.replace(VINTAGE_PATTERN, " ").replace(/\s+/g, " ").trim();
@@ -2723,12 +2756,7 @@ export class DeterministicOfferClassifier implements OfferClassifier {
   private classifyProduct(
     input: OfferClassificationInput,
   ): OfferClassificationResult {
-    const categoryId = classifyOfferCategory(
-      input.title,
-      input.description,
-      input.isNonFood,
-      new Set(input.categories.map((c) => c.id)),
-    );
+    const categoryId = classifyInputCategory(input);
 
     const { cleanedTitle, brand, remainder, normalizedKey } =
       computeOfferNormalizedKey(input.title, input.description, categoryId);

@@ -6,6 +6,7 @@ import type {
   OfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
+  classifyInputCategory,
   classifyOfferCategory,
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
@@ -231,12 +232,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
       input.title,
       input.description,
-      classifyOfferCategory(
-        input.title,
-        input.description,
-        input.isNonFood,
-        validCategoryIds,
-      ),
+      classifyInputCategory(input),
     );
 
     // 1. Exact raw-title reassignment to a canonical Product (highest specificity)

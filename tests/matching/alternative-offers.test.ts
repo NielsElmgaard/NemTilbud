@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { alternativeTitles } from "../../src/server/matching/alternative-offers.js";
-import { computeOfferNormalizedKey } from "../../src/server/matching/offer-classifier.js";
+import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
+import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../../src/server/matching/alternative-offers.js";
+import {
+  computeOfferNormalizedKey,
+  DeterministicOfferClassifier,
+} from "../../src/server/matching/offer-classifier.js";
 
 /**
  * Splitting an Alternative Offer's Circular title into one title per
@@ -228,5 +235,82 @@ describe("alternativeTitles: preparation words (#98)", () => {
     expect(
       computeOfferNormalizedKey("Kold- og varmrøget laks", null, "fisk-og-skaldyr").normalizedKey,
     ).toBe("kold-varmroeget-laks");
+  });
+});
+
+/**
+ * An alternative whose own text gives only the fallback food Category takes
+ * the Category of beer, wine and spirits when the whole Offer is in it (#137).
+ */
+describe("classifyAlternatives: wine-only Category inheritance (#137)", () => {
+  const categories = INITIAL_CATEGORIES.map(({ id, name }) => ({ id, name }));
+
+  function classify(title: string, description: string | null) {
+    return classifyAlternatives(
+      new DeterministicOfferClassifier(),
+      {
+        title,
+        description,
+        isNonFood: false,
+        chainId: "meny",
+        existingProducts: [],
+        categories,
+      },
+      alternativeTitles(title, description),
+    ).map(({ title: alternative, classification }) => ({
+      title: alternative,
+      categoryId: classification.categoryId,
+      normalizedKey: classification.normalizedKey,
+      productName: classification.productName,
+    }));
+  }
+
+  it("puts a wine named only by its name in the wine Category, without its vintage", () => {
+    const crudo = classify(
+      "THOR APPASSIMENTO, PETER WEINBACH RIESLING MEDIUM DRY ELLER CRUDO 2025",
+      "Italien/Tyskland. 75 cl. Literpris 73,33.",
+    ).find((alternative) => /crudo/i.test(alternative.title));
+    expect(crudo).toEqual({
+      title: expect.stringMatching(/crudo/i),
+      categoryId: "oel-vin-og-spiritus",
+      normalizedKey: "crudo",
+      productName: "Crudo",
+    });
+  });
+
+  it("puts every alternative of a wine Offer in the wine Category", () => {
+    const alternatives = classify(
+      "DOMAINE LEYRE-LOUP MORGON 2022, PORTO VALDOURO 10 YEARS OLD PORT ELLER MONT FERRUTX PLÀ I LLEVANT MALLORCA",
+      null,
+    );
+    expect(alternatives).toHaveLength(3);
+    expect(alternatives.map((a) => a.categoryId)).toEqual([
+      "oel-vin-og-spiritus",
+      "oel-vin-og-spiritus",
+      "oel-vin-og-spiritus",
+    ]);
+  });
+
+  it("keeps a concrete Category the alternative's own text gives", () => {
+    const alternatives = classify("Irma Manchego ost eller rødvin", null);
+    expect(alternatives.map((a) => a.categoryId)).toEqual([
+      "ost",
+      "oel-vin-og-spiritus",
+    ]);
+  });
+
+  it("does not inherit any other concrete Category", () => {
+    const dressing = classify("Super Kræs dressing eller kebabbrød", null).find(
+      (alternative) => /dressing/i.test(alternative.title),
+    );
+    expect(dressing?.categoryId).toBe("kolonial-og-konserves");
+  });
+
+  it("leaves alternatives of a fallback-Category Offer in the fallback Category", () => {
+    const alternatives = classify("Crudo 2025 eller Ornello 2023", null);
+    expect(alternatives.map((a) => a.categoryId)).toEqual([
+      "kolonial-og-konserves",
+      "kolonial-og-konserves",
+    ]);
   });
 });
