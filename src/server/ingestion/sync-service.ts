@@ -702,6 +702,7 @@ export class SyncService {
       title,
       description,
       classification.normalizedKey,
+      classification.categoryId,
       context.validCategoryIds,
     );
     const { categoryId, isNonFood } = resolveOfferNonFood({

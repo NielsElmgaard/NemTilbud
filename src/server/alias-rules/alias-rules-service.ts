@@ -265,6 +265,7 @@ export class AliasRulesService {
       const computedKey = computeOfferNormalizedKey(
         offer.title,
         offer.description,
+        sourceProduct.categoryId,
       ).normalizedKey;
       if (computedKey && computedKey !== sourceProduct.normalizedKey) {
         extraKeysSet.add(computedKey);

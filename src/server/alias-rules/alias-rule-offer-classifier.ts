@@ -6,6 +6,7 @@ import type {
   OfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
+  classifyOfferCategory,
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
   productItemType,
@@ -111,6 +112,7 @@ export function hasCategoryReassignmentRule(
   title: string,
   description: string | null,
   resolvedNormalizedKey: string,
+  classifiedCategoryId: string,
   validCategoryIds: ReadonlySet<string>,
 ): boolean {
   if (rules.length === 0) {
@@ -120,6 +122,7 @@ export function hasCategoryReassignmentRule(
   const { normalizedKey: computedKey } = computeOfferNormalizedKey(
     title,
     description,
+    classifiedCategoryId,
   );
   return rules.some(
     (r) =>
@@ -226,6 +229,7 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
       input.title,
       input.description,
+      classifyOfferCategory(input),
     );
 
     // 1. Exact raw-title reassignment to a canonical Product (highest specificity)

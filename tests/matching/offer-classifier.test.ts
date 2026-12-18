@@ -169,7 +169,7 @@ describe("DeterministicOfferClassifier (#14)", () => {
 
 describe("computeOfferNormalizedKey keeps one-character tokens (#85)", () => {
   const keyOf = (title: string) =>
-    computeOfferNormalizedKey(title, null).normalizedKey;
+    computeOfferNormalizedKey(title, null, "koed-og-fjerkrae").normalizedKey;
 
   it.each([
     ["Netto hakket oksekød 4-7%", "Netto hakket oksekød"],
@@ -201,12 +201,12 @@ describe("A Brand repeated across a slash is read once (#89)", () => {
     ["ESMARA/ ESMARA MEN Hjemmesko", "[1] 36/37-40/41\n[2] 41/42-45/46", "esmara-men-hjemmesko", "ESMARA MEN Hjemmesko"],
     ["ESMARA/ESMARA MEN [ 1 ] Pyjamas", null, "esmara-men-pyjamas", "ESMARA MEN Pyjamas"],
   ])("keys and names %s like its sibling Products", (title, description, key, name) => {
-    expect(computeOfferNormalizedKey(title, description).normalizedKey).toBe(key);
+    expect(computeOfferNormalizedKey(title, description, "nonfood-og-diverse").normalizedKey).toBe(key);
     expect(classifyTitle(title, { description }).productName).toBe(name);
   });
 
   it("keys a slash between two different Brands as before", () => {
-    expect(computeOfferNormalizedKey("TUBORG/CARLSBERG Øl", null).normalizedKey).toBe(
+    expect(computeOfferNormalizedKey("TUBORG/CARLSBERG Øl", null, "oel-vin-og-spiritus").normalizedKey).toBe(
       "tuborg-carlsberg-oel",
     );
   });
@@ -221,7 +221,7 @@ describe("MADVÆRKET private label (#122)", () => {
     const result = classifyTitle(title);
     expect(result.brand).toBe("MADVÆRKET");
     expect(result.normalizedKey).toBe(key);
-    expect(computeOfferNormalizedKey(title, null).normalizedKey).toBe(key);
+    expect(computeOfferNormalizedKey(title, null, "koed-og-fjerkrae").normalizedKey).toBe(key);
   });
 });
 
@@ -263,5 +263,56 @@ describe("A different set of meats is a different Product (#135)", () => {
 
     expect(result.matchedExistingProduct).toBe(true);
     expect(result.productId).toBe(existing.productId);
+  });
+});
+
+describe("A vintage year does not make a different Product (#92)", () => {
+  it("keys and names a wine without its vintage", () => {
+    const result = classifyTitle("Riva Leone Barolo 2021");
+    expect(result.categoryId).toBe("oel-vin-og-spiritus");
+    expect(result.normalizedKey).toBe("riva-leone-barolo");
+    expect(result.productName).toBe("Riva Leone Barolo");
+  });
+
+  it("matches the next vintage of a wine to the same Product", () => {
+    const first = classifyTitle("Riva Leone Barolo 2021");
+    const second = classifyTitle("Riva Leone Barolo 2022", {
+      existingProducts: [
+        {
+          id: first.productId,
+          name: first.productName,
+          normalizedKey: first.normalizedKey,
+          brand: first.brand,
+          categoryId: first.categoryId,
+        },
+      ],
+    });
+    expect(second.matchedExistingProduct).toBe(true);
+    expect(second.productId).toBe(first.productId);
+  });
+
+  const keyOf = (title: string, categoryId: string) =>
+    computeOfferNormalizedKey(title, null, categoryId).normalizedKey;
+
+  it.each([
+    ["Riva Leone Barolo 2022", "riva-leone-barolo"],
+    ["Tuborg Julebryg 2025", "tuborg-julebryg"],
+    ["Tuborg Julebryg 2026", "tuborg-julebryg"],
+    [
+      "Montegoli 2012 Amarone della Valpolicella Classico DOCG",
+      "montegoli-amarone-della-valpolicella-classico-docg",
+    ],
+  ])("keys %s in the wine Category without its vintage", (title, key) => {
+    expect(keyOf(title, "oel-vin-og-spiritus")).toBe(key);
+  });
+
+  it("keeps a year before 1950, such as a founding year", () => {
+    expect(keyOf("Carlsberg 1883", "oel-vin-og-spiritus")).toBe("carlsberg-1883");
+  });
+
+  it("keeps a year outside the wine Category", () => {
+    expect(keyOf("Årskalendere 2027", "nonfood-og-diverse")).toBe(
+      "aarskalendere-2027",
+    );
   });
 });
