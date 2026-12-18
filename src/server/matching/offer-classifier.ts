@@ -263,7 +263,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Salling", aliases: ["salling"] },
   { canonical: "Gestus", aliases: ["gestus"] },
   { canonical: "First Price", aliases: ["first price"] },
-  { canonical: "X-tra", aliases: ["x-tra"] },
+  { canonical: "X-tra", aliases: ["x-tra", "xtra!", "xtra"] },
   { canonical: "Milbona", aliases: ["milbona"] },
   { canonical: "Chef Select", aliases: ["chef select"] },
   // Mixed-circular nonfood brands
@@ -1940,6 +1940,11 @@ const CLAUSE_PREPOSITIONS = new Set([
   "over",
   "under",
 ]);
+
+/** Whether `word` starts a clause after the main one ("lår i marinade"). */
+export function isClausePreposition(word: string): boolean {
+  return CLAUSE_PREPOSITIONS.has(word.toLowerCase());
+}
 
 const TRAILING_DESCRIPTOR_WORDS = new Set([
   "økologisk",

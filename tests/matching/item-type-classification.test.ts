@@ -132,13 +132,13 @@ describe("Item Type classification (ADR-0011, #125)", () => {
 
   it("gives no Item Type to a Product named for several alternatives", () => {
     expect(
-      classify("Xtra kyllingebryst eller -inderfilet", {
+      classify("Kyllingebryst eller kalkunbryst", {
         existingProducts: [
           {
-            id: "prod:xtra-kyllingebryst-eller-inderfilet",
-            name: "Xtra kyllingebryst eller -inderfilet",
+            id: "prod:kyllingebryst-eller-kalkunbryst",
+            name: "Kyllingebryst eller kalkunbryst",
             normalizedKey: computeOfferNormalizedKey(
-              "Xtra kyllingebryst eller -inderfilet",
+              "Kyllingebryst eller kalkunbryst",
               null,
             ).normalizedKey,
             brand: null,
@@ -231,5 +231,18 @@ describe("Item Type classification (ADR-0011, #125)", () => {
         productItemType("Flæskesteg Af Dansk Gris", "kolonial-og-konserves", false),
       ).toBeNull();
     });
+  });
+});
+
+describe("Alternatives sharing a first part (ADR-0010, #130)", () => {
+  it("gives Kyllingebrystfilet to the breast alternative and no Item Type to the other", () => {
+    const itemTypes = [
+      "Rose kyllingebrystfilet",
+      "Rose hele kyllingelår",
+      "Xtra! kyllingebryst",
+      "Xtra! kyllingeinderfilet",
+    ].map((title) => classify(title, { chainId: "365discount" }).itemTypeId);
+
+    expect(itemTypes).toEqual(["kyllingebrystfilet", null, "kyllingebrystfilet", null]);
   });
 });

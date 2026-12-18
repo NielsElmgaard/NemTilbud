@@ -188,3 +188,10 @@ describe("computeOfferNormalizedKey keeps one-character tokens (#85)", () => {
     expect(keyOf("Flæsk i skiver")).toBe("flaesk-skiver");
   });
 });
+
+describe("X-tra private label (#130)", () => {
+  it("recognises Xtra and Xtra! as X-tra", () => {
+    expect(classifyTitle("Xtra! kyllingebryst", { chainId: "365discount" }).brand).toBe("X-tra");
+    expect(classifyTitle("Xtra pasta", { chainId: "365discount" }).brand).toBe("X-tra");
+  });
+});

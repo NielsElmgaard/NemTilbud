@@ -66,8 +66,61 @@ describe("alternativeTitles (#105)", () => {
     expect(alternativeTitles("Skinke- eller hamburgerryg", null)).toEqual([
       "Skinke- eller hamburgerryg",
     ]);
+  });
+
+  it("gives an alternative that starts with a hyphen the first part of the compound before it (#130)", () => {
     expect(alternativeTitles("Kyllingebryst eller -lår", null)).toEqual([
-      "Kyllingebryst eller -lår",
+      "Kyllingebryst",
+      "kyllingelår",
+    ]);
+  });
+
+  it("puts the first part on the last word and keeps the text before the compound (#130)", () => {
+    expect(
+      alternativeTitles("Rose kyllingebrystfilet eller -hele lår", null),
+    ).toEqual(["Rose kyllingebrystfilet", "Rose hele kyllingelår"]);
+    expect(
+      alternativeTitles("Xtra! kyllingebryst eller -inderfilet", null),
+    ).toEqual(["Xtra! kyllingebryst", "Xtra! kyllingeinderfilet"]);
+  });
+
+  it("puts the first part on the last word before a preposition (#130)", () => {
+    expect(
+      alternativeTitles("Kyllingebryst eller -lår i marinade", null),
+    ).toEqual(["Kyllingebryst", "kyllingelår i marinade"]);
+  });
+
+  it("gives each of several hyphen-led alternatives the first part (#130)", () => {
+    expect(
+      alternativeTitles("Kyllingebryst, -lår eller -vinger", null),
+    ).toEqual(["Kyllingebryst", "kyllingelår", "kyllingevinger"]);
+  });
+
+  it("takes a first part followed by a hyphen (#130)", () => {
+    expect(
+      alternativeTitles("Kyllinge-brystfilet eller -lår", null),
+    ).toEqual(["Kyllinge-brystfilet", "kyllingelår"]);
+  });
+
+  it("takes the first part of the compound nearest the hyphen (#130)", () => {
+    expect(
+      alternativeTitles("Grillede kalkunbryst og kyllingebryst eller -lår", null),
+    ).toEqual([
+      "Grillede kalkunbryst og kyllingebryst",
+      "Grillede kalkunbryst og kyllingelår",
+    ]);
+  });
+
+  it("writes the first part in capitals in an all-capitals title (#130)", () => {
+    expect(alternativeTitles("KYLLINGEBRYST ELLER -LÅR", null)).toEqual([
+      "KYLLINGEBRYST",
+      "KYLLINGELÅR",
+    ]);
+  });
+
+  it("does not split a hyphen-led alternative with no listed first part before it (#130)", () => {
+    expect(alternativeTitles("Laksefilet eller -steg", null)).toEqual([
+      "Laksefilet eller -steg",
     ]);
   });
 

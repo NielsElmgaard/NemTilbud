@@ -35,8 +35,19 @@ const EMPTY_DATA_SOURCE: CircularDataSource = {
   },
 };
 
+/** An Alternative Offer and the combined Product it is linked to. */
+interface CombinedOffer {
+  chainId: string;
+  offerKey: string;
+  productId: string;
+  normalizedKey: string;
+  title: string;
+  brand: string | null;
+  categoryId: string;
+}
+
 /** A combined Product, as sync made one for the whole "eller" title before #105. */
-const COMBINED = [
+const COMBINED: readonly CombinedOffer[] = [
   {
     chainId: "netto",
     offerKey: "cola",
@@ -64,10 +75,64 @@ const COMBINED = [
     brand: "Pepsi",
     categoryId: "drikkevarer",
   },
-] as const;
+];
 
-function offerId(combined: (typeof COMBINED)[number]): string {
+function offerId(combined: CombinedOffer): string {
   return `${combined.chainId}:fake:${combined.chainId}-w49:${combined.offerKey}`;
+}
+
+/** One Alternative Offer, linked to its combined Product. */
+function seedCombinedOffer(db: AppDatabase, combined: CombinedOffer): void {
+  const sqlite = db.sqlite!;
+  const circularId = `fake:${combined.chainId}-w49`;
+  sqlite
+    .prepare(
+      `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
+         valid_to, published_at, is_non_food, offer_count, raw_snapshot,
+         first_synced_at, last_synced_at)
+       VALUES (?, ?, 'fake', ?, 'Uge 49', '2026-11-28T23:00:00.000Z',
+         '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 0, 1, '{}', ?, ?)`,
+    )
+    .run(circularId, combined.chainId, `${combined.chainId}-w49`, SYNCED_AT, SYNCED_AT);
+  sqlite
+    .prepare(
+      `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      combined.productId,
+      combined.title,
+      combined.normalizedKey,
+      combined.brand,
+      combined.categoryId,
+      SYNCED_AT,
+      SYNCED_AT,
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO offers (id, chain_id, circular_id, source, external_id, title,
+         description, total_price, valid_from, valid_to, published_at,
+         circular_page, is_non_food, category_id, brand,
+         unit_price_min, unit_price_max, standard_unit, min_buy_quantity,
+         pack_size_display, raw_snapshot, first_synced_at, last_synced_at)
+       VALUES (?, ?, ?, 'fake', ?, ?, '1,5 l', 15, '2026-11-28T23:00:00.000Z',
+         '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 1, 0, ?, ?,
+         10, 10, 'l', 1, '1,5 l', '{}', ?, ?)`,
+    )
+    .run(
+      offerId(combined),
+      combined.chainId,
+      circularId,
+      combined.offerKey,
+      combined.title,
+      combined.categoryId,
+      combined.brand,
+      SYNCED_AT,
+      SYNCED_AT,
+    );
+  sqlite
+    .prepare(`INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)`)
+    .run(offerId(combined), combined.productId);
 }
 
 /**
@@ -79,55 +144,7 @@ function offerId(combined: (typeof COMBINED)[number]): string {
 function seedCombinedProducts(db: AppDatabase): void {
   const sqlite = db.sqlite!;
   for (const combined of COMBINED) {
-    const circularId = `fake:${combined.chainId}-w49`;
-    sqlite
-      .prepare(
-        `INSERT INTO circulars (id, chain_id, source, external_id, label, valid_from,
-           valid_to, published_at, is_non_food, offer_count, raw_snapshot,
-           first_synced_at, last_synced_at)
-         VALUES (?, ?, 'fake', ?, 'Uge 49', '2026-11-28T23:00:00.000Z',
-           '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 0, 1, '{}', ?, ?)`,
-      )
-      .run(circularId, combined.chainId, `${combined.chainId}-w49`, SYNCED_AT, SYNCED_AT);
-    sqlite
-      .prepare(
-        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        combined.productId,
-        combined.title,
-        combined.normalizedKey,
-        combined.brand,
-        combined.categoryId,
-        SYNCED_AT,
-        SYNCED_AT,
-      );
-    sqlite
-      .prepare(
-        `INSERT INTO offers (id, chain_id, circular_id, source, external_id, title,
-           description, total_price, valid_from, valid_to, published_at,
-           circular_page, is_non_food, category_id, brand,
-           unit_price_min, unit_price_max, standard_unit, min_buy_quantity,
-           pack_size_display, raw_snapshot, first_synced_at, last_synced_at)
-         VALUES (?, ?, ?, 'fake', ?, ?, '1,5 l', 15, '2026-11-28T23:00:00.000Z',
-           '2026-12-05T22:59:59.000Z', '2026-11-25T10:00:00.000Z', 1, 0, ?, ?,
-           10, 10, 'l', 1, '1,5 l', '{}', ?, ?)`,
-      )
-      .run(
-        offerId(combined),
-        combined.chainId,
-        circularId,
-        combined.offerKey,
-        combined.title,
-        combined.categoryId,
-        combined.brand,
-        SYNCED_AT,
-        SYNCED_AT,
-      );
-    sqlite
-      .prepare(`INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)`)
-      .run(offerId(combined), combined.productId);
+    seedCombinedOffer(db, combined);
   }
 
   sqlite
@@ -144,7 +161,7 @@ function seedCombinedProducts(db: AppDatabase): void {
        VALUES ('offer', 'Coca-Cola eller Fanta', 1, 0, ?, 'prod:coca-cola-fanta',
          'drikkevarer', ?, ?)`,
     )
-    .run(offerId(COMBINED[0]), SYNCED_AT, SYNCED_AT);
+    .run(offerId(COMBINED[0]!), SYNCED_AT, SYNCED_AT);
   sqlite
     .prepare(
       `INSERT INTO alias_rules (rule_type, match_scope, match_key, source_label,
@@ -274,6 +291,34 @@ describe("Backfill splits stored Alternative Offers (#107)", () => {
     expect(after.shoppingList.map((e) => e.productId)).toEqual([
       "prod:coca-cola-fanta",
     ]);
+  });
+
+  it("splits a combined Product whose second alternative starts with a hyphen (#130)", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    seedCombinedOffer(db, {
+      chainId: "365discount",
+      offerKey: "rose",
+      productId: "prod:rose-kyllingebrystfilet-hele-laar",
+      normalizedKey: "rose-kyllingebrystfilet-hele-laar",
+      title: "Rose kyllingebrystfilet eller -hele lår",
+      brand: null,
+      categoryId: "koed-og-fjerkrae",
+    });
+
+    const report = await new BackfillService({ db, clock: () => NOW }).run({
+      dryRun: false,
+    });
+
+    expect(report.summary.alternativeOffersSplitCount).toBe(1);
+    expect((await readThroughApi(db)).productNamesByOfferTitle).toEqual(
+      new Map([
+        [
+          "Rose kyllingebrystfilet eller -hele lår",
+          ["Rose hele kyllingelår", "Rose kyllingebrystfilet"],
+        ],
+      ]),
+    );
   });
 
   it("the local CLI and the D1 CLI report the same split", async () => {
