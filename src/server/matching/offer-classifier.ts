@@ -2570,6 +2570,14 @@ const PRODUCT_TYPE_DISCRIMINATOR_GROUPS: readonly (readonly string[])[] = [
   ["sukkerfri", "sukkerfrie"],
   ["vegansk", "veganske", "vegan"],
   ["oekologisk", "oekologiske", "oeko"],
+  // Each meat is its own group, so hakket grisekød and hakket grise- og
+  // kalvekød stay different Products (#135).
+  ["grisekoed"],
+  ["kalvekoed"],
+  ["oksekoed"],
+  ["kyllingekoed"],
+  ["lammekoed"],
+  ["kalkunkoed"],
 ];
 
 function hasDiscriminatorMismatch(

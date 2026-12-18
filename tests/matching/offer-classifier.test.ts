@@ -224,3 +224,44 @@ describe("MADVÆRKET private label (#122)", () => {
     expect(computeOfferNormalizedKey(title, null).normalizedKey).toBe(key);
   });
 });
+
+describe("A different set of meats is a different Product (#135)", () => {
+  it.each([
+    ["lidl", "MADVÆRKET Hakket grise- og kalvekød", "MADVÆRKET hakket grisekød"],
+    ["lidl", "MADVÆRKET hakket grisekød", "MADVÆRKET Hakket grise- og kalvekød"],
+    ["lidl", "MADVÆRKET Hakket grise- og kalvekød", "MADVÆRKET hakket kalvekød"],
+    ["lidl", "MADVÆRKET hakket kalvekød", "MADVÆRKET Hakket grise- og kalvekød"],
+    [
+      "rema-1000",
+      "REMA 1000 Hakket dansk grise- og kalvekød 8-12%",
+      "REMA 1000 Hakket dansk grisekød 8-12%",
+    ],
+    [
+      "rema-1000",
+      "REMA 1000 Hakket dansk grisekød 8-12%",
+      "REMA 1000 Hakket dansk grise- og kalvekød 8-12%",
+    ],
+  ])("(%s) does not put %s and %s on one Product", (chainId, existingTitle, title) => {
+    const existing = classifyTitle(existingTitle, { chainId });
+    const result = classifyTitle(title, {
+      chainId,
+      existingProducts: [toExistingProduct(existing)],
+    });
+
+    expect(result.matchedExistingProduct).toBe(false);
+    expect(result.productId).not.toBe(existing.productId);
+  });
+
+  it("still matches Offers with the same meats", () => {
+    const existing = classifyTitle("REMA 1000 Hakket dansk grise- og kalvekød 8-12%", {
+      chainId: "rema-1000",
+    });
+    const result = classifyTitle("REMA 1000 Hakket grise- og kalvekød 8-12%", {
+      chainId: "rema-1000",
+      existingProducts: [toExistingProduct(existing)],
+    });
+
+    expect(result.matchedExistingProduct).toBe(true);
+    expect(result.productId).toBe(existing.productId);
+  });
+});
