@@ -46,11 +46,11 @@ def within(snapshot: dict) -> dict:
         chains_by_hash[h].add(offer["chain"])
         catalogs_by_hash[h].add((offer["chain"], offer["catalog"]))
         offers_by_hash[h].add(offer_id)
-        hashes_by_key[(norm(v["name"]), v["unitSize"], v["unitSymbol"])].add(h)
+        hashes_by_key[variant_key(v)].add(h)
     for offer in snapshot["offers"].values():
         seen: dict[tuple, str | None] = {}
         for v in offer["variants"]:
-            key = (norm(v["name"]), v["unitSize"], v["unitSymbol"])
+            key = variant_key(v)
             if key in seen:
                 duplicates["pairs"] += 1
                 duplicates["same hash"] += seen[key] == v["hash"]
@@ -58,6 +58,9 @@ def within(snapshot: dict) -> dict:
                 seen[key] = v["hash"]
 
     multi_catalog = {h for h, cats in catalogs_by_hash.items() if len({c for _, c in cats}) > 1}
+    circular_pairs: dict[str, int] = defaultdict(int)
+    for h in multi_catalog:
+        circular_pairs[" + ".join(f"{chain}:{catalog}" for chain, catalog in sorted(catalogs_by_hash[h]))] += 1
     return {
         "variants with a hash": total,
         "variants without a hash": sum(1 for o in snapshot["offers"].values() for v in o["variants"] if not v["hash"]),
@@ -66,6 +69,7 @@ def within(snapshot: dict) -> dict:
         "hashes with >1 size": sum(1 for s in sizes_by_hash.values() if len(s) > 1),
         "hashes on >1 Offer": sum(1 for s in offers_by_hash.values() if len(s) > 1),
         "hashes in >1 Circular": len(multi_catalog),
+        "hashes in >1 Circular, by Circulars": dict(sorted(circular_pairs.items(), key=lambda kv: -kv[1])),
         "hashes in >1 Chain": sum(1 for s in chains_by_hash.values() if len(s) > 1),
         "(name, size) keys": len(hashes_by_key),
         "(name, size) keys with >1 hash": sum(1 for s in hashes_by_key.values() if len(s) > 1),
@@ -77,15 +81,23 @@ def within(snapshot: dict) -> dict:
     }
 
 
+def variant_key(v: dict) -> tuple:
+    return norm(v["name"]), v["unitSize"], v["unitSymbol"]
+
+
+def index(snapshot: dict) -> tuple[dict[str, set], dict[tuple, set]]:
+    """(name, size) keys per hash, and hashes per (name, size) key."""
+    keys_by_hash: dict[str, set] = defaultdict(set)
+    hashes_by_key: dict[tuple, set] = defaultdict(set)
+    for _, _, v in variants(snapshot):
+        keys_by_hash[v["hash"]].add(variant_key(v))
+        hashes_by_key[variant_key(v)].add(v["hash"])
+    return keys_by_hash, hashes_by_key
+
+
 def between(a: dict, b: dict) -> dict:
-    a_by_hash = {v["hash"]: (norm(v["name"]), v["unitSize"]) for _, _, v in variants(a)}
-    b_by_hash = {v["hash"]: (norm(v["name"]), v["unitSize"]) for _, _, v in variants(b)}
-    a_by_key = defaultdict(set)
-    b_by_key = defaultdict(set)
-    for _, _, v in variants(a):
-        a_by_key[(norm(v["name"]), v["unitSize"])].add(v["hash"])
-    for _, _, v in variants(b):
-        b_by_key[(norm(v["name"]), v["unitSize"])].add(v["hash"])
+    a_by_hash, a_by_key = index(a)
+    b_by_hash, b_by_key = index(b)
     shared_hashes = a_by_hash.keys() & b_by_hash.keys()
     shared_keys = a_by_key.keys() & b_by_key.keys()
     return {

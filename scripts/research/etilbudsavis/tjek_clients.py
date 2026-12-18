@@ -127,7 +127,7 @@ def app_read(requests: list[tuple[str, object]], geohash: str = COPENHAGEN_GEOHA
 
 
 def app_read_chunked(requests: list[tuple[str, object]], chunk: int = 40, geohash: str = COPENHAGEN_GEOHASH) -> list[dict]:
-    """Like app_read, in batches of `chunk` keys (a batch of ~100 keys answered HTTP 400)."""
+    """Like app_read, in batches of `chunk` keys; the API takes at most 50 keys per request."""
     out: list[dict] = []
     for start in range(0, len(requests), chunk):
         out.extend(app_read(requests[start : start + chunk], geohash))
@@ -166,6 +166,13 @@ def v2_circle() -> dict[str, str]:
 
 def v2_catalogs(dealer_id: str) -> list[dict]:
     return v2_get("catalogs", {"dealer_ids": dealer_id, "limit": "100", **v2_circle()})  # type: ignore[return-value]
+
+
+def v2_chain_offers(dealer_id: str) -> tuple[set[str], list[dict]]:
+    """The v2 Circular ids of a Chain, and every Offer in them, as the Tjek adapter reads them."""
+    catalog_ids = {c["id"] for c in v2_catalogs(dealer_id) if (c.get("offer_count") or 0) > 0}
+    offers = [offer for catalog_id in sorted(catalog_ids) for offer in v2_offers(catalog_id)]
+    return catalog_ids, offers
 
 
 def v2_offers(catalog_id: str) -> list[dict]:

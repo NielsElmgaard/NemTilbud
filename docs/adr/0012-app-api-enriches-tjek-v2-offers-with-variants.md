@@ -4,16 +4,19 @@ status: proposed
 
 # The eTilbudsavis app API enriches Tjek v2 Offers with variants
 
-The eTilbudsavis app's backend (`etilbudsavis.tjek.com`) lists the catalogue products an **Offer** covers, with name and pack size, which Tjek v2 does not (#100, [research](../research/etilbudsavis-app-variants.md)). We keep Tjek v2 as the only `CircularDataSource` (ADR-0003) and read the app API as an optional enrichment during the sync: after the Offers are fetched, their variants are read by the same Offer ids, and a failure there is logged without failing the **Chain**. Variants cover a quarter of Offers and none at Lidl, the app's own Offer list merges Offers across **Circulars**, and its key is the app's own, which Tjek can revoke and whose terms (§8) do not allow this use. Niels accepts that risk; making the source optional keeps the sync working when it ends.
+Tjek v2 stays the only `CircularDataSource` (ADR-0003), and the sync reads the eTilbudsavis app's backend (`etilbudsavis.tjek.com`) only as an optional enrichment: for each **Offer** it fetches the variants, the catalogue products the Offer covers with name and pack size, by the same Offer id (#100, [research](../research/etilbudsavis-app-variants.md)). Variants cover a quarter of Offers and none at Lidl, the app's own Offer list merges Offers across **Circulars**, and its key belongs to the app, so Tjek can revoke it and its terms (§8) do not allow this use; an optional source keeps the sync working when that happens.
 
 ## Consequences
 
+- A failed enrichment is logged and does not fail that **Chain**'s sync.
 - Variants are read during the sync or never: `offerProducts` is empty once an Offer expires, so missed variants cannot be backfilled.
 - 365discount gets variants only when v2 and the app list the same edition of a Circular; on 2026-12-18 they did not.
-- A variant is a catalogue product, not an alternative from the title: an Alternative Offer often has more variants than alternatives. Each variant is matched as an alternative's text is (ADR-0010), and its pack size and **Unit Price** would live on the `offer_products` link. This supersedes ADR-0010's "the Unit Price stays on the Offer" for Offers whose variants have a size inside the Offer's size range and are not sold by weight; all other Offers keep the Offer's Unit Price.
+- A variant is not an alternative: an **Alternative Offer** often has more variants than alternatives. A variant is matched to a **Product** as an alternative's text is (ADR-0010), and kept only when that Product is one of the Offer's alternatives. The Offer still links to one Product per alternative.
+- This supersedes one rule of ADR-0010: "The Unit Price stays on the Offer". The `offer_products` link gets the pack sizes of the variants assigned to it, and with them its own **Unit Price**, when those sizes lie inside the Offer's size range and the Offer is not sold by weight. Every other link keeps the Offer's Unit Price. ADR-0010 is to be amended when this ADR is accepted.
 - The app API key is a secret of the sync workflow, not a constant in the code.
 
 ## Considered Options
 
-- **The app API replaces v2, which stays as a fallback adapter.** Two full adapters must produce the same Circulars and Offers and disagree on which Offers exist (merged across Circulars, two 365discount editions), and a fallback that rarely runs rots.
+- **Keep the Unit Price on the Offer** (ADR-0010). Right while no source says which alternative has which size; the app API now says so for a quarter of Offers.
+- **The app API replaces v2, which stays as a fallback adapter.** Two full adapters must produce the same Circulars and Offers, and they disagree on which Offers exist (merged across Circulars, two 365discount editions). A fallback that rarely runs rots.
 - **The app API alone is primary.** All ingestion would rest on a revocable key, for data that only a quarter of Offers have.
