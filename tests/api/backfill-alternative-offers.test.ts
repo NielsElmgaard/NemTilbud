@@ -384,7 +384,7 @@ function seedSplitWineOffer(db: AppDatabase): void {
     ["prod:mont-ferrutx-pl-llevant-mallorca", "Mont Ferrutx Plà I Llevant Mallorca", "kolonial-og-konserves"],
   ] as const;
   const [[firstId, firstName, firstCategoryId]] = products;
-  seedCombinedOffer(db, {
+  const wineOffer: CombinedOffer = {
     chainId: "meny",
     offerKey: "wine",
     productId: firstId,
@@ -392,13 +392,17 @@ function seedSplitWineOffer(db: AppDatabase): void {
     title: WINE_OFFER_TITLE,
     brand: null,
     categoryId: firstCategoryId,
-  });
+  };
+  seedCombinedOffer(db, wineOffer);
   sqlite
     .prepare(`UPDATE products SET name = ? WHERE id = ?`)
     .run(firstName, firstId);
   sqlite
-    .prepare(`UPDATE offers SET category_id = 'oel-vin-og-spiritus', description = '75 cl.'`)
-    .run();
+    .prepare(
+      `UPDATE offers SET category_id = 'oel-vin-og-spiritus', description = '75 cl.'
+       WHERE id = ?`,
+    )
+    .run(offerId(wineOffer));
   for (const [id, name, categoryId] of products.slice(1)) {
     sqlite
       .prepare(
@@ -408,7 +412,7 @@ function seedSplitWineOffer(db: AppDatabase): void {
       .run(id, name, id.replace(/^prod:/, ""), categoryId, SYNCED_AT, SYNCED_AT);
     sqlite
       .prepare(`INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)`)
-      .run("meny:fake:meny-w49:wine", id);
+      .run(offerId(wineOffer), id);
   }
 }
 
