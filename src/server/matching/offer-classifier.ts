@@ -1786,15 +1786,23 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * The Danish letters keep their Danish spelling; every other accented Latin
+ * letter folds to its base letter, so "Château" and "Chateau" slug alike
+ * (#138). The Danish mappings run before NFD, which would split å into a + ring.
+ */
 export function slugifyDanish(value: string): string {
   return value
     .toLowerCase()
     .replace(/æ/g, "ae")
     .replace(/ø/g, "oe")
     .replace(/å/g, "aa")
-    .replace(/é|è|ê/g, "e")
     .replace(/ö/g, "oe")
     .replace(/ä/g, "ae")
+    .replace(/ß/g, "ss")
+    .replace(/œ/g, "oe")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
@@ -1889,7 +1897,7 @@ export function tokenizeNormalized(text: string): string[] {
   return normalizeApostrophes(text)
     .toLowerCase()
     .replace(/'/g, "")
-    .replace(/[^a-z0-9æøåéöäß\s-]+/g, " ")
+    .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
     .split(/[\s-]+/)
     .map((tok) => tok.trim())
     .filter((tok) => {
