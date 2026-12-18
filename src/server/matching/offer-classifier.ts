@@ -266,6 +266,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "X-tra", aliases: ["x-tra", "xtra!", "xtra"] },
   { canonical: "Milbona", aliases: ["milbona"] },
   { canonical: "Chef Select", aliases: ["chef select"] },
+  { canonical: "MADVÆRKET", aliases: ["madværket", "madvaerket"] },
   // Mixed-circular nonfood brands
   { canonical: "PARKSIDE", aliases: ["parkside"] },
   { canonical: "SILVERCREST", aliases: ["silvercrest"] },

@@ -211,3 +211,16 @@ describe("A Brand repeated across a slash is read once (#89)", () => {
     );
   });
 });
+
+describe("MADVÆRKET private label (#122)", () => {
+  it.each([
+    ["MADVÆRKET Flæskesteg", "madvaerket-flaeskesteg"],
+    ["Madvaerket Medister", "madvaerket-medister"],
+    ["Madværket Ribbenssteg", "madvaerket-ribbenssteg"],
+  ])("gives %s the Brand MADVÆRKET and keeps its key", (title, key) => {
+    const result = classifyTitle(title);
+    expect(result.brand).toBe("MADVÆRKET");
+    expect(result.normalizedKey).toBe(key);
+    expect(computeOfferNormalizedKey(title, null).normalizedKey).toBe(key);
+  });
+});
