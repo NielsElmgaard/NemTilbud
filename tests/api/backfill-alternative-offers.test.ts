@@ -369,6 +369,81 @@ describe("Backfill splits stored Alternative Offers (#107)", () => {
   });
 });
 
+const WINE_OFFER_TITLE =
+  "DOMAINE LEYRE-LOUP MORGON 2022, PORTO VALDOURO 10 YEARS OLD PORT ELLER MONT FERRUTX PLÀ I LLEVANT MALLORCA";
+
+/**
+ * A wine Alternative Offer split before #137: two of its alternatives'
+ * Products are in the fallback food Category, one keyed with its vintage.
+ */
+function seedSplitWineOffer(db: AppDatabase): void {
+  const sqlite = db.sqlite!;
+  const products = [
+    ["prod:domaine-leyre-loup-morgon-2022", "Domaine Leyre-loup Morgon 2022", "kolonial-og-konserves"],
+    ["prod:porto-valdouro-10-years-old-port", "Porto Valdouro 10 Years Old Port", "oel-vin-og-spiritus"],
+    ["prod:mont-ferrutx-pl-llevant-mallorca", "Mont Ferrutx Plà I Llevant Mallorca", "kolonial-og-konserves"],
+  ] as const;
+  const [[firstId, firstName, firstCategoryId]] = products;
+  seedCombinedOffer(db, {
+    chainId: "meny",
+    offerKey: "wine",
+    productId: firstId,
+    normalizedKey: firstId.replace(/^prod:/, ""),
+    title: WINE_OFFER_TITLE,
+    brand: null,
+    categoryId: firstCategoryId,
+  });
+  sqlite
+    .prepare(`UPDATE products SET name = ? WHERE id = ?`)
+    .run(firstName, firstId);
+  sqlite
+    .prepare(`UPDATE offers SET category_id = 'oel-vin-og-spiritus', description = '75 cl.'`)
+    .run();
+  for (const [id, name, categoryId] of products.slice(1)) {
+    sqlite
+      .prepare(
+        `INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+      )
+      .run(id, name, id.replace(/^prod:/, ""), categoryId, SYNCED_AT, SYNCED_AT);
+    sqlite
+      .prepare(`INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)`)
+      .run("meny:fake:meny-w49:wine", id);
+  }
+}
+
+describe("Backfill moves wine alternatives out of the fallback Category (#137)", () => {
+  const closables: Array<{ close(): void }> = [];
+  afterEach(() => {
+    while (closables.length > 0) closables.pop()?.close();
+  });
+
+  it("moves each alternative's Product to the wine Category, and keys a vintage wine without its year", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    seedSplitWineOffer(db);
+
+    await new BackfillService({ db, clock: () => NOW }).run({ dryRun: false });
+
+    const app = createApp({ db, dataSource: EMPTY_DATA_SOURCE, clock: () => NOW });
+    const { products } = (await (
+      await app.request("/api/products")
+    ).json()) as ProductsResponse;
+    expect(
+      products.map((p) => [p.id, p.name, p.categoryId]).sort(),
+    ).toEqual([
+      // Its key changed (#92), so a new Product takes the vintage one's place.
+      ["prod:domaine-leyre-loup-morgon", "Domaine Leyre-loup Morgon", "oel-vin-og-spiritus"],
+      ["prod:mont-ferrutx-pl-llevant-mallorca", "Mont Ferrutx Plà I Llevant Mallorca", "oel-vin-og-spiritus"],
+      ["prod:porto-valdouro-10-years-old-port", "Porto Valdouro 10 Years Old Port", "oel-vin-og-spiritus"],
+    ]);
+    const second = await new BackfillService({ db, clock: () => NOW }).run({
+      dryRun: false,
+    });
+    expect(second.summary.hasChanges).toBe(false);
+  });
+});
+
 /** A Cloudflare D1 HTTP API, as the D1 CLI calls it, over a local database. */
 function d1HttpApiBackedBy(db: AppDatabase): typeof fetch {
   const sqlite = db.sqlite!;

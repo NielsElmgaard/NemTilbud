@@ -1,4 +1,5 @@
 import {
+  classifyInputCategory,
   expandEllipticalCompounds,
   type OfferClassificationInput,
   type OfferClassificationResult,
@@ -284,11 +285,16 @@ export interface ClassifiedAlternative {
   classification: OfferClassificationResult;
 }
 
+/** The only Category an alternative inherits from its whole Offer (#137). */
+const INHERITABLE_CATEGORY_ID = "oel-vin-og-spiritus";
+
 /**
  * Classifies each of an Offer's alternative titles (see
  * {@link alternativeTitles}) as an Offer with that title would be: same key,
  * Category and fuzzy matching. A later alternative can match the Product an
- * earlier one creates.
+ * earlier one creates. An alternative whose own text gives only the fallback
+ * food Category takes the Category of beer, wine and spirits when the whole
+ * Offer is in it (#137).
  */
 export function classifyAlternatives(
   classifier: OfferClassifier,
@@ -296,11 +302,16 @@ export function classifyAlternatives(
   titles: readonly string[],
 ): ClassifiedAlternative[] {
   const existingProducts = [...input.existingProducts];
+  const inheritedCategoryId =
+    classifyInputCategory(input) === INHERITABLE_CATEGORY_ID
+      ? INHERITABLE_CATEGORY_ID
+      : undefined;
   return titles.map((title) => {
     const classification = classifier.classify({
       ...input,
       title,
       existingProducts,
+      inheritedCategoryId,
     });
     if (!existingProducts.some((p) => p.id === classification.productId)) {
       existingProducts.push({

@@ -26,6 +26,7 @@ _Avoid_: Bundle, combo deal, brand-only offer
 
 **Alternative Offer**:
 An **Offer** whose **Circular** title lists alternatives (e.g. `Coca-Cola eller Fanta`), any one of which can be bought at the promotional price, and which therefore belongs to one **Product** per alternative.
+An alternative whose own text names no **Category** takes the **Offer**'s **Category** only when that is Øl, vin & spiritus (e.g. `Crudo 2025` in a wine **Offer**); any other alternative keeps the **Category** its own text gives.
 _Avoid_: Eller-tilbud, combined offer, variant offer
 
 **Member Requirement**:

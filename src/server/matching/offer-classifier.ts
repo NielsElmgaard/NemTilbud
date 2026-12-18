@@ -20,6 +20,12 @@ export interface OfferClassificationInput {
   chainId: string;
   existingProducts: readonly ExistingProductCandidate[];
   categories: readonly CategoryReference[];
+  /**
+   * The Category to use when the Offer's own text gives only the fallback
+   * food Category: an Alternative Offer's alternative passes the Category of
+   * beer, wine and spirits its whole Offer is in (#137). Left out otherwise.
+   */
+  inheritedCategoryId?: string;
 }
 
 export interface OfferClassificationResult {
@@ -2344,6 +2350,32 @@ export function classifyOfferCategory(
   );
 }
 
+/**
+ * The Category a classification input is classified into, before any Product
+ * is matched: the one its text gives (see {@link classifyOfferCategory}), or
+ * its inherited Category when the text gives only the fallback food Category.
+ */
+export function classifyInputCategory(
+  input: Pick<
+    OfferClassificationInput,
+    "title" | "description" | "isNonFood" | "categories" | "inheritedCategoryId"
+  >,
+): string {
+  const validCategoryIds = new Set(input.categories.map((c) => c.id));
+  const categoryId = classifyOfferCategory(
+    input.title,
+    input.description,
+    input.isNonFood,
+    validCategoryIds,
+  );
+  const inherited = input.inheritedCategoryId;
+  return categoryId === FALLBACK_FOOD_CATEGORY_ID &&
+    inherited !== undefined &&
+    validCategoryIds.has(inherited)
+    ? inherited
+    : categoryId;
+}
+
 /** Computes Jaccard token similarity between two normalized token arrays. */
 export function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {
   if (a.length === 0 || b.length === 0) {
@@ -2723,12 +2755,7 @@ export class DeterministicOfferClassifier implements OfferClassifier {
   private classifyProduct(
     input: OfferClassificationInput,
   ): OfferClassificationResult {
-    const categoryId = classifyOfferCategory(
-      input.title,
-      input.description,
-      input.isNonFood,
-      new Set(input.categories.map((c) => c.id)),
-    );
+    const categoryId = classifyInputCategory(input);
 
     const { cleanedTitle, brand, remainder, normalizedKey } =
       computeOfferNormalizedKey(input.title, input.description, categoryId);
