@@ -2468,13 +2468,26 @@ const NUMBERED_ITEM_PATTERN = /\[\s*\d+\s*\]\s*(\p{L}[^:\r\n[]*)/gu;
  * Rules. A Multi-item Offer (see GLOSSARY.md) is identified by its title
  * followed by its numbered items as an "eller" composite, sorted so the same
  * items in any order give the same text; any other Offer by its title alone.
+ * A repeated slash prefix is first read once (see collapseRepeatedSlashPrefix).
  */
 export function offerIdentityText(
   title: string,
   description: string | null,
 ): string {
-  const items = multiItemNames(title, description);
-  return items.length > 0 ? `${title} ${items.join(" eller ")}` : title;
+  const identityTitle = collapseRepeatedSlashPrefix(title);
+  const items = multiItemNames(identityTitle, description);
+  return items.length > 0
+    ? `${identityTitle} ${items.join(" eller ")}`
+    : identityTitle;
+}
+
+/**
+ * A Circular title whose part before a slash also opens the part after it
+ * names that text once, not two alternatives: `ESMARA/ ESMARA MEN Hjemmesko`
+ * is `ESMARA MEN Hjemmesko` (#89).
+ */
+function collapseRepeatedSlashPrefix(title: string): string {
+  return title.replace(/^\s*([^/]+?)\s*\/\s*(?=\1(?![\p{L}\p{N}]))/iu, "");
 }
 
 /** A Multi-item Offer (see GLOSSARY.md): a Brand-only title with numbered items. */
