@@ -4,6 +4,7 @@ import {
   type OfferClassificationResult,
   type OfferClassifier,
   extractBrand,
+  isClausePreposition,
   isMultiItemOffer,
   stripTitlePackSizes,
   tokenizeNormalized,
@@ -211,7 +212,8 @@ function nearestSharedFirstPart(
 /**
  * Gives each alternative that starts with a hyphen ("-hele lår") the first
  * part of a compound in the nearest alternative before it that has one, on
- * its last word, and the text before that compound: "Rose kyllingebrystfilet
+ * its last word before a preposition ("-lår i marinade" → "kyllingelår i
+ * marinade"), and the text before that compound: "Rose kyllingebrystfilet
  * eller -hele lår" lists "Rose hele kyllingelår" (ADR-0010, #130). An
  * alternative with no such alternative before it keeps its hyphen.
  */
@@ -227,12 +229,16 @@ function expandSharedFirstParts(
       continue;
     }
     const partWords = words(part.slice(1));
-    const lastWord = partWords.pop()!;
+    const prepositionAt = partWords.findIndex(
+      (word, index) => index > 0 && isClausePreposition(word),
+    );
+    const headAt = (prepositionAt > 0 ? prepositionAt : partWords.length) - 1;
     const firstPart = isAllCapitals
       ? shared.firstPart.toUpperCase()
       : shared.firstPart;
+    partWords[headAt] = `${firstPart}${partWords[headAt]}`;
     expanded.push(
-      [shared.leadingText, ...partWords, `${firstPart}${lastWord}`]
+      [shared.leadingText, ...partWords]
         .filter((text) => text !== "")
         .join(" "),
     );

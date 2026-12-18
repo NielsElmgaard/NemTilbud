@@ -1941,6 +1941,11 @@ const CLAUSE_PREPOSITIONS = new Set([
   "under",
 ]);
 
+/** Whether `word` starts a clause after the main one ("lår i marinade"). */
+export function isClausePreposition(word: string): boolean {
+  return CLAUSE_PREPOSITIONS.has(word.toLowerCase());
+}
+
 const TRAILING_DESCRIPTOR_WORDS = new Set([
   "økologisk",
   "øko",

@@ -84,6 +84,12 @@ describe("alternativeTitles (#105)", () => {
     ).toEqual(["Xtra! kyllingebryst", "Xtra! kyllingeinderfilet"]);
   });
 
+  it("puts the first part on the last word before a preposition (#130)", () => {
+    expect(
+      alternativeTitles("Kyllingebryst eller -lår i marinade", null),
+    ).toEqual(["Kyllingebryst", "kyllingelår i marinade"]);
+  });
+
   it("gives each of several hyphen-led alternatives the first part (#130)", () => {
     expect(
       alternativeTitles("Kyllingebryst, -lår eller -vinger", null),
