@@ -35,6 +35,7 @@ import {
 } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import {
+  classifyOfferCategory,
   computeOfferNormalizedKey,
   offerIdentityText,
   isNonFoodCategory,
@@ -248,6 +249,7 @@ export class AliasRulesService {
         id: offers.id,
         title: offers.title,
         description: offers.description,
+        isNonFood: offers.isNonFood,
       })
       .from(offers)
       // An Alternative Offer is not moved, only relinked below (ADR-0010)
@@ -256,6 +258,11 @@ export class AliasRulesService {
       )
       .all();
 
+    const validCategoryIds = new Set(
+      (
+        await this.db.db.select({ id: categories.id }).from(categories).all()
+      ).map((c) => c.id),
+    );
     const extraKeysSet = new Set<string>();
     for (const offer of sourceOffers) {
       const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
@@ -265,7 +272,12 @@ export class AliasRulesService {
       const computedKey = computeOfferNormalizedKey(
         offer.title,
         offer.description,
-        sourceProduct.categoryId,
+        classifyOfferCategory(
+          offer.title,
+          offer.description,
+          offer.isNonFood,
+          validCategoryIds,
+        ),
       ).normalizedKey;
       if (computedKey && computedKey !== sourceProduct.normalizedKey) {
         extraKeysSet.add(computedKey);

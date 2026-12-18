@@ -960,7 +960,7 @@ export class BackfillService {
                   title,
                   offer.description,
                   alternative.normalizedKey,
-                  alternative.categoryId,
+                  listedInNonFoodCircular,
                   validCategoryIdSet,
                 ),
                 validCategoryIds: validCategoryIdSet,
@@ -987,7 +987,7 @@ export class BackfillService {
         offer.title,
         offer.description,
         classification.normalizedKey,
-        classification.categoryId,
+        listedInNonFoodCircular,
         validCategoryIdSet,
       );
       let { categoryId: resolvedCategoryId } = resolveOfferNonFood({

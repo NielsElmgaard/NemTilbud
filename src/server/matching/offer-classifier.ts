@@ -2325,26 +2325,15 @@ export function classifyCategoryFromOfferText(
   return null;
 }
 
-/** The Category an Offer is classified into before any Product is matched. */
+/**
+ * The Category an Offer's text classifies it into, before any Product is
+ * matched: the Category its Product key is computed in (#92).
+ */
 export function classifyOfferCategory(
-  input: Pick<
-    OfferClassificationInput,
-    "title" | "description" | "isNonFood" | "categories"
-  >,
-): string {
-  return classifyCategory(
-    input.title,
-    input.description,
-    input.isNonFood,
-    new Set(input.categories.map((c) => c.id)),
-  );
-}
-
-function classifyCategory(
   title: string,
   description: string | null,
   isNonFood: boolean,
-  validCategoryIds: Set<string>,
+  validCategoryIds: ReadonlySet<string>,
 ): string {
   if (isNonFood) {
     return nonFoodCategoryOrFallback(validCategoryIds);
@@ -2541,7 +2530,10 @@ export function splitNormalizedKey(normalizedKey: string): string[] {
   return normalizedKey.split("-").filter((t) => t.length > 0);
 }
 
-/** The Category whose Products leave a vintage out of their key and name (#92). */
+/**
+ * The Category whose Products leave a vintage out of their key and name: a
+ * year on a wine, beer or spirit does not make a different Product (#92).
+ */
 const VINTAGE_CATEGORY_ID = "oel-vin-og-spiritus";
 
 /**
@@ -2554,7 +2546,8 @@ const VINTAGE_PATTERN =
 
 /**
  * Two vintages of a wine are one Product (see GLOSSARY.md), so an Offer in
- * the wine Category is keyed and named without its vintage. The Offer's own
+ * the Category of beer, wine and spirits is keyed and named without its
+ * vintage. The Offer's own
  * title keeps it.
  */
 function stripVintages(text: string, categoryId: string): string {
@@ -2565,8 +2558,9 @@ function stripVintages(text: string, categoryId: string): string {
 }
 
 /**
- * The Product key of an Offer. `categoryId` is the Offer's classified
- * Category: in the wine Category a vintage is left out (#92).
+ * The Product key of an Offer. `categoryId` is the Category the Offer's text
+ * classifies it into (see {@link classifyOfferCategory}); in the Category of
+ * beer, wine and spirits a vintage is left out (#92).
  */
 export function computeOfferNormalizedKey(
   title: string,
@@ -2729,7 +2723,12 @@ export class DeterministicOfferClassifier implements OfferClassifier {
   private classifyProduct(
     input: OfferClassificationInput,
   ): OfferClassificationResult {
-    const categoryId = classifyOfferCategory(input);
+    const categoryId = classifyOfferCategory(
+      input.title,
+      input.description,
+      input.isNonFood,
+      new Set(input.categories.map((c) => c.id)),
+    );
 
     const { cleanedTitle, brand, remainder, normalizedKey } =
       computeOfferNormalizedKey(input.title, input.description, categoryId);
