@@ -226,7 +226,7 @@ describe("alternativeTitles: preparation words (#98)", () => {
 
   it("leaves the key of a title that lists no alternatives unchanged", () => {
     expect(
-      computeOfferNormalizedKey("Kold- og varmrøget laks", null).normalizedKey,
+      computeOfferNormalizedKey("Kold- og varmrøget laks", null, "fisk-og-skaldyr").normalizedKey,
     ).toBe("kold-varmroeget-laks");
   });
 });

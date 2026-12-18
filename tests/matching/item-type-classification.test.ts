@@ -140,6 +140,7 @@ describe("Item Type classification (ADR-0011, #125)", () => {
             normalizedKey: computeOfferNormalizedKey(
               "Kyllingebryst eller kalkunbryst",
               null,
+              "koed-og-fjerkrae",
             ).normalizedKey,
             brand: null,
             categoryId: "koed-og-fjerkrae",
@@ -185,9 +186,9 @@ describe("Item Type classification (ADR-0011, #125)", () => {
       createdAt: "2026-12-17T00:00:00.000Z",
       updatedAt: "2026-12-17T00:00:00.000Z",
     });
-    const coopKey = computeOfferNormalizedKey("Coop ovnklar flæskesteg", null)
+    const coopKey = computeOfferNormalizedKey("Coop ovnklar flæskesteg", null, "koed-og-fjerkrae")
       .normalizedKey;
-    const pålægKey = computeOfferNormalizedKey("PÅLÆKKER Pålæg", null)
+    const pålægKey = computeOfferNormalizedKey("PÅLÆKKER Pålæg", null, "paalaeg-og-koel")
       .normalizedKey;
     const classifier = new AliasRuleOfferClassifier({
       loadRules: () => [rule(coopKey, null), { ...rule(pålægKey, "medister"), id: 2 }],

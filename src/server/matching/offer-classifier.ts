@@ -2325,11 +2325,15 @@ export function classifyCategoryFromOfferText(
   return null;
 }
 
-function classifyCategory(
+/**
+ * The Category an Offer's text classifies it into, before any Product is
+ * matched: the Category its Product key is computed in (#92).
+ */
+export function classifyOfferCategory(
   title: string,
   description: string | null,
   isNonFood: boolean,
-  validCategoryIds: Set<string>,
+  validCategoryIds: ReadonlySet<string>,
 ): string {
   if (isNonFood) {
     return nonFoodCategoryOrFallback(validCategoryIds);
@@ -2526,12 +2530,45 @@ export function splitNormalizedKey(normalizedKey: string): string[] {
   return normalizedKey.split("-").filter((t) => t.length > 0);
 }
 
+/**
+ * The Category whose Products leave a vintage out of their key and name: a
+ * year on a wine, beer or spirit does not make a different Product (#92).
+ */
+const VINTAGE_CATEGORY_ID = "oel-vin-og-spiritus";
+
+/**
+ * A vintage: a standalone four-digit year from 1950 to 2099, not part of a
+ * larger number or followed by a unit. An earlier year, such as the founding
+ * year of `Carlsberg 1883`, is not a vintage.
+ */
+const VINTAGE_PATTERN =
+  /(?<![\p{L}\p{N}]|\d[.,])(?:19[5-9]\d|20\d\d)(?![\p{L}\p{N}]|[.,]\d|\s*(?:%|ml|cl|dl|l|g|kg|stk)(?![\p{L}\p{N}]))/giu;
+
+/**
+ * Two vintages of a wine are one Product (see GLOSSARY.md), so an Offer in
+ * the Category of beer, wine and spirits is keyed and named without its
+ * vintage. The Offer's own
+ * title keeps it.
+ */
+function stripVintages(text: string, categoryId: string): string {
+  if (categoryId !== VINTAGE_CATEGORY_ID) {
+    return text;
+  }
+  return text.replace(VINTAGE_PATTERN, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The Product key of an Offer. `categoryId` is the Category the Offer's text
+ * classifies it into (see {@link classifyOfferCategory}); in the Category of
+ * beer, wine and spirits a vintage is left out (#92).
+ */
 export function computeOfferNormalizedKey(
   title: string,
   description: string | null,
+  categoryId: string,
 ): ComputedOfferKey {
   const keyText = offerIdentityText(title, description);
-  const cleanedTitle = cleanTitleText(keyText);
+  const cleanedTitle = stripVintages(cleanTitleText(keyText), categoryId);
   const { brand, remainder } = extractBrand(cleanedTitle);
   const expandedRemainder = stripRedundantOriginClauses(
     expandEllipticalCompounds(remainder),
@@ -2686,16 +2723,15 @@ export class DeterministicOfferClassifier implements OfferClassifier {
   private classifyProduct(
     input: OfferClassificationInput,
   ): OfferClassificationResult {
-    const validCategoryIds = new Set(input.categories.map((c) => c.id));
-    const categoryId = classifyCategory(
+    const categoryId = classifyOfferCategory(
       input.title,
       input.description,
       input.isNonFood,
-      validCategoryIds,
+      new Set(input.categories.map((c) => c.id)),
     );
 
     const { cleanedTitle, brand, remainder, normalizedKey } =
-      computeOfferNormalizedKey(input.title, input.description);
+      computeOfferNormalizedKey(input.title, input.description, categoryId);
 
     // 1. Exact normalizedKey match against existing Products
     const exactMatch = input.existingProducts.find(

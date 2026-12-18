@@ -6,6 +6,7 @@ import type {
   OfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
+  classifyOfferCategory,
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
   productItemType,
@@ -104,13 +105,16 @@ export function resolveProductItemType(params: {
 
 /**
  * Checks whether an explicit user `category_reassignment` Alias Rule targets
- * the given Offer title or canonical Product normalizedKey.
+ * the given Offer title or canonical Product normalizedKey. `isNonFood` is
+ * what the classifier was told: whether the Offer is listed in a non-food
+ * Circular.
  */
 export function hasCategoryReassignmentRule(
   rules: readonly PersistedAliasRuleRecord[],
   title: string,
   description: string | null,
   resolvedNormalizedKey: string,
+  isNonFood: boolean,
   validCategoryIds: ReadonlySet<string>,
 ): boolean {
   if (rules.length === 0) {
@@ -120,6 +124,7 @@ export function hasCategoryReassignmentRule(
   const { normalizedKey: computedKey } = computeOfferNormalizedKey(
     title,
     description,
+    classifyOfferCategory(title, description, isNonFood, validCategoryIds),
   );
   return rules.some(
     (r) =>
@@ -226,6 +231,12 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
       input.title,
       input.description,
+      classifyOfferCategory(
+        input.title,
+        input.description,
+        input.isNonFood,
+        validCategoryIds,
+      ),
     );
 
     // 1. Exact raw-title reassignment to a canonical Product (highest specificity)

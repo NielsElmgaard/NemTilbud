@@ -34,6 +34,7 @@ _Avoid_: Loyalty tag, app-only flag, coupon badge, club condition
 
 **Product**:
 A canonical grocery item identified by **Brand** and specific item type or flavor line across pack sizes and **Chains** (e.g. Lurpak Smør across 200g and 250g packs, while Arla Letmælk and Arla Sødmælk — and chain private labels — remain distinct **Products** in the same **Category**); an item sold without a **Brand** (e.g. Kartofler) is one **Product** across **Chains**, separate from any chain private label of the same item, used to compare **Offers** and track price history via **Unit Price**.
+A vintage year does not make a different **Product**: Barolo 2021 and Barolo 2022 are one **Product**, compared by price history, while each **Offer** keeps its vintage in its title.
 _Avoid_: SKU, article, vare
 
 **Item Type**:
