@@ -1787,12 +1787,15 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * The Danish letters keep their Danish spelling; every other accented Latin
- * letter folds to its base letter, so "Château" and "Chateau" slug alike
- * (#138). The Danish mappings run before NFD, which would split å into a + ring.
+ * æ, ø, å, ö and ä keep the Danish spelling they always had (ae, oe, aa, oe,
+ * ae); every other accented Latin letter folds to its base letter, so
+ * "Château" and "Chateau" slug alike (#138). The text is composed (NFC) first
+ * so a decomposed å is still an å, and the Danish mappings run before NFD,
+ * which would split å into a + ring.
  */
 export function slugifyDanish(value: string): string {
   return value
+    .normalize("NFC")
     .toLowerCase()
     .replace(/æ/g, "ae")
     .replace(/ø/g, "oe")
@@ -1894,7 +1897,9 @@ export function extractBrand(title: string): { brand: string | null; remainder: 
 
 export function tokenizeNormalized(text: string): string[] {
   const preserveFreshForPasta = /\bfrisk\s+pasta\b/i.test(text);
-  return normalizeApostrophes(text)
+  // Every letter stays in its word, so "Château" reaches slugifyDanish whole
+  // rather than as "ch" and "teau" (#138).
+  return normalizeApostrophes(text.normalize("NFC"))
     .toLowerCase()
     .replace(/'/g, "")
     .replace(/[^\p{L}\p{N}\s-]+/gu, " ")

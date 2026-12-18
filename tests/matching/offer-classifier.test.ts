@@ -340,8 +340,18 @@ describe("slugifyDanish folds accented letters to their base letter (#138)", () 
     ["Ålborg Æble", "aalborg-aeble"],
     ["Ramlösa", "ramloesa"],
     ["Bähncke", "baehncke"],
-  ])("keeps the Danish spelling of %s as %s", (value, slug) => {
+  ])("keeps æ, ø, å, ö and ä in %s spelled as %s", (value, slug) => {
     expect(slugifyDanish(value)).toBe(slug);
+  });
+
+  it("slugifies a decomposed letter as its composed form", () => {
+    expect(slugifyDanish("Ålborg Château".normalize("NFD"))).toBe("aalborg-chateau");
+  });
+
+  it("gives a decomposed title the same Product key as its composed form", () => {
+    const composed = classifyTitle("Château X 2024");
+    const decomposed = classifyTitle("Château X 2024".normalize("NFD"));
+    expect(decomposed.normalizedKey).toBe(composed.normalizedKey);
   });
 
   it("gives two Offers that differ only in an accent the same Product key", () => {
