@@ -3,6 +3,7 @@ import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import {
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
+  slugifyDanish,
   type OfferClassificationInput,
 } from "../../src/server/matching/offer-classifier.js";
 
@@ -314,5 +315,48 @@ describe("A vintage year does not make a different Product (#92)", () => {
     expect(keyOf("Årskalendere 2027", "nonfood-og-diverse")).toBe(
       "aarskalendere-2027",
     );
+  });
+});
+
+describe("slugifyDanish folds accented letters to their base letter (#138)", () => {
+  it.each([
+    ["Château La Fleur", "chateau-la-fleur"],
+    ["Chateau La Fleur", "chateau-la-fleur"],
+    ["CÔTES DU RHÔNE", "cotes-du-rhone"],
+    ["Crème fraîche", "creme-fraiche"],
+    ["Barão De Vilar", "barao-de-vilar"],
+    ["Martín", "martin"],
+    ["Señorita", "senorita"],
+    ["Façon", "facon"],
+    ["Müller", "muller"],
+    ["Straße", "strasse"],
+    ["Bœuf", "boeuf"],
+  ])("slugifies %s as %s", (value, slug) => {
+    expect(slugifyDanish(value)).toBe(slug);
+  });
+
+  it.each([
+    ["Rødgrød med fløde", "roedgroed-med-floede"],
+    ["Ålborg Æble", "aalborg-aeble"],
+    ["Ramlösa", "ramloesa"],
+    ["Bähncke", "baehncke"],
+  ])("keeps æ, ø, å, ö and ä in %s spelled as %s", (value, slug) => {
+    expect(slugifyDanish(value)).toBe(slug);
+  });
+
+  it("slugifies a decomposed letter as its composed form", () => {
+    expect(slugifyDanish("Ålborg Château".normalize("NFD"))).toBe("aalborg-chateau");
+  });
+
+  it("gives a decomposed title the same Product key as its composed form", () => {
+    const composed = classifyTitle("Château X 2024");
+    const decomposed = classifyTitle("Château X 2024".normalize("NFD"));
+    expect(decomposed.normalizedKey).toBe(composed.normalizedKey);
+  });
+
+  it("gives two Offers that differ only in an accent the same Product key", () => {
+    const accented = classifyTitle("Château X 2024");
+    const plain = classifyTitle("Chateau X 2024");
+    expect(accented.normalizedKey).toBe(plain.normalizedKey);
   });
 });

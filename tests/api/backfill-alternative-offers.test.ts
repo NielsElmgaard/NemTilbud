@@ -438,7 +438,8 @@ describe("Backfill moves wine alternatives out of the fallback Category (#137)",
     ).toEqual([
       // Its key changed (#92), so a new Product takes the vintage one's place.
       ["prod:domaine-leyre-loup-morgon", "Domaine Leyre-loup Morgon", "oel-vin-og-spiritus"],
-      ["prod:mont-ferrutx-pl-llevant-mallorca", "Mont Ferrutx Plà I Llevant Mallorca", "oel-vin-og-spiritus"],
+      // Its key folds "Plà" to "pla" (#138), so a new Product takes its place too.
+      ["prod:mont-ferrutx-pla-llevant-mallorca", "Mont Ferrutx Plà I Llevant Mallorca", "oel-vin-og-spiritus"],
       ["prod:porto-valdouro-10-years-old-port", "Porto Valdouro 10 Years Old Port", "oel-vin-og-spiritus"],
     ]);
     const second = await new BackfillService({ db, clock: () => NOW }).run({
