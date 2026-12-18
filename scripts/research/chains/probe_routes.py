@@ -62,7 +62,8 @@ def earliest_capture(prefix: str) -> dict:
     """The earliest Wayback capture under `prefix`, overall and per API version (/v1/ … /v4/).
 
     CDX sorts by URL, not time, so this asks for the first capture of every URL (collapse=urlkey) and takes
-    the minimum. The CDX server is sometimes "Temporarily Offline"; one retry."""
+    the minimum. If the answer reaches the limit, the minimum is over a subset only: "truncated" says so.
+    The CDX server is sometimes "Temporarily Offline"; up to three tries."""
     query = urllib.parse.urlencode(
         {"url": prefix, "matchType": "prefix", "output": "json", "fl": "timestamp,original,statuscode", "collapse": "urlkey", "limit": "20000"}
     )
@@ -88,6 +89,7 @@ def earliest_capture(prefix: str) -> dict:
     return {
         "status": status,
         "urls": len(rows),
+        "truncated": len(rows) >= 20000,
         "earliest": day(first[0]),
         "earliestUrl": first[1],
         "latestFirstCapture": day(max(row[0] for row in rows)),

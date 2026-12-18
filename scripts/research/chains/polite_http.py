@@ -46,8 +46,8 @@ def get(url: str, accept: str = "application/json", pause: float = PAUSE_SECONDS
     return status, body
 
 
-def get_json(url: str, pause: float = PAUSE_SECONDS):
-    status, body = get(url, pause=pause)
+def get_json(url: str):
+    status, body = get(url)
     if status != 200:
         raise RuntimeError(f"GET {url}: HTTP {status}: {body[:200]!r}")
     return json.loads(body)
