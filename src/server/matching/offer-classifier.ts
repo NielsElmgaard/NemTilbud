@@ -2589,6 +2589,40 @@ function hasDiscriminatorMismatch(
 }
 
 /**
+ * Each meat a Product can be made of. Hakket grisekød and hakket grise- og
+ * kalvekød share most tokens but are different goods (#135).
+ */
+const MEAT_TOKENS: ReadonlySet<string> = new Set([
+  "grisekoed",
+  "kalvekoed",
+  "oksekoed",
+  "kyllingekoed",
+  "lammekoed",
+  "kalkunkoed",
+]);
+
+/**
+ * Offers whose sets of meat differ are different Products, however many other
+ * tokens they share (#135).
+ */
+function hasMeatMismatch(
+  tokensA: readonly string[],
+  tokensB: readonly string[],
+): boolean {
+  const meatsA = new Set(tokensA.filter((token) => MEAT_TOKENS.has(token)));
+  const meatsB = new Set(tokensB.filter((token) => MEAT_TOKENS.has(token)));
+  if (meatsA.size !== meatsB.size) {
+    return true;
+  }
+  for (const meat of meatsA) {
+    if (!meatsB.has(meat)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Offers whose numbers differ (`75%` vs `60%`, `Faustino 1` vs `Faustino 7`)
  * are different Products, however many other tokens they share (#85).
  */
@@ -2741,6 +2775,7 @@ export class DeterministicOfferClassifier implements OfferClassifier {
 
       if (
         hasDiscriminatorMismatch(inputTokens, candidateTokens) ||
+        hasMeatMismatch(inputTokens, candidateTokens) ||
         hasNumberMismatch(inputTokens, candidateTokens)
       ) {
         continue;

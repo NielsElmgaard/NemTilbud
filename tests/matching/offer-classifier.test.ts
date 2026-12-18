@@ -224,3 +224,27 @@ describe("MADVÆRKET private label (#122)", () => {
     expect(computeOfferNormalizedKey(title, null).normalizedKey).toBe(key);
   });
 });
+
+describe("A different set of meats is a different Product (#135)", () => {
+  it.each([
+    ["MADVÆRKET Hakket grise- og kalvekød", "MADVÆRKET hakket grisekød"],
+    ["MADVÆRKET Hakket grise- og kalvekød", "MADVÆRKET hakket kalvekød"],
+    ["MADVÆRKET hakket grisekød", "MADVÆRKET Hakket grise- og kalvekød"],
+    [
+      "REMA 1000 Hakket dansk grise- og kalvekød 8-12%",
+      "REMA 1000 Hakket dansk grisekød 8-12%",
+    ],
+    [
+      "REMA 1000 Hakket dansk grisekød 8-12%",
+      "REMA 1000 Hakket dansk grise- og kalvekød 8-12%",
+    ],
+  ])("does not put %s and %s on one Product", (existingTitle, title) => {
+    const existing = classifyTitle(existingTitle, { chainId: "rema-1000" });
+    const result = classifyTitle(title, {
+      existingProducts: [toExistingProduct(existing)],
+    });
+
+    expect(result.matchedExistingProduct).toBe(false);
+    expect(result.productId).not.toBe(existing.productId);
+  });
+});
