@@ -2473,8 +2473,20 @@ export function offerIdentityText(
   title: string,
   description: string | null,
 ): string {
-  const items = multiItemNames(title, description);
-  return items.length > 0 ? `${title} ${items.join(" eller ")}` : title;
+  const identityTitle = collapseRepeatedSlashPrefix(title);
+  const items = multiItemNames(identityTitle, description);
+  return items.length > 0
+    ? `${identityTitle} ${items.join(" eller ")}`
+    : identityTitle;
+}
+
+/**
+ * A title whose part before a slash opens the part after it names one Brand
+ * and its sub-line, not two alternatives: `ESMARA/ ESMARA MEN Hjemmesko` is
+ * `ESMARA MEN Hjemmesko` (#89).
+ */
+function collapseRepeatedSlashPrefix(title: string): string {
+  return title.replace(/^\s*([^/]+?)\s*\/\s*(?=\1(?![\p{L}\p{N}]))/iu, "");
 }
 
 /** A Multi-item Offer (see GLOSSARY.md): a Brand-only title with numbered items. */

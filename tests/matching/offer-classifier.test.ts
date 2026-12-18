@@ -195,3 +195,19 @@ describe("X-tra private label (#130)", () => {
     expect(classifyTitle("Xtra pasta", { chainId: "365discount" }).brand).toBe("X-tra");
   });
 });
+
+describe("A Brand repeated across a slash is read once (#89)", () => {
+  it.each([
+    ["ESMARA/ ESMARA MEN Hjemmesko", "[1] 36/37-40/41\n[2] 41/42-45/46", "esmara-men-hjemmesko", "ESMARA MEN Hjemmesko"],
+    ["ESMARA/ESMARA MEN [ 1 ] Pyjamas", null, "esmara-men-pyjamas", "ESMARA MEN Pyjamas"],
+  ])("keys and names %s like its sibling Products", (title, description, key, name) => {
+    expect(computeOfferNormalizedKey(title, description).normalizedKey).toBe(key);
+    expect(classifyTitle(title, { description }).productName).toBe(name);
+  });
+
+  it("keys a slash between two different Brands as before", () => {
+    expect(computeOfferNormalizedKey("TUBORG/CARLSBERG Øl", null).normalizedKey).toBe(
+      "tuborg-carlsberg-oel",
+    );
+  });
+});
