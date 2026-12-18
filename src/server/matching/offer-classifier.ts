@@ -2570,6 +2570,14 @@ const PRODUCT_TYPE_DISCRIMINATOR_GROUPS: readonly (readonly string[])[] = [
   ["sukkerfri", "sukkerfrie"],
   ["vegansk", "veganske", "vegan"],
   ["oekologisk", "oekologiske", "oeko"],
+  // Each meat is its own group, so hakket grisekød and hakket grise- og
+  // kalvekød stay different Products (#135).
+  ["grisekoed"],
+  ["kalvekoed"],
+  ["oksekoed"],
+  ["kyllingekoed"],
+  ["lammekoed"],
+  ["kalkunkoed"],
 ];
 
 function hasDiscriminatorMismatch(
@@ -2582,40 +2590,6 @@ function hasDiscriminatorMismatch(
     const hasA = group.some((token) => setA.has(token));
     const hasB = group.some((token) => setB.has(token));
     if (hasA !== hasB) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Each meat a Product can be made of. Hakket grisekød and hakket grise- og
- * kalvekød share most tokens but are different goods (#135).
- */
-const MEAT_TOKENS: ReadonlySet<string> = new Set([
-  "grisekoed",
-  "kalvekoed",
-  "oksekoed",
-  "kyllingekoed",
-  "lammekoed",
-  "kalkunkoed",
-]);
-
-/**
- * Offers whose sets of meat differ are different Products, however many other
- * tokens they share (#135).
- */
-function hasMeatMismatch(
-  tokensA: readonly string[],
-  tokensB: readonly string[],
-): boolean {
-  const meatsA = new Set(tokensA.filter((token) => MEAT_TOKENS.has(token)));
-  const meatsB = new Set(tokensB.filter((token) => MEAT_TOKENS.has(token)));
-  if (meatsA.size !== meatsB.size) {
-    return true;
-  }
-  for (const meat of meatsA) {
-    if (!meatsB.has(meat)) {
       return true;
     }
   }
@@ -2775,7 +2749,6 @@ export class DeterministicOfferClassifier implements OfferClassifier {
 
       if (
         hasDiscriminatorMismatch(inputTokens, candidateTokens) ||
-        hasMeatMismatch(inputTokens, candidateTokens) ||
         hasNumberMismatch(inputTokens, candidateTokens)
       ) {
         continue;
