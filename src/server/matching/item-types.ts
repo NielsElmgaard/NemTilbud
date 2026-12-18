@@ -11,7 +11,7 @@
  * the name, means the Product is not this Item Type ("kartofler på glas").
  * When several Item Types match, the one whose keyword ends last in the
  * main clause wins, as a Danish head noun comes last. A name that lists
- * alternatives ("kyllingebryst eller -inderfilet") is no one Item Type.
+ * alternatives ("Skinke- eller hamburgerryg") is no one Item Type.
  * A rule with fat bands also needs one of them in the name ("8-12 %",
  * "8-12%", "8 - 12 %"): minced meat with no band gets no Item Type.
  *

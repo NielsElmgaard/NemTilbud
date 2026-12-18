@@ -233,3 +233,21 @@ describe("Item Type classification (ADR-0011, #125)", () => {
     });
   });
 });
+
+describe("Alternatives sharing a first part (ADR-0010, #130)", () => {
+  it("recognises Xtra and Xtra! as the X-tra private label", () => {
+    expect(classify("Xtra! kyllingebryst", { chainId: "365discount" }).brand).toBe("X-tra");
+    expect(classify("Xtra pasta", { chainId: "365discount" }).brand).toBe("X-tra");
+  });
+
+  it("gives Kyllingebrystfilet to the breast alternative and no Item Type to the other", () => {
+    const itemTypes = [
+      "Rose kyllingebrystfilet",
+      "Rose hele kyllingelår",
+      "Xtra! kyllingebryst",
+      "Xtra! kyllingeinderfilet",
+    ].map((title) => classify(title, { chainId: "365discount" }).itemTypeId);
+
+    expect(itemTypes).toEqual(["kyllingebrystfilet", null, "kyllingebrystfilet", null]);
+  });
+});

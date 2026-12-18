@@ -263,7 +263,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Salling", aliases: ["salling"] },
   { canonical: "Gestus", aliases: ["gestus"] },
   { canonical: "First Price", aliases: ["first price"] },
-  { canonical: "X-tra", aliases: ["x-tra"] },
+  { canonical: "X-tra", aliases: ["x-tra", "xtra!", "xtra"] },
   { canonical: "Milbona", aliases: ["milbona"] },
   { canonical: "Chef Select", aliases: ["chef select"] },
   // Mixed-circular nonfood brands

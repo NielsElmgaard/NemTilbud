@@ -90,8 +90,10 @@ export function alternativeTitles(
   if (!ELLER_SEPARATOR.test(text)) {
     return [title];
   }
-  const parts = listedParts(text).filter(
-    (part) => extractBrand(part).brand !== null || hasItemText(part),
+  const parts = expandSharedFirstParts(
+    listedParts(text).filter(
+      (part) => extractBrand(part).brand !== null || hasItemText(part),
+    ),
   );
   const hasUnexpandedCompound = parts.some(
     (part) => part.startsWith("-") || part.endsWith("-"),
@@ -140,6 +142,88 @@ export function alternativeTitles(
     }
     return alternative.text;
   });
+}
+
+/**
+ * First parts of a compound that an alternative starting with a hyphen
+ * shares with the alternative before it ("kyllingebryst eller -lår").
+ * Longest first, so the longest listed first part matches.
+ */
+const SHARED_FIRST_PARTS: readonly string[] = [
+  "kyllinge",
+  "kalkun",
+  "svine",
+  "gris",
+  "okse",
+  "kalve",
+  "lamme",
+  "ande",
+  "gåse",
+].sort((a, b) => b.length - a.length);
+
+/**
+ * Where an alternative shares a listed first part: the text before the
+ * word that starts with it, and the first part (ADR-0010, #130).
+ */
+function sharedFirstPart(
+  part: string,
+): { leadingText: string; firstPart: string } | null {
+  const partWords = words(part);
+  for (const [index, word] of partWords.entries()) {
+    const lowerWord = word.toLowerCase();
+    const firstPart = SHARED_FIRST_PARTS.find(
+      (candidate) =>
+        lowerWord.startsWith(candidate) &&
+        lowerWord.replace(/^(\p{L}+)-/u, "$1").length > candidate.length,
+    );
+    if (firstPart) {
+      return { leadingText: partWords.slice(0, index).join(" "), firstPart };
+    }
+  }
+  return null;
+}
+
+/**
+ * Gives each alternative that starts with a hyphen ("-hele lår") the first
+ * part of a compound in the nearest alternative before it that has one, on
+ * its last word, and the text before that compound: "Rose kyllingebrystfilet
+ * eller -hele lår" lists "Rose hele kyllingelår" (ADR-0010, #130). An
+ * alternative with no such alternative before it keeps its hyphen.
+ */
+function expandSharedFirstParts(parts: readonly string[]): string[] {
+  const expanded: string[] = [];
+  for (const part of parts) {
+    const source = part.startsWith("-") ? nearestSharedFirstPart(expanded) : null;
+    if (!source) {
+      expanded.push(part);
+      continue;
+    }
+    const partWords = words(part.slice(1));
+    const lastWord = partWords.pop()!;
+    expanded.push(
+      [
+        source.leadingText,
+        ...partWords,
+        `${source.firstPart}${lastWord}`,
+      ]
+        .filter((text) => text !== "")
+        .join(" "),
+    );
+  }
+  return expanded;
+}
+
+/** The listed first part of the nearest alternative that has one. */
+function nearestSharedFirstPart(
+  parts: readonly string[],
+): ReturnType<typeof sharedFirstPart> {
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const shared = sharedFirstPart(parts[index]!);
+    if (shared) {
+      return shared;
+    }
+  }
+  return null;
 }
 
 /** The text of an alternative after its Brand, if it has one. */
