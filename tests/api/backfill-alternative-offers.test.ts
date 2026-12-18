@@ -35,8 +35,19 @@ const EMPTY_DATA_SOURCE: CircularDataSource = {
   },
 };
 
+/** An Alternative Offer and the combined Product it is linked to. */
+interface CombinedOffer {
+  chainId: string;
+  offerKey: string;
+  productId: string;
+  normalizedKey: string;
+  title: string;
+  brand: string | null;
+  categoryId: string;
+}
+
 /** A combined Product, as sync made one for the whole "eller" title before #105. */
-const COMBINED = [
+const COMBINED: readonly CombinedOffer[] = [
   {
     chainId: "netto",
     offerKey: "cola",
@@ -64,18 +75,7 @@ const COMBINED = [
     brand: "Pepsi",
     categoryId: "drikkevarer",
   },
-] as const;
-
-/** An Alternative Offer and the combined Product it is linked to. */
-interface CombinedOffer {
-  chainId: string;
-  offerKey: string;
-  productId: string;
-  normalizedKey: string;
-  title: string;
-  brand: string | null;
-  categoryId: string;
-}
+];
 
 function offerId(combined: CombinedOffer): string {
   return `${combined.chainId}:fake:${combined.chainId}-w49:${combined.offerKey}`;
@@ -161,7 +161,7 @@ function seedCombinedProducts(db: AppDatabase): void {
        VALUES ('offer', 'Coca-Cola eller Fanta', 1, 0, ?, 'prod:coca-cola-fanta',
          'drikkevarer', ?, ?)`,
     )
-    .run(offerId(COMBINED[0]), SYNCED_AT, SYNCED_AT);
+    .run(offerId(COMBINED[0]!), SYNCED_AT, SYNCED_AT);
   sqlite
     .prepare(
       `INSERT INTO alias_rules (rule_type, match_scope, match_key, source_label,

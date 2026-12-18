@@ -96,6 +96,22 @@ describe("alternativeTitles (#105)", () => {
     ).toEqual(["Kyllinge-brystfilet", "kyllingelår"]);
   });
 
+  it("takes the first part of the compound nearest the hyphen (#130)", () => {
+    expect(
+      alternativeTitles("Grillede kalkunbryst og kyllingebryst eller -lår", null),
+    ).toEqual([
+      "Grillede kalkunbryst og kyllingebryst",
+      "Grillede kalkunbryst og kyllingelår",
+    ]);
+  });
+
+  it("writes the first part in capitals in an all-capitals title (#130)", () => {
+    expect(alternativeTitles("KYLLINGEBRYST ELLER -LÅR", null)).toEqual([
+      "KYLLINGEBRYST",
+      "KYLLINGELÅR",
+    ]);
+  });
+
   it("does not split a hyphen-led alternative with no listed first part before it (#130)", () => {
     expect(alternativeTitles("Laksefilet eller -steg", null)).toEqual([
       "Laksefilet eller -steg",

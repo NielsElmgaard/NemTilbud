@@ -19,6 +19,22 @@ const ALTERNATIVE_SEPARATOR = /(\s*,\s*|\s+eller\s+)/i;
 /** "med eller uden" qualifies one item; it does not list alternatives. */
 const MED_ELLER_UDEN = /\bmed\s+eller\s+uden\b/gi;
 const KEPT_SPACE = "\u0001";
+/**
+ * First parts of a compound that an alternative starting with a hyphen
+ * shares with an alternative before it ("kyllingebryst eller -lår", #130).
+ * None is the start of another, so at most one matches a word.
+ */
+const SHARED_FIRST_PARTS: readonly string[] = [
+  "kyllinge",
+  "kalkun",
+  "svine",
+  "gris",
+  "okse",
+  "kalve",
+  "lamme",
+  "ande",
+  "gåse",
+];
 /** A word ending in a hyphen right before "," or "eller". */
 const HYPHENATED_BEFORE_SEPARATOR = /(\p{L}+)-(?=\s*,|\s+eller\s)/giu;
 
@@ -60,7 +76,10 @@ interface BrandedAlternative {
  *
  * The title is split on "," and "eller" once elliptical compounds are
  * expanded; a title with an elliptical compound left unexpanded
- * ("Skinke- eller hamburgerryg") is not split. An alternative without a
+ * ("Skinke- eller hamburgerryg", "Laksefilet eller -steg") is not split.
+ * An alternative that starts with a hyphen takes a listed first part from
+ * an alternative before it, and the text before that compound: "Rose
+ * kyllingebrystfilet eller -hele lår" lists "Rose hele kyllingelår" (#130). An alternative without a
  * known Brand inherits the Brand of the alternative before it, unless it
  * starts with a capital letter in a title that is not all capitals: there
  * the capital marks a Brand we do not know. An alternative that is only a
@@ -90,10 +109,12 @@ export function alternativeTitles(
   if (!ELLER_SEPARATOR.test(text)) {
     return [title];
   }
+  const isAllCapitals = !/\p{Ll}/u.test(title);
   const parts = expandSharedFirstParts(
     listedParts(text).filter(
       (part) => extractBrand(part).brand !== null || hasItemText(part),
     ),
+    isAllCapitals,
   );
   const hasUnexpandedCompound = parts.some(
     (part) => part.startsWith("-") || part.endsWith("-"),
@@ -102,7 +123,6 @@ export function alternativeTitles(
     return [title];
   }
 
-  const isAllCapitals = !/\p{Ll}/u.test(title);
   const alternatives: BrandedAlternative[] = [];
   for (const part of parts) {
     const own = extractBrand(part);
@@ -145,39 +165,44 @@ export function alternativeTitles(
 }
 
 /**
- * First parts of a compound that an alternative starting with a hyphen
- * shares with the alternative before it ("kyllingebryst eller -lår").
- * Longest first, so the longest listed first part matches.
+ * Where an alternative shares a listed first part (ADR-0010, #130): the
+ * text before the word that starts with it, and the first part.
  */
-const SHARED_FIRST_PARTS: readonly string[] = [
-  "kyllinge",
-  "kalkun",
-  "svine",
-  "gris",
-  "okse",
-  "kalve",
-  "lamme",
-  "ande",
-  "gåse",
-].sort((a, b) => b.length - a.length);
+interface SharedFirstPart {
+  leadingText: string;
+  firstPart: string;
+}
 
 /**
- * Where an alternative shares a listed first part: the text before the
- * word that starts with it, and the first part (ADR-0010, #130).
+ * The first part the last word in `part` that starts with a listed first
+ * part shares, and the text before that word. The word must have more after
+ * the first part than a hyphen: "Kyllinge-brystfilet" shares "kyllinge",
+ * "Kyllinge-" and "Kalkun" share nothing.
  */
-function sharedFirstPart(
-  part: string,
-): { leadingText: string; firstPart: string } | null {
+function sharedFirstPart(part: string): SharedFirstPart | null {
   const partWords = words(part);
-  for (const [index, word] of partWords.entries()) {
-    const lowerWord = word.toLowerCase();
+  for (let index = partWords.length - 1; index >= 0; index -= 1) {
+    const word = partWords[index]!.toLowerCase();
     const firstPart = SHARED_FIRST_PARTS.find(
       (candidate) =>
-        lowerWord.startsWith(candidate) &&
-        lowerWord.replace(/^(\p{L}+)-/u, "$1").length > candidate.length,
+        word.startsWith(candidate) &&
+        word.slice(candidate.length).replace(/^-/, "") !== "",
     );
     if (firstPart) {
       return { leadingText: partWords.slice(0, index).join(" "), firstPart };
+    }
+  }
+  return null;
+}
+
+/** The shared first part of the nearest of `parts` that has one. */
+function nearestSharedFirstPart(
+  parts: readonly string[],
+): SharedFirstPart | null {
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const shared = sharedFirstPart(parts[index]!);
+    if (shared) {
+      return shared;
     }
   }
   return null;
@@ -190,40 +215,29 @@ function sharedFirstPart(
  * eller -hele lår" lists "Rose hele kyllingelår" (ADR-0010, #130). An
  * alternative with no such alternative before it keeps its hyphen.
  */
-function expandSharedFirstParts(parts: readonly string[]): string[] {
+function expandSharedFirstParts(
+  parts: readonly string[],
+  isAllCapitals: boolean,
+): string[] {
   const expanded: string[] = [];
   for (const part of parts) {
-    const source = part.startsWith("-") ? nearestSharedFirstPart(expanded) : null;
-    if (!source) {
+    const shared = part.startsWith("-") ? nearestSharedFirstPart(expanded) : null;
+    if (!shared) {
       expanded.push(part);
       continue;
     }
     const partWords = words(part.slice(1));
     const lastWord = partWords.pop()!;
+    const firstPart = isAllCapitals
+      ? shared.firstPart.toUpperCase()
+      : shared.firstPart;
     expanded.push(
-      [
-        source.leadingText,
-        ...partWords,
-        `${source.firstPart}${lastWord}`,
-      ]
+      [shared.leadingText, ...partWords, `${firstPart}${lastWord}`]
         .filter((text) => text !== "")
         .join(" "),
     );
   }
   return expanded;
-}
-
-/** The listed first part of the nearest alternative that has one. */
-function nearestSharedFirstPart(
-  parts: readonly string[],
-): ReturnType<typeof sharedFirstPart> {
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const shared = sharedFirstPart(parts[index]!);
-    if (shared) {
-      return shared;
-    }
-  }
-  return null;
 }
 
 /** The text of an alternative after its Brand, if it has one. */
