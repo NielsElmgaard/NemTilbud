@@ -11,13 +11,13 @@ import {
 import {
   type PackSize,
   unitPriceForPackSizes,
-} from "../normalization/unit-price.js";
+} from "../normalization/link-pack-size.js";
 import { parseRawQuantity } from "./offer-deduplication.js";
 import type { OfferVariant, VariantUnit } from "./offer-variant-source.js";
 import { parseStoredVariants, type StoredVariantsJson } from "./offer-variants.js";
 
 /** An Offer's stored values, as its link Unit Prices are derived from them. */
-export interface LinkUnitPriceOffer {
+export interface LinkUnitPriceOffer extends UnitPriceValues {
   chainId: string;
   title: string;
   description: string | null;
@@ -26,10 +26,7 @@ export interface LinkUnitPriceOffer {
   isNonFood: boolean;
   listedInNonFoodCircular: boolean;
   productIds: readonly string[];
-  unitPriceMin: number | null;
-  unitPriceMax: number | null;
   standardUnit: string | null;
-  packSizeDisplay: string | null;
   rawQuantityJson: string | null;
   variantsJson: StoredVariantsJson;
 }

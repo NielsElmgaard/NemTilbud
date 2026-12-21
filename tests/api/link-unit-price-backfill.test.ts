@@ -414,15 +414,16 @@ describe.each(["local SQLite", "D1"] as const)(
         expect(await s.offerDtos()).toEqual(merged);
       });
 
-      it("a merge keeps the pack count of a multipack", async () => {
+      it("a merge keeps the pack count and size range of a multipack", async () => {
         const rawQuantity = {
           ...drinksOffer().rawQuantity!,
           piecesFrom: 4,
           piecesTo: 4,
         };
         const s = await synced([drinksOffer({ totalPrice: 40, rawQuantity })], {
-          drikke: ALL_READ,
+          drikke: read(CREAM_VARIANT, MILK_VARIANT, { ...MILK_VARIANT, size: 0.75 }),
         });
+        expect((await s.products())[MILK]).toEqual([10, 13.33, "4 x 0,75–1 l"]);
         await merge(s, CREAM, MILK);
         expect((await s.products())[MILK]).toEqual([10, 20, "4 x 0,5–1 l"]);
       });

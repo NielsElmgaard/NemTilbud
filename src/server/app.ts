@@ -39,7 +39,7 @@ import {
   createConfiguredSyncService,
   type SyncTrigger,
 } from "./ingestion/sync-service.js";
-import type { OfferVariantSource } from "./ingestion/offer-variant-source.js";
+import type { VariantSourceOptions } from "./ingestion/offer-variant-source.js";
 import type { SyncDispatcher } from "./ingestion/sync-dispatcher.js";
 import { PriceHistoryService } from "./history/price-history-service.js";
 import type { OfferClassifier } from "./matching/offer-classifier.js";
@@ -139,11 +139,10 @@ function parseOffersQuery(query: (name: string) => string | undefined): QueryOff
   };
 }
 
-export interface CreateAppOptions {
+/** The variant source is an optional enrichment (ADR-0012). */
+export interface CreateAppOptions extends VariantSourceOptions {
   db: AppDatabase;
   dataSource: CircularDataSource;
-  /** Optional enrichment (ADR-0012); without it a sync stores no variants. */
-  variantSource?: OfferVariantSource;
   clock?: Clock;
   classifier?: OfferClassifier;
   watchEventBus?: WatchEventBus;
@@ -161,6 +160,7 @@ export function createApp(options: CreateAppOptions): Hono {
     db,
     dataSource,
     variantSource: options.variantSource,
+    noVariantSourceReason: options.noVariantSourceReason,
     clock,
     classifier,
     settingsService,

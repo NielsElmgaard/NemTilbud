@@ -402,11 +402,13 @@ describe("Offer variants from the variant source (#146)", () => {
     expect(result.status).toBe("completed");
     expect(result.totalOffersIngested).toBe(3);
     expect(Object.values(stored())).toEqual([null, null, null]);
-    expect(logged).toEqual([expect.stringContaining("ETILBUDSAVIS_APP_API_KEY")]);
+    expect(logged).toEqual([expect.stringContaining("ingen variantkilde")]);
+    // The service cannot know why; only the callers read the environment.
+    expect(logged[0]).not.toContain("ETILBUDSAVIS_APP_API_KEY");
   });
 
   describe("the local sync CLI", () => {
-    function runCli() {
+    function runCli({ silent = true } = {}) {
       const db = createDatabase(":memory:");
       openDbs.push(db);
       const requestedKeys: Array<string | null> = [];
@@ -429,7 +431,7 @@ describe("Offer variants from the variant source (#146)", () => {
         db,
         dataSource: dataSourceOf({ ...twoChains, answers: {} }),
         clock: () => NOW,
-        silent: true,
+        silent,
       });
       return { db, requestedKeys, run };
     }
@@ -453,6 +455,15 @@ describe("Offer variants from the variant source (#146)", () => {
 
       expect((await run).status).toBe("completed");
       expect(requestedKeys).toEqual([]);
+    });
+
+    it("names the missing key in the one log line about variants", async () => {
+      vi.stubEnv("ETILBUDSAVIS_APP_API_KEY", "");
+      await runCli({ silent: false }).run;
+
+      expect(
+        logged.filter((line) => /variant|ETILBUDSAVIS_APP_API_KEY/i.test(line)),
+      ).toEqual([expect.stringContaining("ETILBUDSAVIS_APP_API_KEY er ikke sat")]);
     });
   });
 });

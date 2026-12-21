@@ -3,6 +3,7 @@ import {
   type OfferVariant,
   type OfferVariantsAnswer,
   type OfferVariantSource,
+  type VariantSourceOptions,
   type VariantUnit,
 } from "./offer-variant-source.js";
 
@@ -181,10 +182,12 @@ export class EtilbudsavisVariantSource implements OfferVariantSource {
   }
 }
 
-/** The app API adapter when its key is configured, otherwise no source. */
-export function createVariantSourceFromEnv(
+/** The app API adapter when its key is configured, otherwise why there is none. */
+export function variantSourceOptionsFromEnv(
   env: Record<string, string | undefined> = process.env,
-): OfferVariantSource | undefined {
+): VariantSourceOptions {
   const apiKey = env[API_KEY_ENV]?.trim();
-  return apiKey ? new EtilbudsavisVariantSource({ apiKey }) : undefined;
+  return apiKey
+    ? { variantSource: new EtilbudsavisVariantSource({ apiKey }) }
+    : { noVariantSourceReason: `${API_KEY_ENV} er ikke sat` };
 }

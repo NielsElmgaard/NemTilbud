@@ -1,4 +1,3 @@
-import type { UnitPriceValues } from "../../shared/product-unit-price.js";
 import type { StandardUnit } from "../../shared/types.js";
 import type { ExternalQuantity } from "../ingestion/circular-data-source.js";
 import { UNIT_TOKEN_END } from "./unit-token.js";
@@ -19,7 +18,7 @@ export interface NormalizedUnitPrice {
   packSizeDisplay: string | null;
 }
 
-interface UnitSpec {
+export interface UnitSpec {
   standardUnit: StandardUnit;
   factor: number;
   displayUnit: string;
@@ -36,6 +35,11 @@ interface ParsedUnitPriceCandidate {
    * is a range or not known.
    */
   packCount?: number;
+  /**
+   * The part of the pack count that is a multipack ("6 x 33 cl"), not a
+   * multi-buy; left out for single packs and when the count is a range.
+   */
+  multipackCount?: number;
 }
 
 const LIMIT_CLAUSE_PATTERNS: readonly RegExp[] = [
@@ -44,11 +48,11 @@ const LIMIT_CLAUSE_PATTERNS: readonly RegExp[] = [
   /\b(?:normalpris|førpris|vejl\.?\s*pris|herefter|derefter)\b.*/i,
 ];
 
-function round2(value: number): number {
+export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function parseDanishNumber(raw: string): number | null {
+export function parseDanishNumber(raw: string): number | null {
   const cleaned = raw.trim().replace(/\s+/g, "");
   if (cleaned === "½" || cleaned === "1/2") {
     return 0.5;
@@ -75,7 +79,7 @@ function parseDanishNumber(raw: string): number | null {
   return num;
 }
 
-function formatDanishAmount(value: number): string {
+export function formatDanishAmount(value: number): string {
   const rounded = Math.round(value * 100) / 100;
   if (Math.abs(rounded - Math.round(rounded)) < 0.001) {
     return String(Math.round(rounded));
@@ -83,7 +87,7 @@ function formatDanishAmount(value: number): string {
   return String(rounded).replace(".", ",");
 }
 
-function resolveUnitSpec(rawUnit: string | null | undefined): UnitSpec | null {
+export function resolveUnitSpec(rawUnit: string | null | undefined): UnitSpec | null {
   if (!rawUnit) {
     return null;
   }
@@ -272,6 +276,7 @@ function detectMixedMultipack(
     isRange: minBase !== maxBase,
     packSizeDisplay,
     packCount: count1 === count2 ? effectiveCount * count1 : undefined,
+    multipackCount: count1 === count2 ? count1 : undefined,
   };
 }
 
@@ -524,7 +529,7 @@ interface RawSize {
 }
 
 /** The size range of one pack that Tjek's structured quantity gives. */
-function resolveRawSize(rawQuantity: ExternalQuantity | null): RawSize | null {
+export function resolveRawSize(rawQuantity: ExternalQuantity | null): RawSize | null {
   if (!rawQuantity) {
     return null;
   }
@@ -613,10 +618,10 @@ function computeFromRawQuantity(
       : `${formatDanishAmount(minSize)}–${formatDanishAmount(maxSize)} ${displayUnit}`;
   const piecesDisplay =
     minPieces === maxPieces ? `${minPieces}` : `${minPieces}–${maxPieces}`;
-  const packSizeDisplay =
-    maxPieces > 1 && minBuyQuantity === 1
-      ? `${piecesDisplay} x ${singleSizeDisplay}`
-      : singleSizeDisplay;
+  const isMultipack = maxPieces > 1 && minBuyQuantity === 1;
+  const packSizeDisplay = isMultipack
+    ? `${piecesDisplay} x ${singleSizeDisplay}`
+    : singleSizeDisplay;
 
   return {
     unitPriceMin,
@@ -626,6 +631,8 @@ function computeFromRawQuantity(
     packSizeDisplay,
     packCount:
       effectiveMinCount === effectiveMaxCount ? effectiveMinCount : undefined,
+    multipackCount:
+      isMultipack && minPieces === maxPieces ? minPieces : undefined,
   };
 }
 
@@ -948,6 +955,8 @@ function computeMultipackCandidate(
       multipack.countMin === multipack.countMax
         ? effectiveCount * multipack.countMin
         : undefined,
+    multipackCount:
+      multipack.countMin === multipack.countMax ? multipack.countMin : undefined,
   };
 }
 
@@ -1075,11 +1084,13 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
   return calculateUnitPrice(input).unitPrice;
 }
 
-function calculateUnitPrice(input: UnitPriceInput): {
-  unitPrice: NormalizedUnitPrice;
-  /** See {@link ParsedUnitPriceCandidate.packCount}. */
-  packCount?: number;
-} {
+/** Like {@link normalizeUnitPrice}, with the pack counts it divided by. */
+export function calculateUnitPrice(
+  input: UnitPriceInput,
+): { unitPrice: NormalizedUnitPrice } & Pick<
+  ParsedUnitPriceCandidate,
+  "packCount" | "multipackCount"
+> {
   const { title, description, totalPrice, rawQuantity, isNonFood = false } = input;
 
   if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
@@ -1194,6 +1205,7 @@ function calculateUnitPrice(input: UnitPriceInput): {
         packSizeDisplay: calculatedCandidate.packSizeDisplay,
       },
       packCount: calculatedCandidate.packCount,
+      multipackCount: calculatedCandidate.multipackCount,
     };
   }
 
@@ -1219,161 +1231,5 @@ function calculateUnitPrice(input: UnitPriceInput): {
       minBuyQuantity: 1,
       packSizeDisplay: null,
     },
-  };
-}
-
-/** The Unit Price and pack size text for some of an Offer's pack sizes. */
-export interface PackSizesUnitPrice {
-  unitPriceMin: number;
-  unitPriceMax: number;
-  standardUnit: StandardUnit;
-  packSizeDisplay: string;
-}
-
-/** A size of one pack, in a unit symbol such as `g`, `cl` or `stk`. */
-export interface PackSize {
-  size: number;
-  unitSymbol: string;
-}
-
-const PRICE_FORM =
-  "(?:kr\\.?[ \\t]*\\d|\\d+(?:[.,]\\d{1,2}|[.,]?[-–]|[ \\t]*kr\\b|\\d))";
-/** "pr. ½ kg", "pr. kg" or "pr. 100 g", with what stands around it. */
-const PER_WEIGHT = new RegExp(
-  `(\\d[ \\t]*kr\\.?[ \\t]*|\\d+[.,](?:\\d{1,2}|[-–])[ \\t]*|\\d{2,}[ \\t]*)?` +
-    `(?<!\\p{L})pr\\.?[ \\t]*(?:(?:[½¼¾]|\\d+(?:[.,/]\\d+)?)[ \\t]*)?(?:kg|kilo|hg|gram|gr|g)${UNIT_TOKEN_END}` +
-    `([ \\t.:(]*(?:(?:maks|max|min|op[ \\t]+til|ca|fra|kun)\\.?[ \\t]*)?${PRICE_FORM})?`,
-  "giu",
-);
-
-/**
- * True when the price is for an amount of weight, not a pack ("PR. ½ KG").
- * With a price beside it, the amount is a printed Unit Price instead ("Pr. kg
- * max. 22,50", "13.90 pr. kg").
- */
-function isSoldByWeight(title: string, description: string | null): boolean {
-  return [...`${title}\n${description ?? ""}`.matchAll(PER_WEIGHT)].some(
-    ([, priceBefore, priceAfter]) => !priceBefore && !priceAfter,
-  );
-}
-
-interface PackAmount {
-  size: number;
-  spec: UnitSpec;
-  /** The size in the standard unit. */
-  base: number;
-}
-
-/** "0,5–1 l": in the packs' own unit when they share one, else the standard. */
-function formatPackSizes(packs: readonly PackAmount[]): string {
-  const sorted = [...packs].sort((a, b) => a.base - b.base);
-  const smallest = sorted[0]!;
-  const largest = sorted.at(-1)!;
-  const sameUnit = packs.every(
-    ({ spec }) => spec.displayUnit === smallest.spec.displayUnit,
-  );
-  const amounts = sameUnit
-    ? [smallest.size, largest.size]
-    : [smallest.base, largest.base];
-  const unit = sameUnit ? smallest.spec.displayUnit : smallest.spec.standardUnit;
-  return `${[...new Set(amounts.map(formatDanishAmount))].join("–")} ${unit}`;
-}
-
-/** The parts of a pack size text from {@link unitPriceForPackSizes}. */
-function parsePackSizes(
-  display: string | null,
-): { multipackPrefix: string; packs: PackAmount[] } | null {
-  const match = /^(\d+ x )?([\d,]+)(?:–([\d,]+))? (\S+)$/.exec(display ?? "");
-  const spec = resolveUnitSpec(match?.[4]);
-  if (!match || !spec) {
-    return null;
-  }
-  return {
-    multipackPrefix: match[1] ?? "",
-    packs: [match[2], match[3]].flatMap((amount) => {
-      const size = amount === undefined ? null : parseDanishNumber(amount);
-      return size === null ? [] : [{ size, spec, base: size * spec.factor }];
-    }),
-  };
-}
-
-/**
- * The range covering the own Unit Prices of two of an Offer's Products, or
- * all null when either has none, for the one link left when the two are
- * merged (ADR-0012). Both values are from {@link unitPriceForPackSizes}.
- */
-export function coveringUnitPrice(
-  a: UnitPriceValues,
-  b: UnitPriceValues,
-): UnitPriceValues {
-  if (a.unitPriceMin === null || b.unitPriceMin === null) {
-    return { unitPriceMin: null, unitPriceMax: null, packSizeDisplay: null };
-  }
-  const sizesA = parsePackSizes(a.packSizeDisplay);
-  const sizesB = parsePackSizes(b.packSizeDisplay);
-  return {
-    unitPriceMin: Math.min(a.unitPriceMin, b.unitPriceMin),
-    unitPriceMax: Math.max(
-      a.unitPriceMax ?? a.unitPriceMin,
-      b.unitPriceMax ?? b.unitPriceMin,
-    ),
-    packSizeDisplay:
-      sizesA && sizesB
-        ? `${sizesA.multipackPrefix}${formatPackSizes([...sizesA.packs, ...sizesB.packs])}`
-        : null,
-  };
-}
-
-/**
- * The Unit Price an Offer gives for packs of the given sizes only, counting
- * packs (multi-buy, multipack) as the Offer's own Unit Price does. Sizes in
- * another unit than Tjek's structured size, or outside its range, are left
- * out. Null when no size is left, the pack count is a range or not known, or
- * the Offer is sold by weight (ADR-0012).
- */
-export function unitPriceForPackSizes(
-  input: UnitPriceInput,
-  sizes: readonly PackSize[],
-  relativeTolerance: number,
-): PackSizesUnitPrice | null {
-  const offerSize = resolveRawSize(input.rawQuantity);
-  if (!offerSize || isSoldByWeight(input.title, input.description)) {
-    return null;
-  }
-  const { unitPrice: offerPrice, packCount } = calculateUnitPrice(input);
-  if (packCount === undefined) {
-    return null;
-  }
-
-  const minBase = offerSize.minSize * offerSize.factor * (1 - relativeTolerance);
-  const maxBase = offerSize.maxSize * offerSize.factor * (1 + relativeTolerance);
-  const packs = sizes
-    .flatMap(({ size, unitSymbol }) => {
-      const spec = resolveUnitSpec(unitSymbol);
-      return spec ? [{ size, spec, base: size * spec.factor }] : [];
-    })
-    .filter(
-      ({ spec, base }) =>
-        spec.standardUnit === offerSize.standardUnit &&
-        base >= minBase &&
-        base <= maxBase,
-    )
-    .sort((a, b) => a.base - b.base);
-  const smallest = packs[0];
-  const largest = packs.at(-1);
-  if (!smallest || !largest) {
-    return null;
-  }
-
-  const sizeText = formatPackSizes(packs);
-  // "6 x 33 cl": the Offer's pack holds that many of the size.
-  const multipackPrefix =
-    /^\d+ x /.exec(offerPrice.packSizeDisplay ?? "")?.[0] ?? "";
-
-  return {
-    unitPriceMin: round2(input.totalPrice / (packCount * largest.base)),
-    unitPriceMax: round2(input.totalPrice / (packCount * smallest.base)),
-    standardUnit: offerSize.standardUnit,
-    packSizeDisplay: `${multipackPrefix}${sizeText}`,
   };
 }
