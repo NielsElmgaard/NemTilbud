@@ -76,6 +76,7 @@ Gå til **GitHub Repository -> Settings -> Secrets and variables -> Actions -> N
 | `CLOUDFLARE_ACCOUNT_ID` | Ja | Account ID fra trin 3 |
 | `CLOUDFLARE_D1_DATABASE_ID` | Ja (til `sync:d1`) | D1 `database_id` fra trin 1 (bruges både af `sync.yml` og som fallback i `deploy.yml` hvis ikke indsat i `wrangler.jsonc`) |
 | `BACKUP_PASSPHRASE` | Ja (til natlig backup) | Stærk adgangskode til OpenSSL AES-256-kryptering af natlige D1-SQL-backups i `sync.yml` (generér fx med `openssl rand -base64 32`) |
+| `ETILBUDSAVIS_APP_API_KEY` | Nej | Nøgle til eTilbudsavis-appens API, som `sync.yml` bruger til at hente varianter til hvert **Offer** ([ADR-0012](adr/0012-app-api-enriches-tjek-v2-offers-with-variants.md)). Uden den springes varianterne over med én linje i loggen, og resten af synkroniseringen er uændret. Sæt den kun her, ikke på Workeren |
 
 ## 5. Deploy og verificér
 

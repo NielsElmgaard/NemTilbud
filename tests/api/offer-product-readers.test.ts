@@ -317,6 +317,7 @@ describe("Offer deduplication compares Product sets (#103, ADR-0008)", () => {
       publishedAt: null,
       circularPage: null,
       isNonFood: false,
+      variantsJson: null,
       listedInNonFoodCircular: false,
       productIds,
       categoryId: "drikkevarer",

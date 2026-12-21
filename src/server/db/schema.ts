@@ -125,6 +125,8 @@ export const offers = sqliteTable(
       .notNull()
       .default(false),
     rawQuantityJson: text("raw_quantity_json"),
+    /** The variants read from the app API (ADR-0012); null means never read. */
+    variantsJson: text("variants_json"),
     rawSnapshot: text("raw_snapshot").notNull(),
     firstSyncedAt: text("first_synced_at").notNull(),
     lastSyncedAt: text("last_synced_at").notNull(),

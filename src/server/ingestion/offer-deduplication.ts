@@ -4,6 +4,7 @@ import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
 import type { MemberPricingColumns } from "../normalization/member-pricing.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
 import type { ExternalCircular, ExternalQuantity } from "./circular-data-source.js";
+import { preferStoredVariants, type StoredVariantsJson } from "./offer-variants.js";
 
 export interface OfferClusterCandidate extends MemberPricingColumns {
   id: string;
@@ -34,6 +35,8 @@ export interface OfferClusterCandidate extends MemberPricingColumns {
   minBuyQuantity: number;
   packSizeDisplay: string | null;
   rawQuantityJson: string | null;
+  /** Not part of the deduplication key (ADR-0012). */
+  variantsJson: StoredVariantsJson;
   rawSnapshot: string;
   firstSyncedAt?: string | null;
 }
@@ -259,6 +262,8 @@ export interface OfferClusterSummary<T extends OfferClusterCandidate> {
   validTo: string;
   /** OR of every copy: the Non-food Circular signal survives merging (#75). */
   listedInNonFoodCircular: boolean;
+  /** The winner's variants, or a redundant copy's when it has none (ADR-0012). */
+  variantsJson: StoredVariantsJson;
   redundant: T[];
 }
 
@@ -283,12 +288,17 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
     }
   }
 
+  const redundant = cluster.filter((candidate) => candidate.id !== winner.id);
   return {
     winner,
     validFrom: minValidFrom,
     validTo: maxValidTo,
     listedInNonFoodCircular,
-    redundant: cluster.filter((candidate) => candidate.id !== winner.id),
+    variantsJson: preferStoredVariants(
+      winner.variantsJson,
+      ...redundant.map((offer) => offer.variantsJson),
+    ),
+    redundant,
   };
 }
 
@@ -301,6 +311,7 @@ function mergeOverlapCluster<T extends OfferClusterCandidate>(
     validFrom: summary.validFrom,
     validTo: summary.validTo,
     listedInNonFoodCircular: summary.listedInNonFoodCircular,
+    variantsJson: summary.variantsJson,
   };
 }
 
