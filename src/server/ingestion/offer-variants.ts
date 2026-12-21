@@ -22,6 +22,11 @@ export function toStoredVariants(
     : null;
 }
 
+/** The variants in a stored value: none when never read. */
+export function parseStoredVariants(stored: StoredVariantsJson): OfferVariant[] {
+  return stored === null ? [] : (JSON.parse(stored) as OfferVariant[]);
+}
+
 export function hasStoredVariants(stored: StoredVariantsJson): boolean {
   return stored !== null && stored !== NO_VARIANTS_JSON;
 }

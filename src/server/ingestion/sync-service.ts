@@ -21,7 +21,10 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import { replaceOfferProductLinks } from "../db/offer-product-links.js";
+import {
+  type OfferProductSet,
+  replaceOfferProductLinks,
+} from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -80,6 +83,7 @@ import {
   type ExistingOfferRow,
   OfferDuplicateReconciler,
 } from "./offer-duplicate-reconciler.js";
+import { deriveLinkUnitPrices, type LinkUnitPriceContext } from "./link-unit-price.js";
 import type { OfferVariantSource } from "./offer-variant-source.js";
 import {
   hasStoredVariants,
@@ -188,6 +192,8 @@ interface PersistedChainOffers {
   offerIds: string[];
   /** How many of them this sync read variants for. */
   withReadVariantsCount: number;
+  /** How many of their links have a Unit Price of their own. */
+  linksWithUnitPriceCount: number;
 }
 
 interface ChainSyncContext {
@@ -222,6 +228,8 @@ interface CollectedChainIngestionData {
   circularStatements: BatchItem<"sqlite">[];
   productStatements: BatchItem<"sqlite">[];
   candidateOffers: DeduplicationOfferCandidate[];
+  /** Every Product, as this Chain's Offers leave them. */
+  products: readonly ExistingProductCandidate[];
   newlyCreatedProducts: ExistingProductCandidate[];
   repairedCategoryByProductId: Map<string, string>;
 }
@@ -981,6 +989,7 @@ export class SyncService {
       circularStatements,
       productStatements,
       candidateOffers,
+      products: txProducts,
       newlyCreatedProducts,
       repairedCategoryByProductId,
     };
@@ -1140,32 +1149,43 @@ export class SyncService {
     return { tupleMatchedRowsByCluster, claimedShiftedOfferIds };
   }
 
-  /** Builds Drizzle UPDATE/INSERT statements from coalesced updates and new Offers. */
+  /**
+   * Builds Drizzle UPDATE/INSERT statements from coalesced updates and new
+   * Offers. Link Unit Prices are derived here, from the values each Offer is
+   * stored with, so they follow its current price and final variants.
+   */
   private buildOfferPersistStatements(
     coalescedUpdates: ReadonlyMap<string, CoalescedOfferUpdate>,
     insertedOffers: readonly DeduplicationOfferCandidate[],
     chainSyncTime: string,
-  ): BatchItem<"sqlite">[] {
+    linkUnitPriceContext: LinkUnitPriceContext,
+  ): { statements: BatchItem<"sqlite">[]; linksWithUnitPriceCount: number } {
     const offerStatements: BatchItem<"sqlite">[] = [];
+    const productSets: OfferProductSet[] = [];
     for (const [offerId, update] of coalescedUpdates) {
-      offerStatements.push(
-        this.db.db
-          .update(offers)
-          .set(
-            buildOfferUpdateSet(
-              update.metadataSource,
-              update.fallbackSource,
-              {
-                validFrom: update.validFrom,
-                validTo: update.validTo,
-                listedInNonFoodCircular: update.listedInNonFoodCircular,
-                variantsJson: update.variantsJson,
-              },
-              chainSyncTime,
-            ),
-          )
-          .where(eq(offers.id, offerId)),
+      const updateSet = buildOfferUpdateSet(
+        update.metadataSource,
+        update.fallbackSource,
+        {
+          validFrom: update.validFrom,
+          validTo: update.validTo,
+          listedInNonFoodCircular: update.listedInNonFoodCircular,
+          variantsJson: update.variantsJson,
+        },
+        chainSyncTime,
       );
+      offerStatements.push(
+        this.db.db.update(offers).set(updateSet).where(eq(offers.id, offerId)),
+      );
+      const { productIds, chainId } = update.metadataSource;
+      productSets.push({
+        offerId,
+        productIds,
+        unitPrices: deriveLinkUnitPrices(
+          { ...updateSet, chainId, productIds },
+          linkUnitPriceContext,
+        ),
+      });
     }
 
     for (const offer of insertedOffers) {
@@ -1192,22 +1212,22 @@ export class SyncService {
             ),
           }),
       );
+      productSets.push({
+        offerId: offer.id,
+        productIds: offer.productIds,
+        unitPrices: deriveLinkUnitPrices(offer, linkUnitPriceContext),
+      });
     }
 
-    offerStatements.push(
-      ...replaceOfferProductLinks(this.db.db, [
-        ...[...coalescedUpdates].map(([offerId, update]) => ({
-          offerId,
-          productIds: update.metadataSource.productIds,
-        })),
-        ...insertedOffers.map((offer) => ({
-          offerId: offer.id,
-          productIds: offer.productIds,
-        })),
-      ]),
-    );
+    offerStatements.push(...replaceOfferProductLinks(this.db.db, productSets));
 
-    return offerStatements;
+    return {
+      statements: offerStatements,
+      linksWithUnitPriceCount: productSets.reduce(
+        (sum, { unitPrices }) => sum + (unitPrices?.size ?? 0),
+        0,
+      ),
+    };
   }
 
   /**
@@ -1219,6 +1239,7 @@ export class SyncService {
     existingChainOffers: readonly ExistingOfferRow[],
     collected: CollectedChainIngestionData,
     chainSyncTime: string,
+    context: ChainSyncContext,
   ): Promise<PersistedChainOffers> {
     const canonicalClusters: CanonicalOfferCluster[] = clusterOverlappingOffers(
       collected.candidateOffers,
@@ -1365,11 +1386,18 @@ export class SyncService {
       });
     }
 
-    const offerStatements = this.buildOfferPersistStatements(
-      coalescedUpdates,
-      insertedOffers,
-      chainSyncTime,
-    );
+    const { statements: offerStatements, linksWithUnitPriceCount } =
+      this.buildOfferPersistStatements(
+        coalescedUpdates,
+        insertedOffers,
+        chainSyncTime,
+        {
+          classifier: context.classifier,
+          aliasRules: context.persistedAliasRules,
+          categories: context.allCategories,
+          products: collected.products,
+        },
+      );
 
     const batchStatements = [
       ...collected.circularStatements,
@@ -1388,6 +1416,7 @@ export class SyncService {
         ]),
       ],
       withReadVariantsCount: offerIdsWithReadVariants.size,
+      linksWithUnitPriceCount,
     };
   }
 
@@ -1464,15 +1493,19 @@ export class SyncService {
         context,
         existingChainOffers,
       );
-      const { offerIds: persistedOfferIds, withReadVariantsCount } =
-        await this.persistCanonicalChainOffers(
-          existingChainOffers,
-          collected,
-          chainSyncTime,
-        );
+      const {
+        offerIds: persistedOfferIds,
+        withReadVariantsCount,
+        linksWithUnitPriceCount,
+      } = await this.persistCanonicalChainOffers(
+        existingChainOffers,
+        collected,
+        chainSyncTime,
+        context,
+      );
       if (this.variantSource && persistedOfferIds.length > 0) {
         this.logger.log(
-          `  Varianter, ${chain.name}: ${withReadVariantsCount} af ${persistedOfferIds.length} tilbud fik varianter`,
+          `  Varianter, ${chain.name}: ${withReadVariantsCount} af ${persistedOfferIds.length} tilbud fik varianter, ${linksWithUnitPriceCount} produktlinks har egen enhedspris`,
         );
       }
 

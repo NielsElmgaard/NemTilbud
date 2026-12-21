@@ -172,6 +172,13 @@ export interface OfferProductDto {
   /** The Product's Item Type (ADR-0011), or null when it has none. */
   itemTypeId?: string | null;
   itemTypeName?: string | null;
+  /**
+   * The Product's Unit Price and pack size in this Offer, in the Offer's
+   * standard unit: its own when known, otherwise the Offer's (ADR-0012).
+   */
+  unitPriceMin?: number | null;
+  unitPriceMax?: number | null;
+  packSizeDisplay?: string | null;
   /** The Offer's Price Verdict against this Product's own history. */
   priceVerdict?: PriceVerdictDto | null;
 }

@@ -153,7 +153,8 @@ export function pushToBucket<K, V>(map: Map<K, V[]>, key: K, item: V): void {
   }
 }
 
-function parseRawQuantity(rawQuantityJson: string | null): ExternalQuantity | null {
+/** The Tjek quantity in an `offers.raw_quantity_json` value. */
+export function parseRawQuantity(rawQuantityJson: string | null): ExternalQuantity | null {
   if (!rawQuantityJson) {
     return null;
   }

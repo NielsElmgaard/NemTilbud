@@ -1475,4 +1475,105 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     const moveSelect = await within(dialog).findByLabelText("Tilbud der flyttes");
     expect(moveSelect).toHaveValue("rema-lurpak-250");
   });
+
+  it("shows each alternative's own Unit Price and pack size, also in a Product's list of Alternative Offers (#147)", async () => {
+    const user = userEvent.setup();
+    const dairy = {
+      categoryId: "ost",
+      categoryName: "Ost",
+      standardUnit: "l",
+    } as const;
+    const alternativeOffer = makeOffer({
+      ...dairy,
+      id: "rema-mejeri",
+      title: "Karolines Køkken piskefløde eller Arla sødmælk",
+      totalPrice: 10,
+      unitPriceMin: 10,
+      unitPriceMax: 20,
+      packSizeDisplay: "0,5–1 l",
+      products: [
+        {
+          id: "prod:arla-soedmaelk",
+          name: "Arla sødmælk",
+          brand: "Arla",
+          unitPriceMin: 10,
+          unitPriceMax: 10,
+          packSizeDisplay: "1 l",
+        },
+        // Without values of its own: the Offer's apply.
+        { id: "prod:floede", name: "Karolines Køkken piskefløde", brand: null },
+      ],
+    });
+    const milkOffer = makeOffer({
+      ...dairy,
+      id: "netto-maelk",
+      chainId: "netto",
+      chainName: "Netto",
+      title: "Arla sødmælk",
+      totalPrice: 12,
+      unitPriceMin: 12,
+      unitPriceMax: 12,
+      packSizeDisplay: "1 l",
+      products: [{ id: "prod:arla-soedmaelk", name: "Arla sødmælk", brand: "Arla" }],
+    });
+    const groupOf = (offer: OfferDto, productId: string): ProductOfferGroupDto => ({
+      productId,
+      productName: offer.title,
+      brand: null,
+      categoryId: "ost",
+      categoryName: "Ost",
+      categorySortOrder: 8,
+      bestOffer: offer,
+      alternativeOffers: [],
+      offerCount: 1,
+      chainCount: 1,
+    });
+    const groups = [
+      groupOf(alternativeOffer, "offer:rema-mejeri"),
+      groupOf(milkOffer, "prod:arla-soedmaelk"),
+    ];
+    const responses: Record<string, unknown> = {
+      "/api/sync/status": syncStatusFixture,
+      "/api/chains": { chains: chainsFixture },
+      "/api/categories": { categories: categoriesFixture },
+      "/api/settings": settingsFixture,
+      "/api/offers": {
+        groups,
+        meta: { window: "current", sort: "category", totalGroups: 2, totalOffers: 2 },
+      } satisfies OffersResponse,
+    };
+    render(
+      <App
+        fetchImpl={async (input) => {
+          const { pathname } = new URL(String(input), "http://localhost");
+          return pathname in responses
+            ? jsonResponse(responses[pathname])
+            : jsonResponse({ error: "Not found" }, 404);
+        }}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: alternativeOffer.title }),
+    );
+    let dialog = await screen.findByRole("dialog");
+    const milk = within(dialog).getByRole("region", { name: "Arla sødmælk" });
+    expect(within(milk).getByText("10,00 kr/l")).toBeInTheDocument();
+    expect(within(milk).getByText("1 l")).toBeInTheDocument();
+    const cream = within(dialog).getByRole("region", {
+      name: "Karolines Køkken piskefløde",
+    });
+    expect(within(cream).getByText("10,00–20,00 kr/l")).toBeInTheDocument();
+    expect(within(cream).getByText("0,5–1 l")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Arla sødmælk" }));
+    dialog = await screen.findByRole("dialog");
+    const shared = within(dialog).getByRole("region", {
+      name: /Også på tilbud som alternativ/,
+    });
+    expect(within(shared).getByText("10,00 kr/l")).toBeInTheDocument();
+    expect(within(shared).getByText("1 l")).toBeInTheDocument();
+  });
 });

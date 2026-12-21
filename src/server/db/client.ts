@@ -306,6 +306,12 @@ const SYNC_RUNS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
   },
 ];
 
+const OFFER_PRODUCTS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
+  { name: "unit_price_min", definition: "REAL" },
+  { name: "unit_price_max", definition: "REAL" },
+  { name: "pack_size_display", definition: "TEXT" },
+];
+
 function columnNames(sqlite: Database.Database, tableName: string): Set<string> {
   const columns = sqlite
     .prepare(`PRAGMA table_info(${tableName})`)
@@ -415,6 +421,7 @@ export function createDatabase(dbPath: string): LocalAppDatabase {
   ensureColumns(sqlite, "alias_rules", ALIAS_RULES_COLUMN_MIGRATIONS);
   ensureColumns(sqlite, "watches", WATCHES_COLUMN_MIGRATIONS);
   ensureOfferProductsIsOnlyLink(sqlite);
+  ensureColumns(sqlite, "offer_products", OFFER_PRODUCTS_COLUMN_MIGRATIONS);
   sqlite.exec(`
     CREATE INDEX IF NOT EXISTS offers_category_id_idx ON offers(category_id);
     CREATE INDEX IF NOT EXISTS products_item_type_id_idx ON products(item_type_id);
