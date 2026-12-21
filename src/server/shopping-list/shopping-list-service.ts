@@ -10,11 +10,14 @@ import type {
   StandardUnit,
   UpdateShoppingListEntryRequest,
 } from "../../shared/types.js";
+import { productUnitPrice } from "../../shared/product-unit-price.js";
 import { type AppDatabase, getAffectedRows } from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
   linkedProductIdsColumn,
+  linkedProductsColumn,
   parseLinkedProductIds,
+  parseLinkedProducts,
   soleLinkedProduct,
 } from "../db/offer-product-links.js";
 import {
@@ -497,7 +500,7 @@ export class ShoppingListService {
           packSizeDisplay: offers.packSizeDisplay,
           ...memberPricingSelection,
         },
-        offerProductIdsJson: linkedProductIdsColumn,
+        offerProductsJson: linkedProductsColumn,
         chain: {
           id: chains.id,
           name: chains.name,
@@ -524,12 +527,12 @@ export class ShoppingListService {
 
     // An entry stands for its Offer's one Product, or for the Product it was
     // added for when its Offer has several (ADR-0010).
-    const rows = queriedRows.map(({ offerProductIdsJson, ...row }) => ({
+    const rows = queriedRows.map(({ offerProductsJson, ...row }) => ({
       ...row,
-      offerProductIds: parseLinkedProductIds(offerProductIdsJson),
+      offerProducts: parseLinkedProducts(offerProductsJson),
     }));
     const entryProductId = (row: (typeof rows)[number]): string | null =>
-      soleLinkedProduct(row.offerProductIds) ?? row.entry.productId;
+      soleLinkedProduct(row.offerProducts)?.id ?? row.entry.productId;
 
     const productIds = new Set<string>();
     const rawCategoryIds = new Set<string>();
@@ -558,7 +561,6 @@ export class ShoppingListService {
       }
       const offer = row.offer;
       if (!warningTargetsByOfferId.has(offer.id)) {
-        const offerProductIds = row.offerProductIds;
         const resolvedProductId = entryProductId(row);
         const product = resolvedProductId
           ? productsById.get(resolvedProductId)
@@ -568,11 +570,14 @@ export class ShoppingListService {
 
         warningTargetsByOfferId.set(offer.id, {
           id: offer.id,
-          productIds:
-            offerProductIds.length > 0
-              ? offerProductIds
+          products:
+            row.offerProducts.length > 0
+              ? row.offerProducts.map((link) => ({
+                  id: link.id,
+                  unitPriceMin: productUnitPrice(offer, link).unitPriceMin,
+                }))
               : resolvedProductId
-                ? [resolvedProductId]
+                ? [{ id: resolvedProductId, unitPriceMin: offer.unitPriceMin }]
                 : [],
           categoryId: resolvedCategoryId,
           unitPriceMin: offer.unitPriceMin,

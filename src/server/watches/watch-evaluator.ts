@@ -4,6 +4,7 @@ import type {
   WatchConditionType,
   WatchTargetType,
 } from "../../shared/types.js";
+import { productUnitPrice } from "../../shared/product-unit-price.js";
 import { type AppDatabase, queryInChunks } from "../db/database.js";
 import {
   type LinkedProduct,
@@ -248,6 +249,11 @@ export class WatchEvaluator {
             thresholdValue: watch.thresholdValue,
             thresholdUnit: (watch.thresholdUnit as StandardUnit | null) ?? null,
             offer,
+            // Only a Watch on a Product is about one of the Offer's Products.
+            watchedProduct:
+              targetType === "product"
+                ? linkedProducts.find((p) => p.id === watch.targetProductId)
+                : undefined,
           })
         ) {
           continue;
@@ -370,6 +376,7 @@ export class WatchEvaluator {
     thresholdValue: number | null;
     thresholdUnit: StandardUnit | null;
     offer: typeof offers.$inferSelect;
+    watchedProduct: LinkedProduct | undefined;
   }): boolean {
     switch (params.conditionType) {
       case "any":
@@ -379,14 +386,19 @@ export class WatchEvaluator {
           params.thresholdValue !== null &&
           params.offer.totalPrice <= params.thresholdValue + PRICE_EPSILON
         );
-      case "max_unit_price":
+      case "max_unit_price": {
+        const { unitPriceMin } = productUnitPrice(
+          params.offer,
+          params.watchedProduct,
+        );
         return (
           params.thresholdValue !== null &&
           params.thresholdUnit !== null &&
-          params.offer.unitPriceMin !== null &&
+          unitPriceMin !== null &&
           params.offer.standardUnit === params.thresholdUnit &&
-          params.offer.unitPriceMin <= params.thresholdValue + PRICE_EPSILON
+          unitPriceMin <= params.thresholdValue + PRICE_EPSILON
         );
+      }
     }
   }
 }
