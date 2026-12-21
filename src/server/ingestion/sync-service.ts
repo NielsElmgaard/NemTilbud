@@ -234,6 +234,18 @@ interface CollectedChainIngestionData {
   repairedCategoryByProductId: Map<string, string>;
 }
 
+function toLinkUnitPriceContext(
+  context: ChainSyncContext,
+  products: readonly ExistingProductCandidate[],
+): LinkUnitPriceContext {
+  return {
+    classifier: context.classifier,
+    aliasRules: context.persistedAliasRules,
+    categories: context.allCategories,
+    products,
+  };
+}
+
 type FetchedOffer = Awaited<ReturnType<CircularDataSource["fetchOffers"]>>[number];
 
 function externalTupleKey(circularId: string, externalId: string): string {
@@ -1391,12 +1403,7 @@ export class SyncService {
         coalescedUpdates,
         insertedOffers,
         chainSyncTime,
-        {
-          classifier: context.classifier,
-          aliasRules: context.persistedAliasRules,
-          categories: context.allCategories,
-          products: collected.products,
-        },
+        toLinkUnitPriceContext(context, collected.products),
       );
 
     const batchStatements = [
@@ -1486,7 +1493,10 @@ export class SyncService {
     const chainSyncTime = this.clock().toISOString();
     try {
       const existingChainOffers =
-        await this.duplicateReconciler.reconcileChainOffers(chain.id);
+        await this.duplicateReconciler.reconcileChainOffers(
+          chain.id,
+          toLinkUnitPriceContext(context, context.existingProducts),
+        );
       const collected = await this.collectChainIngestionData(
         chain,
         chainSyncTime,

@@ -9,7 +9,9 @@ import {
 } from "../db/database.js";
 import {
   linkedProductIdsColumn,
+  type OfferProductSet,
   parseLinkedProductIds,
+  replaceOfferProductLinks,
 } from "../db/offer-product-links.js";
 import {
   circulars,
@@ -17,6 +19,7 @@ import {
   shoppingListEntries,
   watchMatches,
 } from "../db/schema.js";
+import { deriveLinkUnitPrices, type LinkUnitPriceContext } from "./link-unit-price.js";
 import {
   clusterOverlappingOffers,
   minNullableTimestamp,
@@ -220,16 +223,23 @@ export class OfferDuplicateReconciler {
    * Reconciles redundant Offer rows onto their canonical winners: updates winner
    * bounds, Non-food Circular provenance and variants if requested, repoints shopping list entries, merges watch matches,
    * and deletes redundant Offer rows only after references have moved.
+   * With a `linkUnitPriceContext`, a winner that takes over variants also gets
+   * the link Unit Prices they give (ADR-0012); leave it out when the caller
+   * writes the winners' links itself.
    */
   async applyOfferDuplicateMerges(
     summaries: readonly OfferClusterSummary<ExistingOfferRow>[],
-    options: { updateWinnerBounds: boolean },
+    options: {
+      updateWinnerBounds: boolean;
+      linkUnitPriceContext?: LinkUnitPriceContext;
+    },
   ): Promise<Set<string>> {
     const winnerByOfferId = new Map<string, string>();
     const allClusterOfferIds: string[] = [];
     const allRedundantOfferIds: string[] = [];
     const redundantOfferIdSet = new Set<string>();
     const prepareStatements: BatchItem<"sqlite">[] = [];
+    const winnerLinks: OfferProductSet[] = [];
 
     for (const summary of summaries) {
       winnerByOfferId.set(summary.winner.id, summary.winner.id);
@@ -249,6 +259,8 @@ export class OfferDuplicateReconciler {
             summary.listedInNonFoodCircular ||
           summary.winner.variantsJson !== summary.variantsJson)
       ) {
+        const takesOverVariants =
+          summary.winner.variantsJson !== summary.variantsJson;
         summary.winner.validFrom = summary.validFrom;
         summary.winner.validTo = summary.validTo;
         summary.winner.listedInNonFoodCircular =
@@ -265,8 +277,19 @@ export class OfferDuplicateReconciler {
             })
             .where(eq(offers.id, summary.winner.id)),
         );
+        if (takesOverVariants && options.linkUnitPriceContext) {
+          winnerLinks.push({
+            offerId: summary.winner.id,
+            productIds: summary.winner.productIds,
+            unitPrices: deriveLinkUnitPrices(
+              summary.winner,
+              options.linkUnitPriceContext,
+            ),
+          });
+        }
       }
     }
+    prepareStatements.push(...replaceOfferProductLinks(this.db.db, winnerLinks));
 
     await this.reconcileShoppingListEntries(
       allRedundantOfferIds,
@@ -298,10 +321,13 @@ export class OfferDuplicateReconciler {
    * Merges pre-existing duplicate overlapping Offers for one Chain and returns
    * the surviving rows. A row stored in a Non-food Circular counts as listed in
    * one even when stored before `listed_in_non_food_circular` existed, so the
-   * signal survives the merge for Sync and backfill to resolve (#75).
+   * signal survives the merge for Sync and backfill to resolve (#75). The
+   * survivors keep correct link Unit Prices, also when they have expired and
+   * the sync itself will not write them again.
    */
   async reconcileChainOffers(
     chainId: string,
+    linkUnitPriceContext: LinkUnitPriceContext,
   ): Promise<ExistingOfferRow[]> {
     const nonFoodCircularIds = new Set(
       (
@@ -340,7 +366,7 @@ export class OfferDuplicateReconciler {
 
     const redundantOfferIdSet = await this.applyOfferDuplicateMerges(
       duplicateSummaries,
-      { updateWinnerBounds: true },
+      { updateWinnerBounds: true, linkUnitPriceContext },
     );
 
     return existingChainOffers.filter(

@@ -4,6 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
+import { BackfillService } from "../../src/server/backfill/backfill-service.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import { type AppDatabase, createD1Database } from "../../src/server/db/database.js";
 import type {
@@ -15,7 +16,11 @@ import type {
   OfferVariant,
   OfferVariantsAnswer,
 } from "../../src/server/ingestion/offer-variant-source.js";
-import type { OfferDto, OffersResponse } from "../../src/shared/types.js";
+import type {
+  OfferDto,
+  OffersResponse,
+  ProductPriceHistoryResponse,
+} from "../../src/shared/types.js";
 import { readAllD1MigrationsSql } from "../helpers/d1-migrations.js";
 import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
 
@@ -117,11 +122,11 @@ describe("A Product's own Unit Price in an Alternative Offer (#147)", () => {
     answers: Record<string, OfferVariantsAnswer>,
     db: AppDatabase = createDatabase(":memory:"),
   ) {
-    const upstream = { circulars: [CIRCULAR], offers, answers };
+    const upstream = { now: NOW, circulars: [CIRCULAR], offers, answers };
     openDbs.push(db);
     const app = createApp({
       db,
-      clock: () => NOW,
+      clock: () => upstream.now,
       dataSource: {
         sourceName: "fake",
         fetchCirculars: async (chainIds) =>
@@ -474,6 +479,47 @@ describe("A Product's own Unit Price in an Alternative Offer (#147)", () => {
     await sync();
 
     expect(await products()).toEqual(BOTH_OWN);
+  });
+
+  it("keeps them when an Alias Rule makes two expired Offers duplicates and the survivor had no variants", async () => {
+    const kakao = "Thise kakaomælk";
+    const { db, app, sync, post, offerDtos, upstream } = setUp(
+      [
+        dairyOffer({ externalId: "a", title: `${MILK_NAME} eller ${CREAM_NAME}` }),
+        dairyOffer({ externalId: "b", title: `${kakao} eller ${CREAM_NAME}` }),
+      ],
+      { b: read({ ...MILK, name: "THISE KAKAOMÆLK" }, CREAM) },
+    );
+    await sync();
+    const products = (await offerDtos()).flatMap((o) => o.products);
+    const idOf = (name: string) => products.find((p) => p.name === name)!.id;
+    expect(products.find((p) => p.name === kakao)).toMatchObject({
+      unitPriceMin: 10,
+      unitPriceMax: 10,
+    });
+    await post("/api/alias-rules/merge-products", {
+      sourceProductId: idOf(kakao),
+      targetProductId: idOf(MILK_NAME),
+    });
+
+    upstream.now = new Date("2026-12-09T12:00:00.000Z");
+    upstream.circulars = [];
+    upstream.offers = [];
+    await sync();
+
+    const pointsOf = async (name: string) => {
+      const res = await app.request(`/api/products/${idOf(name)}/history`);
+      const { points } = (await res.json()) as ProductPriceHistoryResponse;
+      return points.map((p) => [p.title, p.unitPriceMin, p.unitPriceMax, p.packSizeDisplay]);
+    };
+    const title = `${MILK_NAME} eller ${CREAM_NAME}`;
+    expect(await pointsOf(MILK_NAME)).toEqual([[title, 10, 10, "1 l"]]);
+    expect(await pointsOf(CREAM_NAME)).toEqual([[title, 20, 20, "0,5 l"]]);
+    const backfill = await new BackfillService({ db, clock: () => upstream.now }).run();
+    expect(backfill.summary).toMatchObject({
+      duplicateOffersMergedCount: 0,
+      linkUnitPriceChangesCount: 0,
+    });
   });
 
   it("stores them on a database built from the D1 migrations, below D1's parameter limit", async () => {
