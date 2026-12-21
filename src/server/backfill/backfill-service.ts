@@ -587,15 +587,16 @@ export class BackfillService {
       inputs,
       maxExamples,
     );
+    const mergedAwayOfferIds = new Set(
+      duplicateMerges.flatMap((summary) => summary.redundant.map((r) => r.id)),
+    );
     const linkPlan = this.planLinkUpdates(
       inputs,
       offerPlans,
       mutations,
       duplicateMerges,
+      mergedAwayOfferIds,
       maxExamples,
-    );
-    const mergedAwayOfferIds = new Set(
-      duplicateMerges.flatMap((summary) => summary.redundant.map((r) => r.id)),
     );
     const duplicateOffersMergedCount = mergedAwayOfferIds.size;
     // Offers merged away are reported as merges only, never also as updates.
@@ -752,6 +753,7 @@ export class BackfillService {
     offerPlans: readonly ComputedOfferPlan[],
     mutations: ReturnType<BackfillService["planDatabaseMutations"]>,
     duplicateMerges: readonly OfferClusterSummary<ExistingOfferRow>[],
+    mergedAwayOfferIds: ReadonlySet<string>,
     maxExamples: number,
   ) {
     const ruleUpdateById = new Map(
@@ -775,9 +777,6 @@ export class BackfillService {
     };
     const variantsByWinnerId = new Map(
       duplicateMerges.map((merge) => [merge.winner.id, merge.merged.variantsJson]),
-    );
-    const mergedAwayOfferIds = new Set(
-      duplicateMerges.flatMap((merge) => merge.redundant.map((r) => r.id)),
     );
 
     const linkUpdates: OfferProductSet[] = [];
@@ -2343,14 +2342,17 @@ export class BackfillService {
   }
 }
 
+function formatAmountRange(min: number, max: number | null): string {
+  return max !== null && max !== min
+    ? `${min.toFixed(2)}-${max.toFixed(2)}`
+    : min.toFixed(2);
+}
+
 function formatPriceRange(snap: BackfillUnitPriceSnapshot): string {
   if (snap.unitPriceMin === null || snap.standardUnit === null) {
     return "ingen";
   }
-  const range =
-    snap.unitPriceMax !== null && snap.unitPriceMax !== snap.unitPriceMin
-      ? `${snap.unitPriceMin.toFixed(2)}-${snap.unitPriceMax.toFixed(2)}`
-      : snap.unitPriceMin.toFixed(2);
+  const range = formatAmountRange(snap.unitPriceMin, snap.unitPriceMax);
   return `${range} kr/${snap.standardUnit} (minBuy=${snap.minBuyQuantity})`;
 }
 
@@ -2361,12 +2363,8 @@ function formatLinkUnitPrice(
   if (values === null || values.unitPriceMin === null) {
     return "ingen";
   }
-  const { unitPriceMin: min, unitPriceMax: max, packSizeDisplay } = values;
-  const range =
-    max !== null && max !== min
-      ? `${min.toFixed(2)}-${max.toFixed(2)}`
-      : min.toFixed(2);
-  return `${range} kr/${standardUnit ?? "?"} (${packSizeDisplay ?? "ukendt størrelse"})`;
+  const range = formatAmountRange(values.unitPriceMin, values.unitPriceMax);
+  return `${range} kr/${standardUnit ?? "?"} (${values.packSizeDisplay ?? "ukendt størrelse"})`;
 }
 
 /** Counts the final Products per Item Type and lists those without one. */
