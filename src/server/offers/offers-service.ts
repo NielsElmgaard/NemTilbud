@@ -3,6 +3,7 @@ import {
   buildProductOfferGroups,
   filterAndSortProductGroups,
 } from "../../shared/offer-filtering.js";
+import { productUnitPrice } from "../../shared/product-unit-price.js";
 import type {
   OfferDto,
   OfferSortMode,
@@ -188,12 +189,13 @@ export class OffersService {
         isUpcoming: row.offer.validFrom > nowIso,
         isExpired: row.offer.validTo < nowIso,
         products: linkedProducts.map(
-          ({ id, name, brand, itemTypeId, itemTypeName }) => ({
+          ({ id, name, brand, itemTypeId, itemTypeName, ...link }) => ({
             id,
             name,
             brand,
             itemTypeId,
             itemTypeName,
+            ...productUnitPrice(row.offer, link),
           }),
         ),
         brand: row.offer.brand ?? primaryProduct?.brand ?? null,

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { isProductGroupKey } from "../../shared/offer-filtering.js";
+import { productUnitPrice } from "../../shared/product-unit-price.js";
 import type {
   CategoryDto,
   OfferDto,
@@ -239,8 +240,38 @@ function ProductHistoryPanel({
   );
 }
 
+/** The Unit Price and pack size of one Product in an Offer (ADR-0012). */
+function ProductUnitPriceDetails({
+  offer,
+  product,
+}: {
+  offer: OfferDto;
+  product: OfferProductDto | undefined;
+}) {
+  const { unitPriceMin, unitPriceMax, packSizeDisplay } = productUnitPrice(
+    offer,
+    product,
+  );
+  const unitPrice = formatUnitPrice(
+    unitPriceMin,
+    unitPriceMax,
+    offer.standardUnit,
+  );
+  return unitPrice || packSizeDisplay ? (
+    <div className="alternative-details">
+      {unitPrice ? (
+        <span className="alternative-unit-price">{unitPrice}</span>
+      ) : null}
+      {packSizeDisplay ? (
+        <span className="alternative-pack">{packSizeDisplay}</span>
+      ) : null}
+    </div>
+  ) : null;
+}
+
 /**
- * One Product of an Alternative Offer (ADR-0010): its name, the Offer's Price
+ * One Product of an Alternative Offer (ADR-0010): its name, its Unit Price
+ * and pack size, the Offer's Price
  * Verdict against this Product's history, its price history on demand, and a
  * Shopping List action that links the entry to this Product.
  */
@@ -288,6 +319,7 @@ function OfferProductSection({
           />
         ) : null}
       </div>
+      <ProductUnitPriceDetails offer={offer} product={product} />
       {product.priceVerdict ? (
         <PriceVerdictBadge verdict={product.priceVerdict} compact />
       ) : null}
@@ -337,7 +369,7 @@ function OfferProductSection({
 
 /**
  * The Alternative Offers a Product shares its price with, each under its full
- * Circular title (ADR-0010).
+ * Circular title (ADR-0010) and with the Product's own values in it.
  */
 function SharedAlternativeOffersSection({
   productId,
@@ -365,11 +397,6 @@ function SharedAlternativeOffersSection({
       </h3>
       <ul className="alternatives-list">
         {offers.map((offer) => {
-          const unitPrice = formatUnitPrice(
-            offer.unitPriceMin,
-            offer.unitPriceMax,
-            offer.standardUnit,
-          );
           const quantity = getOfferProductShoppingListQuantity(
             offer,
             productId,
@@ -390,16 +417,10 @@ function SharedAlternativeOffersSection({
                     {formatDanishPrice(offer.totalPrice)}
                   </span>
                 </div>
-                <div className="alternative-details">
-                  {unitPrice ? (
-                    <span className="alternative-unit-price">{unitPrice}</span>
-                  ) : null}
-                  {offer.packSizeDisplay ? (
-                    <span className="alternative-pack">
-                      {offer.packSizeDisplay}
-                    </span>
-                  ) : null}
-                </div>
+                <ProductUnitPriceDetails
+                  offer={offer}
+                  product={offer.products.find((p) => p.id === productId)}
+                />
                 <div className="alternative-validity">
                   {formatValidityWindow(offer.validFrom, offer.validTo)}
                 </div>

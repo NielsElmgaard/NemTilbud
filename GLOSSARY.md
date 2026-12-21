@@ -64,7 +64,7 @@ A normalized grocery classification (e.g. Skrabeæg, Mælk) grouping **Products*
 _Avoid_: Department, aisle, group, tag
 
 **Unit Price**:
-The normalized price of an **Offer** expressed per standard unit (kr/kg, kr/l, or kr/stk), enabling fair comparison of **Offers** with different pack sizes across **Chains** and over time.
+The normalized price of an **Offer** expressed per standard unit (kr/kg, kr/l, or kr/stk), enabling fair comparison of **Offers** with different pack sizes across **Chains** and over time. A **Product** in an **Alternative Offer** can have its own, when **Variants** tell its pack size; otherwise the **Offer**'s applies to it.
 _Avoid_: Kilopris, comparison price
 
 **Price Verdict**:

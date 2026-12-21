@@ -153,6 +153,14 @@ export const offerProducts = sqliteTable(
     productId: text("product_id")
       .notNull()
       .references(() => products.id, { onDelete: "cascade" }),
+    /**
+     * The Product's own Unit Price in the Offer's standard unit, and its pack
+     * size (ADR-0012), or all null: then the Offer's apply. Read them through
+     * `productUnitPrice`.
+     */
+    unitPriceMin: real("unit_price_min"),
+    unitPriceMax: real("unit_price_max"),
+    packSizeDisplay: text("pack_size_display"),
   },
   (table) => [
     primaryKey({ columns: [table.offerId, table.productId] }),

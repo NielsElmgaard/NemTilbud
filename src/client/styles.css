@@ -1330,6 +1330,11 @@ main {
   overflow-wrap: anywhere;
 }
 
+.offer-product-section .alternative-details {
+  margin-top: 0;
+  font-size: 0.82rem;
+}
+
 .offer-product-history-toggle,
 .offer-product-comparison-toggle {
   appearance: none;
