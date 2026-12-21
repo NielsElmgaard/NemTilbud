@@ -641,4 +641,87 @@ describe("Cloudflare D1 HTTP adapter and sync:d1 CLI seam", () => {
     expect(scheduledResult.trigger).toBe("scheduled");
     expect(scheduledResult.status).toBe("completed");
   });
+
+  it("stores variants from the app API in D1 when ETILBUDSAVIS_APP_API_KEY is set (#146)", async () => {
+    const sqlite = new Database(":memory:");
+    closables.push(sqlite);
+    sqlite.exec(readAllD1MigrationsSql());
+    const window = {
+      validFrom: "2026-11-30T00:00:00.000Z",
+      validTo: "2026-12-06T23:59:59.000Z",
+      publishedAt: "2026-11-28T08:00:00.000Z",
+    };
+    const appApiUrls: string[] = [];
+    vi.stubEnv("ETILBUDSAVIS_APP_API_KEY", "test-key-not-real");
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      appApiUrls.push(url);
+      const { data } = JSON.parse(String(init.body)) as { data: string[] };
+      return new Response(
+        JSON.stringify({
+          key: data[0],
+          status: "success",
+          value: [{ name: "LURPAK SMØR", unitSize: 200, unitSymbol: "gram" }],
+        }),
+      );
+    });
+
+    try {
+      const result = await runD1CliSync({
+        accountId: "acc-123",
+        databaseId: "db-456",
+        apiToken: "cf-api-token",
+        fetchImpl: createD1HttpStubFetch(sqlite),
+        dataSource: {
+          sourceName: "fake",
+          async fetchCirculars(chainIds) {
+            return chainIds.includes("rema-1000")
+              ? [
+                  {
+                    source: "fake",
+                    externalId: "rema-w49",
+                    chainExternalId: "rema-1000",
+                    label: "Uge 49",
+                    ...window,
+                    isNonFood: false,
+                    offerCount: 1,
+                    rawSnapshot: {},
+                  },
+                ]
+              : [];
+          },
+          async fetchOffers() {
+            return [
+              {
+                source: "fake",
+                externalId: "offer-lurpak",
+                circularExternalId: "rema-w49",
+                chainExternalId: "rema-1000",
+                title: "Lurpak Smør",
+                description: "200 g",
+                totalPrice: 12,
+                prePrice: null,
+                currency: "DKK",
+                imageUrl: null,
+                ...window,
+                circularPage: 1,
+                rawQuantity: null,
+                rawSnapshot: {},
+              },
+            ];
+          },
+        },
+        clock: () => new Date("2026-12-01T10:00:00.000Z"),
+        silent: true,
+      });
+      expect(result.status).toBe("completed");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+
+    expect(appApiUrls).toEqual(["https://etilbudsavis.tjek.com/"]);
+    expect(sqlite.prepare("SELECT variants_json AS v FROM offers").all()).toEqual([
+      { v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram"}]' },
+    ]);
+  });
 });

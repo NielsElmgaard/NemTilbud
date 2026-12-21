@@ -218,7 +218,7 @@ export class OfferDuplicateReconciler {
 
   /**
    * Reconciles redundant Offer rows onto their canonical winners: updates winner
-   * bounds and Non-food Circular provenance if requested, repoints shopping list entries, merges watch matches,
+   * bounds, Non-food Circular provenance and variants if requested, repoints shopping list entries, merges watch matches,
    * and deletes redundant Offer rows only after references have moved.
    */
   async applyOfferDuplicateMerges(
@@ -246,12 +246,14 @@ export class OfferDuplicateReconciler {
         (summary.winner.validFrom !== summary.validFrom ||
           summary.winner.validTo !== summary.validTo ||
           Boolean(summary.winner.listedInNonFoodCircular) !==
-            summary.listedInNonFoodCircular)
+            summary.listedInNonFoodCircular ||
+          summary.winner.variantsJson !== summary.variantsJson)
       ) {
         summary.winner.validFrom = summary.validFrom;
         summary.winner.validTo = summary.validTo;
         summary.winner.listedInNonFoodCircular =
           summary.listedInNonFoodCircular;
+        summary.winner.variantsJson = summary.variantsJson;
         prepareStatements.push(
           this.db.db
             .update(offers)
@@ -259,6 +261,7 @@ export class OfferDuplicateReconciler {
               validFrom: summary.validFrom,
               validTo: summary.validTo,
               listedInNonFoodCircular: summary.listedInNonFoodCircular,
+              variantsJson: summary.variantsJson,
             })
             .where(eq(offers.id, summary.winner.id)),
         );

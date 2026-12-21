@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS offers (
   member_price_unparsed INTEGER NOT NULL DEFAULT 0,
   listed_in_non_food_circular INTEGER NOT NULL DEFAULT 0,
   raw_quantity_json TEXT,
+  variants_json TEXT,
   raw_snapshot TEXT NOT NULL,
   first_synced_at TEXT NOT NULL,
   last_synced_at TEXT NOT NULL
@@ -262,6 +263,7 @@ const OFFERS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
     name: "listed_in_non_food_circular",
     definition: "INTEGER NOT NULL DEFAULT 0",
   },
+  { name: "variants_json", definition: "TEXT" },
 ];
 
 const APP_SETTINGS_COLUMN_MIGRATIONS: readonly ColumnMigration[] = [
