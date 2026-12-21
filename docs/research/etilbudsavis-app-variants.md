@@ -3,7 +3,7 @@
 **Issue:** #100
 **Probed:** 2026-12-18, 16:20–16:45 UTC. All numbers come from the final runs at 16:41–16:44 UTC, unless a line says otherwise.
 **Scripts:** `scripts/research/etilbudsavis/` (stdlib Python; the API key comes from `ETILBUDSAVIS_APP_API_KEY`)
-**Draft decision:** [ADR-0012](../adr/0012-app-api-enriches-tjek-v2-offers-with-variants.md) (`proposed`)
+**Decision:** [ADR-0012](../adr/0012-app-api-enriches-tjek-v2-offers-with-variants.md) (accepted 2026-12-21)
 
 ## Summary
 
@@ -162,4 +162,4 @@ Costs and risks of (b):
 
 What (b) needs, without changing `CircularDataSource`: a second, optional port (for example `OfferVariantSource.fetchVariants(offerIds)` → variants per Offer id), called by the sync service after `fetchOffers`, whose failure is logged and does not fail that Chain's sync. On the data side, per-variant pack size and Unit Price would live on the `offer_products` link (ADR-0010). Each variant is assigned to an alternative's **Product** as described under "Variants against alternatives"; the link keeps one Product per alternative and gets the sizes of the variants assigned to it. A variant whose size lies outside the Offer's size range, or that has no size, adds nothing, and a link with no sizes keeps the Offer's Unit Price.
 
-The decision is Niels's. The draft is ADR-0012 (`proposed`).
+Niels accepted this on 2026-12-21; see ADR-0012.
