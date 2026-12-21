@@ -36,6 +36,11 @@ interface ParsedUnitPriceCandidate {
    * is a range or not known.
    */
   packCount?: number;
+  /**
+   * The part of the pack count that is a multipack ("6 x 33 cl"), not a
+   * multi-buy; left out for single packs and when the count is a range.
+   */
+  multipackCount?: number;
 }
 
 const LIMIT_CLAUSE_PATTERNS: readonly RegExp[] = [
@@ -272,6 +277,7 @@ function detectMixedMultipack(
     isRange: minBase !== maxBase,
     packSizeDisplay,
     packCount: count1 === count2 ? effectiveCount * count1 : undefined,
+    multipackCount: count1 === count2 ? count1 : undefined,
   };
 }
 
@@ -613,10 +619,10 @@ function computeFromRawQuantity(
       : `${formatDanishAmount(minSize)}–${formatDanishAmount(maxSize)} ${displayUnit}`;
   const piecesDisplay =
     minPieces === maxPieces ? `${minPieces}` : `${minPieces}–${maxPieces}`;
-  const packSizeDisplay =
-    maxPieces > 1 && minBuyQuantity === 1
-      ? `${piecesDisplay} x ${singleSizeDisplay}`
-      : singleSizeDisplay;
+  const isMultipack = maxPieces > 1 && minBuyQuantity === 1;
+  const packSizeDisplay = isMultipack
+    ? `${piecesDisplay} x ${singleSizeDisplay}`
+    : singleSizeDisplay;
 
   return {
     unitPriceMin,
@@ -626,6 +632,8 @@ function computeFromRawQuantity(
     packSizeDisplay,
     packCount:
       effectiveMinCount === effectiveMaxCount ? effectiveMinCount : undefined,
+    multipackCount:
+      isMultipack && minPieces === maxPieces ? minPieces : undefined,
   };
 }
 
@@ -948,6 +956,8 @@ function computeMultipackCandidate(
       multipack.countMin === multipack.countMax
         ? effectiveCount * multipack.countMin
         : undefined,
+    multipackCount:
+      multipack.countMin === multipack.countMax ? multipack.countMin : undefined,
   };
 }
 
@@ -1075,11 +1085,12 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
   return calculateUnitPrice(input).unitPrice;
 }
 
-function calculateUnitPrice(input: UnitPriceInput): {
-  unitPrice: NormalizedUnitPrice;
-  /** See {@link ParsedUnitPriceCandidate.packCount}. */
-  packCount?: number;
-} {
+function calculateUnitPrice(
+  input: UnitPriceInput,
+): { unitPrice: NormalizedUnitPrice } & Pick<
+  ParsedUnitPriceCandidate,
+  "packCount" | "multipackCount"
+> {
   const { title, description, totalPrice, rawQuantity, isNonFood = false } = input;
 
   if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
@@ -1194,6 +1205,7 @@ function calculateUnitPrice(input: UnitPriceInput): {
         packSizeDisplay: calculatedCandidate.packSizeDisplay,
       },
       packCount: calculatedCandidate.packCount,
+      multipackCount: calculatedCandidate.multipackCount,
     };
   }
 
@@ -1340,7 +1352,7 @@ export function unitPriceForPackSizes(
   if (!offerSize || isSoldByWeight(input.title, input.description)) {
     return null;
   }
-  const { unitPrice: offerPrice, packCount } = calculateUnitPrice(input);
+  const { packCount, multipackCount } = calculateUnitPrice(input);
   if (packCount === undefined) {
     return null;
   }
@@ -1365,15 +1377,14 @@ export function unitPriceForPackSizes(
     return null;
   }
 
-  const sizeText = formatPackSizes(packs);
   // "6 x 33 cl": the Offer's pack holds that many of the size.
   const multipackPrefix =
-    /^\d+ x /.exec(offerPrice.packSizeDisplay ?? "")?.[0] ?? "";
+    multipackCount === undefined ? "" : `${multipackCount} x `;
 
   return {
     unitPriceMin: round2(input.totalPrice / (packCount * largest.base)),
     unitPriceMax: round2(input.totalPrice / (packCount * smallest.base)),
     standardUnit: offerSize.standardUnit,
-    packSizeDisplay: `${multipackPrefix}${sizeText}`,
+    packSizeDisplay: `${multipackPrefix}${formatPackSizes(packs)}`,
   };
 }

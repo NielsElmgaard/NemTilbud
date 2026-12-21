@@ -388,6 +388,23 @@ describe("A Product's own Unit Price in an Alternative Offer (#147)", () => {
     expect(await products()).toEqual(expected);
   });
 
+  it("shows the pack count when the text lists two multipacks", async () => {
+    const values = await productsAfterSync(
+      dairyOffer({
+        title: "Grøn Tuborg eller Carlsberg pilsner",
+        description: "6 x 33 cl eller 6 x 50 cl",
+        rawQuantity: quantity("cl", 33, 50, { piecesFrom: 6, piecesTo: 6 }),
+        totalPrice: 60,
+      }),
+      { name: "GRØN TUBORG", size: 33, unit: "centiliter" },
+      { name: "CARLSBERG PILSNER", size: 50, unit: "centiliter" },
+    );
+    expect(values.sort((a, b) => a[0]! - b[0]!)).toEqual([
+      [20, 20, "6 x 50 cl"],
+      [30.3, 30.3, "6 x 33 cl"],
+    ]);
+  });
+
   it("follows a new price from the stored variants when the enrichment fails", async () => {
     const { sync, products, upstream } = setUp([dairyOffer()], {
       mejeri: read(CREAM, MILK),
