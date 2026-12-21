@@ -241,11 +241,11 @@ export class OfferDuplicateReconciler {
     const prepareStatements: BatchItem<"sqlite">[] = [];
     const winnerLinks: OfferProductSet[] = [];
 
-    for (const summary of summaries) {
-      winnerByOfferId.set(summary.winner.id, summary.winner.id);
-      allClusterOfferIds.push(summary.winner.id);
-      for (const redundant of summary.redundant) {
-        winnerByOfferId.set(redundant.id, summary.winner.id);
+    for (const { winner, merged, redundant: redundantRows } of summaries) {
+      winnerByOfferId.set(winner.id, winner.id);
+      allClusterOfferIds.push(winner.id);
+      for (const redundant of redundantRows) {
+        winnerByOfferId.set(redundant.id, winner.id);
         allClusterOfferIds.push(redundant.id);
         allRedundantOfferIds.push(redundant.id);
         redundantOfferIdSet.add(redundant.id);
@@ -253,36 +253,23 @@ export class OfferDuplicateReconciler {
 
       if (
         options.updateWinnerBounds &&
-        (summary.winner.validFrom !== summary.validFrom ||
-          summary.winner.validTo !== summary.validTo ||
-          Boolean(summary.winner.listedInNonFoodCircular) !==
-            summary.listedInNonFoodCircular ||
-          summary.winner.variantsJson !== summary.variantsJson)
+        (winner.validFrom !== merged.validFrom ||
+          winner.validTo !== merged.validTo ||
+          Boolean(winner.listedInNonFoodCircular) !==
+            merged.listedInNonFoodCircular ||
+          winner.variantsJson !== merged.variantsJson)
       ) {
-        const takesOverVariants =
-          summary.winner.variantsJson !== summary.variantsJson;
-        summary.winner.validFrom = summary.validFrom;
-        summary.winner.validTo = summary.validTo;
-        summary.winner.listedInNonFoodCircular =
-          summary.listedInNonFoodCircular;
-        summary.winner.variantsJson = summary.variantsJson;
+        const takesOverVariants = winner.variantsJson !== merged.variantsJson;
+        Object.assign(winner, merged);
         prepareStatements.push(
-          this.db.db
-            .update(offers)
-            .set({
-              validFrom: summary.validFrom,
-              validTo: summary.validTo,
-              listedInNonFoodCircular: summary.listedInNonFoodCircular,
-              variantsJson: summary.variantsJson,
-            })
-            .where(eq(offers.id, summary.winner.id)),
+          this.db.db.update(offers).set(merged).where(eq(offers.id, winner.id)),
         );
         if (takesOverVariants && options.linkUnitPriceContext) {
           winnerLinks.push({
-            offerId: summary.winner.id,
-            productIds: summary.winner.productIds,
+            offerId: winner.id,
+            productIds: winner.productIds,
             unitPrices: deriveLinkUnitPrices(
-              summary.winner,
+              winner,
               options.linkUnitPriceContext,
             ),
           });

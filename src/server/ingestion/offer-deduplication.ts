@@ -257,14 +257,20 @@ export function compareOfferPriority(
   return compareIngestionPriority(a, b, a.id, b.id);
 }
 
-export interface OfferClusterSummary<T extends OfferClusterCandidate> {
-  winner: T;
+/** What the surviving Offer takes from every merged copy, not from one alone. */
+export interface MergedOfferFields {
+  /** The union of the copies' validity windows. */
   validFrom: string;
   validTo: string;
   /** OR of every copy: the Non-food Circular signal survives merging (#75). */
   listedInNonFoodCircular: boolean;
-  /** The winner's variants, or a redundant copy's when it has none (ADR-0012). */
+  /** The survivor's variants, or another copy's when it has none (ADR-0012). */
   variantsJson: StoredVariantsJson;
+}
+
+export interface OfferClusterSummary<T extends OfferClusterCandidate> {
+  winner: T;
+  merged: MergedOfferFields;
   redundant: T[];
 }
 
@@ -292,13 +298,15 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
   const redundant = cluster.filter((candidate) => candidate.id !== winner.id);
   return {
     winner,
-    validFrom: minValidFrom,
-    validTo: maxValidTo,
-    listedInNonFoodCircular,
-    variantsJson: preferStoredVariants(
-      winner.variantsJson,
-      ...redundant.map((offer) => offer.variantsJson),
-    ),
+    merged: {
+      validFrom: minValidFrom,
+      validTo: maxValidTo,
+      listedInNonFoodCircular,
+      variantsJson: preferStoredVariants(
+        winner.variantsJson,
+        ...redundant.map((offer) => offer.variantsJson),
+      ),
+    },
     redundant,
   };
 }
@@ -306,14 +314,8 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
 function mergeOverlapCluster<T extends OfferClusterCandidate>(
   cluster: readonly T[],
 ): T {
-  const summary = summarizeOfferCluster(cluster);
-  return {
-    ...summary.winner,
-    validFrom: summary.validFrom,
-    validTo: summary.validTo,
-    listedInNonFoodCircular: summary.listedInNonFoodCircular,
-    variantsJson: summary.variantsJson,
-  };
+  const { winner, merged } = summarizeOfferCluster(cluster);
+  return { ...winner, ...merged };
 }
 
 /**

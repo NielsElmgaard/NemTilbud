@@ -774,7 +774,7 @@ export class BackfillService {
       ),
     };
     const variantsByWinnerId = new Map(
-      duplicateMerges.map((merge) => [merge.winner.id, merge.variantsJson]),
+      duplicateMerges.map((merge) => [merge.winner.id, merge.merged.variantsJson]),
     );
     const mergedAwayOfferIds = new Set(
       duplicateMerges.flatMap((merge) => merge.redundant.map((r) => r.id)),
