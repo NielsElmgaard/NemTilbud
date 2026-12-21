@@ -223,7 +223,13 @@ export class OffersService {
 
     const warningsByOfferId =
       await this.nextWeekWarningService.computeWarningsForOffers(
-        mappedRows.map((r) => ({ ...r.offer, productIds: r.productIds })),
+        mappedRows.map(({ offer }) => ({
+          ...offer,
+          products: offer.products.map((p) => ({
+            id: p.id,
+            unitPriceMin: p.unitPriceMin ?? null,
+          })),
+        })),
         {
           activeChainIds,
           includeNonFood,
