@@ -2,7 +2,7 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createDatabase } from "./db/client.js";
-import { createVariantSourceFromEnv } from "./ingestion/etilbudsavis-variant-source.js";
+import { variantSourceOptionsFromEnv } from "./ingestion/etilbudsavis-variant-source.js";
 import { TjekDataSource } from "./ingestion/tjek-data-source.js";
 import { registerNodeStaticAssets } from "./node-static.js";
 
@@ -19,7 +19,7 @@ const dataSource = new TjekDataSource();
 const app = createApp({
   db,
   dataSource,
-  variantSource: createVariantSourceFromEnv(),
+  ...variantSourceOptionsFromEnv(),
   appPassword,
   sessionSecret,
 });

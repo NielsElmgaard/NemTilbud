@@ -85,7 +85,7 @@ import {
   OfferDuplicateReconciler,
 } from "./offer-duplicate-reconciler.js";
 import { deriveLinkUnitPrices, type LinkUnitPriceContext } from "./link-unit-price.js";
-import type { OfferVariantSource } from "./offer-variant-source.js";
+import type { OfferVariantSource, VariantSourceOptions } from "./offer-variant-source.js";
 import {
   hasStoredVariants,
   preferStoredVariants,
@@ -100,10 +100,9 @@ export type SyncLogger = Pick<Console, "log" | "warn">;
 
 export const SILENT_SYNC_LOGGER: SyncLogger = { log() {}, warn() {} };
 
-export interface ConfiguredSyncServiceOptions {
+export interface ConfiguredSyncServiceOptions extends VariantSourceOptions {
   db: AppDatabase;
   dataSource: CircularDataSource;
-  variantSource?: OfferVariantSource;
   logger?: SyncLogger;
   clock?: Clock;
   classifier?: OfferClassifier;
@@ -139,6 +138,7 @@ export function createConfiguredSyncService(
     db: options.db,
     dataSource: options.dataSource,
     variantSource: options.variantSource,
+    noVariantSourceReason: options.noVariantSourceReason,
     logger: options.logger,
     clock,
     classifier: options.classifier,
@@ -302,6 +302,7 @@ export class SyncService {
   private readonly db: AppDatabase;
   private readonly dataSource: CircularDataSource;
   private readonly variantSource?: OfferVariantSource;
+  private readonly noVariantSourceReason?: string;
   private readonly logger: SyncLogger;
   private readonly clock: Clock;
   private readonly baseClassifier: OfferClassifier;
@@ -313,17 +314,17 @@ export class SyncService {
   constructor(options: {
     db: AppDatabase;
     dataSource: CircularDataSource;
-    variantSource?: OfferVariantSource;
     logger?: SyncLogger;
     clock: Clock;
     classifier?: OfferClassifier;
     watchEvaluator?: WatchEvaluator;
     syncDispatcher?: SyncDispatcher;
-  }) {
+  } & VariantSourceOptions) {
     this.db = options.db;
     this.duplicateReconciler = new OfferDuplicateReconciler(options.db);
     this.dataSource = options.dataSource;
     this.variantSource = options.variantSource;
+    this.noVariantSourceReason = options.noVariantSourceReason;
     this.logger = options.logger ?? console;
     this.clock = options.clock;
     this.aliasRulesService = new AliasRulesService({
@@ -1531,9 +1532,10 @@ export class SyncService {
     try {
       const { allChains, context } = await this.loadChainSyncContext();
       if (!this.variantSource) {
-        this.logger.log(
-          "Varianter springes over: ingen variantkilde (ETILBUDSAVIS_APP_API_KEY er ikke sat).",
-        );
+        const reason = this.noVariantSourceReason
+          ? ` (${this.noVariantSourceReason})`
+          : "";
+        this.logger.log(`Varianter springes over: ingen variantkilde${reason}.`);
       }
 
       let totalCircularsIngested = 0;

@@ -6,7 +6,7 @@ import type {
   CircularDataSource,
   Clock,
 } from "../ingestion/circular-data-source.js";
-import { createVariantSourceFromEnv } from "../ingestion/etilbudsavis-variant-source.js";
+import { variantSourceOptionsFromEnv } from "../ingestion/etilbudsavis-variant-source.js";
 import {
   createConfiguredSyncService,
   SILENT_SYNC_LOGGER,
@@ -36,7 +36,7 @@ export async function runCliSync(
   const syncService = createConfiguredSyncService({
     db,
     dataSource,
-    variantSource: createVariantSourceFromEnv(),
+    ...variantSourceOptionsFromEnv(),
     logger: options.silent ? SILENT_SYNC_LOGGER : undefined,
     clock,
   });

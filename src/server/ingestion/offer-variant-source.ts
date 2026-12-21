@@ -39,3 +39,11 @@ export interface OfferVariantSource {
     offerExternalIds: readonly string[],
   ): Promise<ReadonlyMap<string, OfferVariantsAnswer>>;
 }
+
+/** How a sync is given its optional source. */
+export interface VariantSourceOptions {
+  /** Without it a sync stores no variants. */
+  variantSource?: OfferVariantSource;
+  /** Why there is no source, for the operator's log. */
+  noVariantSourceReason?: string;
+}
