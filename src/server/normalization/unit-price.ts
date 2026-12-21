@@ -1,3 +1,4 @@
+import type { UnitPriceValues } from "../../shared/product-unit-price.js";
 import type { StandardUnit } from "../../shared/types.js";
 import type { ExternalQuantity } from "../ingestion/circular-data-source.js";
 import { UNIT_TOKEN_END } from "./unit-token.js";
@@ -1256,6 +1257,73 @@ function isSoldByWeight(title: string, description: string | null): boolean {
   );
 }
 
+interface PackAmount {
+  size: number;
+  spec: UnitSpec;
+  /** The size in the standard unit. */
+  base: number;
+}
+
+/** "0,5–1 l": in the packs' own unit when they share one, else the standard. */
+function formatPackSizes(packs: readonly PackAmount[]): string {
+  const sorted = [...packs].sort((a, b) => a.base - b.base);
+  const smallest = sorted[0]!;
+  const largest = sorted.at(-1)!;
+  const sameUnit = packs.every(
+    ({ spec }) => spec.displayUnit === smallest.spec.displayUnit,
+  );
+  const amounts = sameUnit
+    ? [smallest.size, largest.size]
+    : [smallest.base, largest.base];
+  const unit = sameUnit ? smallest.spec.displayUnit : smallest.spec.standardUnit;
+  return `${[...new Set(amounts.map(formatDanishAmount))].join("–")} ${unit}`;
+}
+
+/** The parts of a pack size text from {@link unitPriceForPackSizes}. */
+function parsePackSizes(
+  display: string | null,
+): { multipackPrefix: string; packs: PackAmount[] } | null {
+  const match = /^(\d+ x )?([\d,]+)(?:–([\d,]+))? (\S+)$/.exec(display ?? "");
+  const spec = resolveUnitSpec(match?.[4]);
+  if (!match || !spec) {
+    return null;
+  }
+  return {
+    multipackPrefix: match[1] ?? "",
+    packs: [match[2], match[3]].flatMap((amount) => {
+      const size = amount === undefined ? null : parseDanishNumber(amount);
+      return size === null ? [] : [{ size, spec, base: size * spec.factor }];
+    }),
+  };
+}
+
+/**
+ * The range covering the own Unit Prices of two of an Offer's Products, or
+ * all null when either has none, for the one link left when the two are
+ * merged (ADR-0012). Both values are from {@link unitPriceForPackSizes}.
+ */
+export function coveringUnitPrice(
+  a: UnitPriceValues,
+  b: UnitPriceValues,
+): UnitPriceValues {
+  if (a.unitPriceMin === null || b.unitPriceMin === null) {
+    return { unitPriceMin: null, unitPriceMax: null, packSizeDisplay: null };
+  }
+  const sizesA = parsePackSizes(a.packSizeDisplay);
+  const sizesB = parsePackSizes(b.packSizeDisplay);
+  return {
+    unitPriceMin: Math.min(a.unitPriceMin, b.unitPriceMin),
+    unitPriceMax: Math.max(
+      a.unitPriceMax ?? a.unitPriceMin,
+      b.unitPriceMax ?? b.unitPriceMin,
+    ),
+    packSizeDisplay:
+      sizesA && sizesB
+        ? `${sizesA.multipackPrefix}${formatPackSizes([...sizesA.packs, ...sizesB.packs])}`
+        : null,
+  };
+}
+
 /**
  * The Unit Price an Offer gives for packs of the given sizes only, counting
  * packs (multi-buy, multipack) as the Offer's own Unit Price does. Sizes in
@@ -1297,14 +1365,7 @@ export function unitPriceForPackSizes(
     return null;
   }
 
-  const sameUnit = packs.every(
-    ({ spec }) => spec.displayUnit === smallest.spec.displayUnit,
-  );
-  const amounts = sameUnit
-    ? [smallest.size, largest.size]
-    : [smallest.base, largest.base];
-  const unit = sameUnit ? smallest.spec.displayUnit : offerSize.standardUnit;
-  const sizeText = `${[...new Set(amounts.map(formatDanishAmount))].join("–")} ${unit}`;
+  const sizeText = formatPackSizes(packs);
   // "6 x 33 cl": the Offer's pack holds that many of the size.
   const multipackPrefix =
     /^\d+ x /.exec(offerPrice.packSizeDisplay ?? "")?.[0] ?? "";

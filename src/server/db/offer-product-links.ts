@@ -2,6 +2,7 @@ import { and, eq, getTableColumns, inArray, ne, notInArray, sql } from "drizzle-
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { UnitPriceValues } from "../../shared/product-unit-price.js";
+import { coveringUnitPrice } from "../normalization/unit-price.js";
 import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE, type DrizzleDb } from "./database.js";
 import { offerProducts, offers } from "./schema.js";
 
@@ -82,18 +83,42 @@ export function offersLinkedOnlyTo(db: DrizzleDb, productId: string) {
     );
 }
 
+const linkedToTarget = alias(offerProducts, "linked_to_target");
+
 /**
- * A statement that links every Offer linked to `fromProductId` to
+ * Statements that link every Offer linked to `fromProductId` to
  * `toProductId` as well, keeping the Offer's other links (ADR-0010). The
  * link to `fromProductId` goes when that Product is deleted. A new link takes
- * over the Unit Price of the one it replaces; an existing one keeps its own.
+ * over the Unit Price of the one it replaces; where the Offer was linked to
+ * both, the link gets the range covering both, or none if either had none.
  */
-export function linkOffersOfProductTo(
+export async function linkOffersOfProductTo(
   db: DrizzleDb,
   fromProductId: string,
   toProductId: string,
-): BatchItem<"sqlite"> {
-  return db
+): Promise<BatchItem<"sqlite">[]> {
+  const linkedToBoth = await db
+    .select({ from: offerProducts, to: linkedToTarget })
+    .from(offerProducts)
+    .innerJoin(
+      linkedToTarget,
+      and(
+        eq(linkedToTarget.offerId, offerProducts.offerId),
+        eq(linkedToTarget.productId, toProductId),
+      ),
+    )
+    .where(eq(offerProducts.productId, fromProductId))
+    .all();
+  const coveringLinks = linkedToBoth
+    // A target without its own stays without.
+    .filter(({ to }) => to.unitPriceMin !== null)
+    .map(({ from, to }) => ({
+      offerId: to.offerId,
+      productId: toProductId,
+      ...coveringUnitPrice(from, to),
+    }));
+
+  const linkStatement = db
     .insert(offerProducts)
     .select(
       db
@@ -108,6 +133,22 @@ export function linkOffersOfProductTo(
         .where(eq(offerProducts.productId, fromProductId)),
     )
     .onConflictDoNothing();
+  return [
+    linkStatement,
+    ...chunkArray(coveringLinks, LINK_ROWS_PER_INSERT).map((chunk) =>
+      db
+        .insert(offerProducts)
+        .values(chunk)
+        .onConflictDoUpdate({
+          target: [offerProducts.offerId, offerProducts.productId],
+          set: {
+            unitPriceMin: sql`excluded.unit_price_min`,
+            unitPriceMax: sql`excluded.unit_price_max`,
+            packSizeDisplay: sql`excluded.pack_size_display`,
+          },
+        }),
+    ),
+  ];
 }
 
 /**
