@@ -218,13 +218,7 @@ export class OffersService {
 
     const verdictsByOfferId =
       await this.priceHistoryService.computeVerdictsForOffers(
-        mappedRows.map((row) => ({
-          id: row.offer.id,
-          productIds: row.productIds,
-          unitPriceMin: row.offer.unitPriceMin,
-          unitPriceMax: row.offer.unitPriceMax,
-          standardUnit: row.offer.standardUnit,
-        })),
+        mappedRows.map((row) => row.offer),
       );
 
     const warningsByOfferId =

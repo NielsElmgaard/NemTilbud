@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
 import { deduplicateSameChainOffers } from "../../shared/offer-deduplication.js";
+import { productUnitPrice, type UnitPriceValues } from "../../shared/product-unit-price.js";
 import type {
   PriceVerdictDto,
   PriceVerdictStatus,
@@ -206,12 +207,13 @@ function compareVerdicts(a: PriceVerdictDto, b: PriceVerdictDto): number {
   return b.dataPointCount - a.dataPointCount;
 }
 
-export interface OfferVerdictInput {
+export interface OfferVerdictInput extends UnitPriceValues {
   id: string;
-  /** The Offer's linked Products (ADR-0010). */
-  productIds: readonly string[];
-  unitPriceMin: number | null;
-  unitPriceMax: number | null;
+  /**
+   * The Offer's linked Products (ADR-0010). One without a Unit Price of its
+   * own is compared by the Offer's (ADR-0012).
+   */
+  products: ReadonlyArray<{ id: string } & Partial<UnitPriceValues>>;
   standardUnit: StandardUnit | null;
 }
 
@@ -246,7 +248,7 @@ export class PriceHistoryService {
     const { windowStartIso, windowEndIso } = getRolling12MonthWindow(now);
 
     const productIds = Array.from(
-      new Set(targetOffers.flatMap((o) => o.productIds)),
+      new Set(targetOffers.flatMap((o) => o.products.map((p) => p.id))),
     );
 
     // Map key: `${productId}::${standardUnit}` -> deduplicated rolling 12-month unit prices
@@ -256,7 +258,7 @@ export class PriceHistoryService {
       const historicalRows = await queryInChunks(productIds, (chunk) =>
         this.db.db
           .select({
-            linkedProductId: offerProducts.productId,
+            link: offerProducts,
             productIdsJson: linkedProductIdsColumn,
             id: offers.id,
             chainId: offers.chainId,
@@ -288,30 +290,32 @@ export class PriceHistoryService {
       const rowsByProductId = new Map<
         string,
         Array<
-          Omit<(typeof historicalRows)[number], "productIdsJson"> & {
+          Omit<(typeof historicalRows)[number], "productIdsJson" | "link"> & {
             unitPrice: number;
             productIds: string[];
           }
         >
       >();
-      for (const { productIdsJson, ...row } of historicalRows) {
+      for (const { productIdsJson, link, ...row } of historicalRows) {
+        const values = productUnitPrice(row, link);
         const unitPrice = computeEffectiveUnitPrice(
-          row.unitPriceMin,
-          row.unitPriceMax,
+          values.unitPriceMin,
+          values.unitPriceMax,
         );
         if (unitPrice === null || !row.standardUnit) {
           continue;
         }
+        // The row keeps the Offer's values, which deduplication compares.
         const point = {
           ...row,
           unitPrice,
           productIds: parseLinkedProductIds(productIdsJson),
         };
-        const list = rowsByProductId.get(row.linkedProductId);
+        const list = rowsByProductId.get(link.productId);
         if (list) {
           list.push(point);
         } else {
-          rowsByProductId.set(row.linkedProductId, [point]);
+          rowsByProductId.set(link.productId, [point]);
         }
       }
 
@@ -332,23 +336,26 @@ export class PriceHistoryService {
     }
 
     for (const offer of targetOffers) {
-      const currentUnitPrice = computeEffectiveUnitPrice(
-        offer.unitPriceMin,
-        offer.unitPriceMax,
-      );
-      const verdictFor = (historicalUnitPrices: readonly number[]) =>
+      const verdictFor = (
+        current: UnitPriceValues,
+        historicalUnitPrices: readonly number[],
+      ) =>
         buildPriceVerdict({
-          currentUnitPrice,
+          currentUnitPrice: computeEffectiveUnitPrice(
+            current.unitPriceMin,
+            current.unitPriceMax,
+          ),
           standardUnit: offer.standardUnit,
           historicalUnitPrices,
         });
       const byProductId = new Map(
-        offer.productIds.map((productId) => [
-          productId,
+        offer.products.map((product) => [
+          product.id,
           verdictFor(
+            productUnitPrice(offer, product),
             offer.standardUnit
               ? (historyByProductAndUnit.get(
-                  `${productId}::${offer.standardUnit}`,
+                  `${product.id}::${offer.standardUnit}`,
                 ) ?? [])
               : [],
           ),
@@ -356,7 +363,7 @@ export class PriceHistoryService {
       );
 
       result.set(offer.id, {
-        best: pickBestPriceVerdict([...byProductId.values()]) ?? verdictFor([]),
+        best: pickBestPriceVerdict([...byProductId.values()]) ?? verdictFor(offer, []),
         byProductId,
       });
     }
@@ -387,6 +394,7 @@ export class PriceHistoryService {
     const rows = await this.db.db
       .select({
         offer: offers,
+        link: offerProducts,
         productIdsJson: linkedProductIdsColumn,
         chain: chains,
         circular: circulars,
@@ -411,6 +419,8 @@ export class PriceHistoryService {
       (typeof rows)[number]["offer"] & {
         chain: (typeof rows)[number]["chain"];
         circular: (typeof rows)[number]["circular"];
+        /** The Product's Unit Price and pack size in the Offer. */
+        values: UnitPriceValues & { unitPriceMin: number };
         unitPrice: number;
         resolvedUnit: StandardUnit;
         productIds: string[];
@@ -424,19 +434,22 @@ export class PriceHistoryService {
       }
       seenOfferKeys.add(dedupKey);
 
+      const values = productUnitPrice(row.offer, row.link);
       const unitPrice = computeEffectiveUnitPrice(
-        row.offer.unitPriceMin,
-        row.offer.unitPriceMax,
+        values.unitPriceMin,
+        values.unitPriceMax,
       );
       const standardUnit = row.offer.standardUnit as StandardUnit | null;
-      if (unitPrice === null || standardUnit === null || row.offer.unitPriceMin === null) {
+      if (unitPrice === null || standardUnit === null || values.unitPriceMin === null) {
         continue;
       }
 
       validCandidates.push({
+        // The Offer's own values, which deduplication compares.
         ...row.offer,
         chain: row.chain,
         circular: row.circular,
+        values: { ...values, unitPriceMin: values.unitPriceMin },
         unitPrice,
         resolvedUnit: standardUnit,
         productIds: parseLinkedProductIds(row.productIdsJson),
@@ -471,10 +484,10 @@ export class PriceHistoryService {
         title: offer.title,
         totalPrice: offer.totalPrice,
         unitPrice: offer.unitPrice,
-        unitPriceMin: offer.unitPriceMin!,
-        unitPriceMax: offer.unitPriceMax,
+        unitPriceMin: offer.values.unitPriceMin,
+        unitPriceMax: offer.values.unitPriceMax,
         standardUnit: offer.resolvedUnit,
-        packSizeDisplay: offer.packSizeDisplay,
+        packSizeDisplay: offer.values.packSizeDisplay,
         minBuyQuantity: offer.minBuyQuantity,
         validFrom: offer.validFrom,
         validTo: offer.validTo,
