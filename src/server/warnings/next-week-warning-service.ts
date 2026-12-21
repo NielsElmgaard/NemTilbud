@@ -4,6 +4,7 @@ import type {
   NextWeekWarningKind,
   StandardUnit,
 } from "../../shared/types.js";
+import { productUnitPrice } from "../../shared/product-unit-price.js";
 import type { AppDatabase } from "../db/database.js";
 import {
   type LinkedProduct,
@@ -18,8 +19,11 @@ const STRICT_LOWER_EPSILON = 0.005;
 
 export interface WarningTargetOffer {
   id: string;
-  /** The Offer's linked Products (ADR-0010). */
-  productIds: readonly string[];
+  /**
+   * The Offer's linked Products (ADR-0010), each with the Unit Price that
+   * applies to it: see `productUnitPrice`.
+   */
+  products: ReadonlyArray<{ id: string; unitPriceMin: number | null }>;
   categoryId: string | null;
   unitPriceMin: number | null;
   standardUnit: StandardUnit | null;
@@ -83,6 +87,19 @@ function compareUpcomingCandidates(
     return totalDiff;
   }
   return a.chainName.localeCompare(b.chainName, "da-DK");
+}
+
+/** The upcoming Offer with the Unit Price that applies to one of its Products. */
+function candidateForProduct(
+  candidate: UpcomingOfferCandidate,
+  product: LinkedProduct,
+): UpcomingOfferCandidate {
+  const own = productUnitPrice(candidate, product);
+  return {
+    ...candidate,
+    ...own,
+    unitPriceMin: own.unitPriceMin ?? candidate.unitPriceMin,
+  };
 }
 
 /**
@@ -252,9 +269,11 @@ export class NextWeekWarningService {
         const productKey = `${product.id}:${candidate.standardUnit}`;
         const list = byProductAndUnit.get(productKey);
         if (list) {
-          list.push(candidate);
+          list.push(candidateForProduct(candidate, product));
         } else {
-          byProductAndUnit.set(productKey, [candidate]);
+          byProductAndUnit.set(productKey, [
+            candidateForProduct(candidate, product),
+          ]);
         }
       }
       if (candidate.categoryId !== null) {
@@ -266,6 +285,11 @@ export class NextWeekWarningService {
           byCategoryAndUnit.set(categoryKey, [candidate]);
         }
       }
+    }
+
+    // A Product's own Unit Price can order its Offers differently.
+    for (const list of byProductAndUnit.values()) {
+      list.sort(compareUpcomingCandidates);
     }
 
     for (const target of targets) {
@@ -282,31 +306,39 @@ export class NextWeekWarningService {
       const currentUnitPrice = target.unitPriceMin;
       let warning: NextWeekWarningDto | null = null;
 
-      // The cheapest upcoming Offer sharing any of the target's Products.
+      // The cheapest upcoming Offer among those where one of the target's
+      // Products gets cheaper than that Product is now.
       let bestProductMatch:
-        | { candidate: UpcomingOfferCandidate; productId: string }
+        | {
+            candidate: UpcomingOfferCandidate;
+            productId: string;
+            currentUnitPrice: number;
+          }
         | undefined;
-      for (const productId of target.productIds) {
+      for (const product of target.products) {
         const candidate = byProductAndUnit.get(
-          `${productId}:${target.standardUnit}`,
+          `${product.id}:${target.standardUnit}`,
         )?.[0];
         if (
           candidate &&
+          product.unitPriceMin !== null &&
+          candidate.unitPriceMin <
+            product.unitPriceMin - STRICT_LOWER_EPSILON &&
           (bestProductMatch === undefined ||
             compareUpcomingCandidates(candidate, bestProductMatch.candidate) < 0)
         ) {
-          bestProductMatch = { candidate, productId };
+          bestProductMatch = {
+            candidate,
+            productId: product.id,
+            currentUnitPrice: product.unitPriceMin,
+          };
         }
       }
-      if (
-        bestProductMatch &&
-        bestProductMatch.candidate.unitPriceMin <
-          currentUnitPrice - STRICT_LOWER_EPSILON
-      ) {
+      if (bestProductMatch) {
         warning = buildWarningDto(
           "product",
           bestProductMatch.candidate,
-          currentUnitPrice,
+          bestProductMatch.currentUnitPrice,
           bestProductMatch.productId,
         );
       }
@@ -318,7 +350,7 @@ export class NextWeekWarningService {
           (candidate) =>
             candidate.id !== target.id &&
             !candidate.products.some((p) =>
-              target.productIds.includes(p.id),
+              target.products.some((own) => own.id === p.id),
             ) &&
             candidate.unitPriceMin < currentUnitPrice - STRICT_LOWER_EPSILON,
         );
