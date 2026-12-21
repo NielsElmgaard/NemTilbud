@@ -2,7 +2,7 @@ import { and, eq, getTableColumns, inArray, ne, notInArray, sql } from "drizzle-
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { UnitPriceValues } from "../../shared/product-unit-price.js";
-import { coveringUnitPrice } from "../normalization/unit-price.js";
+import { coveringUnitPrice } from "../normalization/link-pack-size.js";
 import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE, type DrizzleDb } from "./database.js";
 import { offerProducts, offers } from "./schema.js";
 
