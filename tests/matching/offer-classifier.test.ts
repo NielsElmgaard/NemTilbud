@@ -319,6 +319,37 @@ describe("A vintage year does not make a different Product (#92)", () => {
   });
 });
 
+describe("The drink Shaker is the Product Cult Shaker (#177)", () => {
+  const classify = (title: string, inheritedCategoryId?: string) =>
+    classifyTitle(title, { inheritedCategoryId });
+
+  it.each(["Shaker", "SHAKER", "Shaker 27,5 cl"])(
+    "names %s in beer, wine and spirits Cult Shaker",
+    (title) => {
+      expect(classify(title, "oel-vin-og-spiritus")).toMatchObject({
+        productId: "prod:cult-shaker",
+        productName: "Cult Shaker",
+        normalizedKey: "cult-shaker",
+        categoryId: "oel-vin-og-spiritus",
+      });
+    },
+  );
+
+  it("gives a drink titled Cult Shaker the same Product and Category", () => {
+    expect(classify("Cult Shaker")).toEqual(
+      classify("Shaker", "oel-vin-og-spiritus"),
+    );
+  });
+
+  it.each([
+    ["Shaker", "nonfood-og-diverse", "shaker"],
+    ["Shaker", "kolonial-og-konserves", "shaker"],
+    ["Shaker med låg", "oel-vin-og-spiritus", "shaker-laag"],
+  ])("keys %s in %s as %s", (title, categoryId, key) => {
+    expect(computeOfferNormalizedKey(title, null, categoryId).normalizedKey).toBe(key);
+  });
+});
+
 describe("slugifyDanish folds accented letters to their base letter (#138)", () => {
   it.each([
     ["Château La Fleur", "chateau-la-fleur"],

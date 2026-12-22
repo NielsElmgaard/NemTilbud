@@ -1385,6 +1385,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "aperol",
       "campari",
       "royal club",
+      "cult shaker",
       "royal classic",
       "royal pilsner",
       "royal export",
@@ -3069,10 +3070,31 @@ function stripVintages(text: string, categoryId: string): string {
 }
 
 /**
+ * The drink Circulars title only "Shaker". It is named in full so that it is
+ * not the same Product as a non-food shaker (#177).
+ */
+const DRINK_SHAKER_NAME = "Cult Shaker";
+
+/** Whether an Offer's only item text is "Shaker", in beer, wine and spirits. */
+function isDrinkShaker(
+  brand: string | null,
+  itemTokens: readonly string[],
+  categoryId: string,
+): boolean {
+  return (
+    categoryId === BEER_WINE_SPIRITS_CATEGORY_ID &&
+    brand === null &&
+    itemTokens.length === 1 &&
+    itemTokens[0] === "shaker"
+  );
+}
+
+/**
  * The Product key of an Offer. `categoryId` is the Category the Offer's text
  * classifies it into (see {@link classifyOfferCategory}); in the Category of
  * beer, wine and spirits a vintage is left out (#92). A Brand's generic word
  * is left out of the key and `remainder` when it is the only item text (#168).
+ * A drink titled only "Shaker" is keyed and named as Cult Shaker (#177).
  */
 export function computeOfferNormalizedKey(
   title: string,
@@ -3086,6 +3108,14 @@ export function computeOfferNormalizedKey(
     expandEllipticalCompounds(fullRemainder),
   );
   const allItemTokens = tokenizeNormalized(expandedRemainder);
+  if (isDrinkShaker(brand, allItemTokens, categoryId)) {
+    return {
+      cleanedTitle: DRINK_SHAKER_NAME,
+      brand,
+      remainder: DRINK_SHAKER_NAME,
+      normalizedKey: slugifyDanish(DRINK_SHAKER_NAME),
+    };
+  }
   const onlyGenericWord =
     brand !== null && isOnlyGenericWord(brand, allItemTokens);
   const remainder = onlyGenericWord ? "" : fullRemainder;
