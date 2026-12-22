@@ -317,10 +317,11 @@ describe("alternativeTitles: text before a shared preposition (#159)", () => {
 });
 
 /**
- * An alternative whose own text gives only the fallback food Category takes
- * the Category of beer, wine and spirits when the whole Offer is in it (#137).
+ * An alternative whose own text matches no Category rule takes the concrete
+ * food Category of its whole Offer (#176). In an Offer of beer, wine and
+ * spirits, one whose text gives the fallback food Category does too (#137).
  */
-describe("classifyAlternatives: wine-only Category inheritance (#137)", () => {
+describe("classifyAlternatives: Category inheritance (#137, #176)", () => {
   const categories = INITIAL_CATEGORIES.map(({ id, name }) => ({ id, name }));
 
   function classify(title: string, description: string | null) {
@@ -377,11 +378,27 @@ describe("classifyAlternatives: wine-only Category inheritance (#137)", () => {
     ]);
   });
 
-  it("does not inherit any other concrete Category", () => {
-    const dressing = classify("Super Kræs dressing eller kebabbrød", null).find(
-      (alternative) => /dressing/i.test(alternative.title),
-    );
-    expect(dressing?.categoryId).toBe("kolonial-og-konserves");
+  it.each([
+    ["TULIP Bacon i tern eller skiver", "Tulip skiver", "koed-og-fjerkrae"],
+    ["Hakket gris & kalv 4-7% eller 8-12%", "8-12%", "koed-og-fjerkrae"],
+    ["THEM Havarti, Guld eller Fætter Kras", "Guld", "ost"],
+    ["Fiskemandens Karry, krydder eller marinerede sild", "Fiskemandens Karry", "fisk-og-skaldyr"],
+    ["Fiskemandens Karry, krydder eller marinerede sild", "krydder", "fisk-og-skaldyr"],
+    ["Murph kreatinpulver eller gummies", "gummies", "personlig-pleje"],
+  ])("in %s, gives %s, which matches no rule, the Offer's Category", (offer, title, categoryId) => {
+    expect(
+      classify(offer, null).find((alternative) => alternative.title === title)?.categoryId,
+    ).toBe(categoryId);
+  });
+
+  it.each([
+    ["Super Kræs dressing eller kebabbrød", /dressing/i],
+    ["REMA 1000 kondenseret mælk eller Fynbo ribsgelé", /ribsgelé/i],
+    ["Risengrød, gule ærter, grønlangkål, risalamande eller tarteletfyld", /tarteletfyld/i],
+  ])("in %s, keeps an alternative in the fallback Category its own text gives", (offer, title) => {
+    expect(
+      classify(offer, null).find((alternative) => title.test(alternative.title))?.categoryId,
+    ).toBe("kolonial-og-konserves");
   });
 
   it("leaves alternatives of a fallback-Category Offer in the fallback Category", () => {

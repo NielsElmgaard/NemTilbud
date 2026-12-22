@@ -1,6 +1,6 @@
 import {
-  BEER_WINE_SPIRITS_CATEGORY_ID,
   classifyInputCategory,
+  isConcreteFoodCategory,
   expandEllipticalCompounds,
   type OfferClassificationInput,
   type OfferClassificationResult,
@@ -330,10 +330,10 @@ export interface ClassifiedAlternative {
 /**
  * Classifies each of an Offer's alternative titles (see
  * {@link alternativeTitles}) as an Offer with that title would be: same key,
- * Category and fuzzy matching, except that an alternative whose own text gives
- * only the fallback food Category takes the Category of beer, wine and
- * spirits when the whole Offer is in it; no other Category is inherited
- * (#137). A later alternative can match the Product an earlier one creates.
+ * Category and fuzzy matching, except that an alternative whose own text
+ * matches no Category rule takes the concrete food Category of the whole
+ * Offer (#137, #176; see {@link classifyInputCategory}). A later alternative
+ * can match the Product an earlier one creates.
  */
 export function classifyAlternatives(
   classifier: OfferClassifier,
@@ -341,10 +341,10 @@ export function classifyAlternatives(
   titles: readonly string[],
 ): ClassifiedAlternative[] {
   const existingProducts = [...input.existingProducts];
-  const inheritedCategoryId =
-    classifyInputCategory(input) === BEER_WINE_SPIRITS_CATEGORY_ID
-      ? BEER_WINE_SPIRITS_CATEGORY_ID
-      : undefined;
+  const offerCategoryId = classifyInputCategory(input);
+  const inheritedCategoryId = isConcreteFoodCategory(offerCategoryId)
+    ? offerCategoryId
+    : undefined;
   return titles.map((title) => {
     const alternativeInput = {
       ...input,
