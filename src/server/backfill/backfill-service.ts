@@ -969,6 +969,27 @@ export class BackfillService {
     } = inputs;
     const validCategoryIdSet = new Set(allCategories.map((c) => c.id));
 
+    /** An Offer as both passes classify it, and the titles it is split into. */
+    const classificationInputOf = (
+      offer: OfferRow,
+      existingProducts: readonly ExistingProductCandidate[],
+    ) => ({
+      classificationInput: {
+        title: offer.title,
+        description: offer.description,
+        isNonFood: listedOfferIds.has(offer.id),
+        chainId: offer.chainId,
+        existingProducts,
+        categories: allCategories,
+      },
+      titles: offerProductTitles(
+        persistedAliasRules,
+        offer.title,
+        offer.description,
+        existingProducts,
+      ),
+    });
+
     // Alias Rules, then deterministic matching against `freshProducts` alone,
     // to which a tracking classifier adds the Products it creates.
     const freshOnlyClassifier = (
@@ -1004,18 +1025,8 @@ export class BackfillService {
 
     for (const offer of allOfferRows) {
       const listedInNonFoodCircular = listedOfferIds.has(offer.id);
-      const classificationInput = {
-        title: offer.title,
-        description: offer.description,
-        isNonFood: listedInNonFoodCircular,
-        chainId: offer.chainId,
-        existingProducts: existingProductRows,
-        categories: allCategories,
-      };
-      const titles = offerProductTitles(
-        persistedAliasRules,
-        offer.title,
-        offer.description,
+      const { classificationInput, titles } = classificationInputOf(
+        offer,
         existingProductRows,
       );
       if (titles.length > 1) {
@@ -1104,20 +1115,10 @@ export class BackfillService {
       // As on sync, an Alternative Offer links to one Product per
       // alternative, unless a title-scoped Alias Rule assigns its whole
       // title to one Product (ADR-0010).
-      const titles = offerProductTitles(
-        persistedAliasRules,
-        offer.title,
-        offer.description,
+      const { classificationInput, titles } = classificationInputOf(
+        offer,
         aliasTargetCandidates,
       );
-      const classificationInput = {
-        title: offer.title,
-        description: offer.description,
-        isNonFood: listedInNonFoodCircular,
-        chainId: offer.chainId,
-        existingProducts: aliasTargetCandidates,
-        categories: allCategories,
-      };
       const classification = (
         titles.length > 1 ? untrackedClassifier : effectiveClassifier
       ).classify(classificationInput);

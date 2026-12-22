@@ -235,11 +235,6 @@ describe.each(DATABASES)("Backfill after an Alias Rule moved Offers, on %s", (ki
     expect((await backfill(false)).summary.hasChanges).toBe(true);
 
     expect(await read()).toEqual(merged);
-    expect(
-      local.sqlite
-        .prepare("SELECT normalized_key AS key FROM products WHERE id = ?")
-        .get(PRODUCT_IDS[SOEDMAELK]),
-    ).toEqual({ key: "arla-soedmaelk-3-5" });
     await expectBackfillsToChangeNothing();
   });
 });

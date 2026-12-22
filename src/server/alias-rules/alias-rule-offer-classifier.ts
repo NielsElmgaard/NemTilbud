@@ -208,8 +208,9 @@ function aliasRuleTarget(
 }
 
 /**
- * Whether an Alias Rule, rather than the Offer's own text, decides the
- * Product of an Offer that is not split into alternatives.
+ * Whether an Alias Rule on the Offer's own title or key moves it to another
+ * Product. Not for an Offer that is split into alternatives, and it does not
+ * tell whether the Offer resembles a merged-away Product.
  */
 export function isMovedByAliasRule(
   rules: readonly PersistedAliasRuleRecord[],
