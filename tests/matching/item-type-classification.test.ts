@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AliasRuleOfferClassifier } from "../../src/server/alias-rules/alias-rule-offer-classifier.js";
-import type { PersistedAliasRuleRecord } from "../../src/server/alias-rules/alias-rules-service.js";
+import type { PersistedAliasRuleRecord } from "../../src/server/alias-rules/alias-rule-keys.js";
 import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import { classifyAlternatives } from "../../src/server/matching/alternative-offers.js";
 import {

@@ -1,6 +1,6 @@
 import { productSetKey } from "../../shared/offer-deduplication.js";
 import type { StandardUnit } from "../../shared/types.js";
-import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
+import { normalizeAliasTitle } from "../alias-rules/alias-rule-keys.js";
 import type { MemberPricingColumns } from "../normalization/member-pricing.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
 import type { ExternalCircular, ExternalQuantity } from "./circular-data-source.js";

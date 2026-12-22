@@ -176,7 +176,7 @@ export function createApp(options: CreateAppOptions): Hono {
     priceHistoryService,
     nextWeekWarningService,
   });
-  const aliasRulesService = new AliasRulesService({ db, clock });
+  const aliasRulesService = new AliasRulesService({ db, clock, classifier });
   const shoppingListService = new ShoppingListService({
     db,
     clock,

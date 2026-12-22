@@ -9,6 +9,7 @@ import type {
   SyncStatusResponse,
   SyncTrigger,
 } from "../../shared/types.js";
+import type { PersistedAliasRuleRecord } from "../alias-rules/alias-rule-keys.js";
 import {
   AliasRuleOfferClassifier,
   findItemTypeAliasRule,
@@ -16,10 +17,7 @@ import {
   offerProductTitles,
   resolveProductItemType,
 } from "../alias-rules/alias-rule-offer-classifier.js";
-import {
-  AliasRulesService,
-  type PersistedAliasRuleRecord,
-} from "../alias-rules/alias-rules-service.js";
+import { AliasRulesService } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
 import {
   type OfferProductSet,
