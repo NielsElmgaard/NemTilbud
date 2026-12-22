@@ -483,6 +483,44 @@ describe("Backfill moves wine alternatives out of the fallback Category (#137)",
   });
 });
 
+describe("Backfill moves an alternative no Category rule matches to its Offer's Category (#176)", () => {
+  it("moves 'Tulip skiver' out of the fallback Category, and a second apply changes nothing", async () => {
+    const db = createDatabase(":memory:");
+    try {
+      const tulip: CombinedOffer = {
+        chainId: "lidl",
+        offerKey: "tulip",
+        productId: "prod:tulip-bacon-tern",
+        normalizedKey: "tulip-bacon-tern",
+        title: "TULIP Bacon i tern eller skiver",
+        brand: "Tulip",
+        categoryId: "koed-og-fjerkrae",
+      };
+      seedCombinedOffer(db, tulip);
+      db.sqlite.exec(`
+        INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+          VALUES ('prod:tulip-skiver', 'Tulip skiver', 'tulip-skiver', 'Tulip',
+            'kolonial-og-konserves', '${SYNCED_AT}', '${SYNCED_AT}');
+        INSERT INTO offer_products (offer_id, product_id)
+          VALUES ('${offerId(tulip)}', 'prod:tulip-skiver');
+      `);
+      const service = new BackfillService({ db, clock: () => NOW });
+
+      await service.run({ dryRun: false });
+
+      expect(
+        db.sqlite
+          .prepare("SELECT category_id FROM products WHERE id = 'prod:tulip-skiver'")
+          .get(),
+      ).toEqual({ category_id: "koed-og-fjerkrae" });
+      const second = await service.run({ dryRun: false });
+      expect(second.summary.hasChanges).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("Backfill gives 'i tern' the text it shares (#159)", () => {
   const closables: Array<{ close(): void }> = [];
   afterEach(() => {

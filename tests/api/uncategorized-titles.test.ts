@@ -109,6 +109,12 @@ describe("Titles no Category rule matched, listed by each sync (#172)", () => {
     expect(await sync(dataSource(titles, false, "uge-49-ny"))).toBe(`${HEADING}: 0`);
   });
 
+  it("lists an alternative that inherits its Offer's Category, but not a wine (#176)", async () => {
+    expect(
+      await sync(dataSource(["Havarti ost eller Qwopla", "Riesling hvidvin eller Vupti"])),
+    ).toBe(`${HEADING}: 1\n  Netto: Qwopla`);
+  });
+
   it("lists no title from a non-food Circular", async () => {
     expect(await sync(dataSource(["Zyxko"], true))).toBe(`${HEADING}: 0`);
   });

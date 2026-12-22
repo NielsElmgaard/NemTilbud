@@ -123,3 +123,28 @@ describe("Category rules for items that fell back or were misread (#171)", () =>
     expect(categoryOf("Forrudedækken", "Beskytter mod sne, is og sol.")).toBeNull();
   });
 });
+
+describe("Category rules for titles found by checking every stored Offer (#176)", () => {
+  it.each([
+    ["Jensens tarteletfyld", "kolonial-og-konserves"],
+    ["Irma MANDEL ØKOLOGISK", "slik-og-snacks"],
+    ["MILA'S WORLD Kyllingesuppe til katte", "husholdning"],
+    ["Godbidder til hunde", "husholdning"],
+    ["Excellent Pet Snacks til hund", "husholdning"],
+  ])("puts %s in %s", (title, categoryId) => {
+    expect(categoryOf(title)).toBe(categoryId);
+  });
+
+  it("keeps frozen tartlet filling in frost", () => {
+    expect(categoryOf("Coop tarteletfyld", "Dybfrost. 800 g.")).toBe("frost");
+  });
+
+  it.each([
+    ["Mou hønsekødsuppe", "kolonial-og-konserves"],
+    ["REMA 1000 tarteletter", "broed-og-bagvaerk"],
+    ["Økologisk mandeldrik", "maelk-og-mejeri"],
+    ["Legetøj til katte", "nonfood-og-diverse"],
+  ])("keeps %s in %s", (title, categoryId) => {
+    expect(categoryOf(title)).toBe(categoryId);
+  });
+});

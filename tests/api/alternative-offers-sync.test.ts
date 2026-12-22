@@ -306,4 +306,25 @@ describe("Sync splits Alternative Offers (#105)", () => {
       ["Thor Appassimento", "oel-vin-og-spiritus"],
     ]);
   });
+
+  it("puts an alternative that matches no Category rule in the Category of its Offer (#176)", async () => {
+    const title = "THEM Havarti, Guld eller Fætter Kras";
+    const { db, app, sync, offersByTitle } = setup({
+      lidl: [offer("lidl", "them", title, "150-200 g.")],
+    });
+    closables.push(db);
+    await sync();
+
+    const linkedIds = (await offersByTitle())
+      .get(title)!
+      .products.map((p) => p.id);
+    const { products } = (await (
+      await app.request("/api/products")
+    ).json()) as ProductsResponse;
+    expect(
+      products
+        .filter((p) => linkedIds.includes(p.id))
+        .map((p) => p.categoryId),
+    ).toEqual(["ost", "ost", "ost"]);
+  });
 });

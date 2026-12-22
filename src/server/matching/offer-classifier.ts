@@ -21,9 +21,9 @@ export interface OfferClassificationInput {
   existingProducts: readonly ExistingProductCandidate[];
   categories: readonly CategoryReference[];
   /**
-   * The Category to use when the Offer's own text gives only the fallback
-   * food Category: an Alternative Offer's alternative passes the Category of
-   * beer, wine and spirits its whole Offer is in (#137). Left out otherwise.
+   * The Category to use when the Offer's own text matches no Category rule:
+   * an Alternative Offer's alternative passes the concrete food Category its
+   * whole Offer is in (#176). Left out otherwise. See classifyInputCategory.
    */
   inheritedCategoryId?: string;
 }
@@ -1488,6 +1488,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "nødder",
       "nøddemix",
       "mandler",
+      "mandel økologisk",
       "peanuts",
       "cashew",
       "cashewnødder",
@@ -1725,6 +1726,12 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "hundekiks",
       "hundeposer",
       "kattemad",
+      "til kat",
+      "til katte",
+      "til hund",
+      "til hunde",
+      // Outweighs the soup it is named after
+      "kyllingesuppe til katte",
       "kattefoder",
       "kattepaté",
       "kattepate",
@@ -1835,6 +1842,8 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "vaniljeekstrakt",
       "palmin",
     ],
+    // With another name it can be frozen, which only the description says
+    wholeTitles: ["tarteletfyld", "jensens tarteletfyld"],
     compoundHeads: ["sauce", "sovs", "olie", "eddike", "dressing", "suppe", "bouillon"],
   },
   {
@@ -2815,7 +2824,9 @@ export function classifyOfferCategory(
 /**
  * The Category a classification input is classified into, before any Product
  * is matched: the one its text gives (see {@link classifyOfferCategory}), or
- * its inherited Category when the text gives only the fallback food Category.
+ * its inherited Category when the text matches no Category rule (#176). Beer,
+ * wine and spirits is also inherited when a rule gives the fallback food
+ * Category (#137).
  */
 export function classifyInputCategory(
   input: Pick<
@@ -2824,18 +2835,25 @@ export function classifyInputCategory(
   >,
 ): string {
   const validCategoryIds = new Set(input.categories.map((c) => c.id));
-  const categoryId = classifyOfferCategory(
+  if (input.isNonFood) {
+    return nonFoodCategoryOrFallback(validCategoryIds);
+  }
+  const fromText = classifyCategoryFromOfferText(
     input.title,
     input.description,
-    input.isNonFood,
     validCategoryIds,
   );
   const inherited = input.inheritedCategoryId;
-  return categoryId === FALLBACK_FOOD_CATEGORY_ID &&
+  if (
     inherited !== undefined &&
-    validCategoryIds.has(inherited)
-    ? inherited
-    : categoryId;
+    validCategoryIds.has(inherited) &&
+    (fromText === null ||
+      (fromText === FALLBACK_FOOD_CATEGORY_ID &&
+        inherited === BEER_WINE_SPIRITS_CATEGORY_ID))
+  ) {
+    return inherited;
+  }
+  return fromText ?? fallbackFoodCategory(validCategoryIds);
 }
 
 /** Computes Jaccard token similarity between two normalized token arrays. */

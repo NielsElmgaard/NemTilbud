@@ -41,6 +41,7 @@ import {
 import {
   classifyCategoryFromOfferText,
   DeterministicOfferClassifier,
+  BEER_WINE_SPIRITS_CATEGORY_ID,
   FALLBACK_FOOD_CATEGORY_ID,
   isMultiItemOffer,
   isNonFoodCategory,
@@ -675,9 +676,17 @@ export class SyncService {
       txProducts,
     );
     const uncategorizedTitles: string[] = [];
-    const noteIfUncategorized = (title: string, resolved: ResolvedCategory) => {
+    // An alternative that inherits its Offer's Category is listed too: the
+    // Category is a guess. Wines, often only a name, are not (#137, #176).
+    const noteIfUncategorized = (
+      title: string,
+      resolved: ResolvedCategory,
+      inheritedCategoryId?: string,
+    ) => {
       if (
-        resolved.categoryId === FALLBACK_FOOD_CATEGORY_ID &&
+        (resolved.categoryId === FALLBACK_FOOD_CATEGORY_ID ||
+          (resolved.categoryId === inheritedCategoryId &&
+            inheritedCategoryId !== BEER_WINE_SPIRITS_CATEGORY_ID)) &&
         !resolved.hasCategoryOverride &&
         !isMovedByAliasRule(context.persistedAliasRules, {
           ...offerInput,
@@ -699,7 +708,7 @@ export class SyncService {
     const productIds =
       titles.length > 1
         ? classifyAlternatives(context.classifier, offerInput, titles).map(
-            ({ title, classification: alternativeClassification }) => {
+            ({ title, input, classification: alternativeClassification }) => {
               const alternativeCategory = this.resolveCategory({
                 context,
                 title,
@@ -707,7 +716,11 @@ export class SyncService {
                 listedInNonFoodCircular,
                 classification: alternativeClassification,
               });
-              noteIfUncategorized(title, alternativeCategory);
+              noteIfUncategorized(
+                title,
+                alternativeCategory,
+                input.inheritedCategoryId,
+              );
               return this.resolveClassifiedProduct({
                 ...params,
                 fromMultiItemOffer: false,
