@@ -239,6 +239,84 @@ describe("alternativeTitles: preparation words (#98)", () => {
 });
 
 /**
+ * An alternative that starts with a preposition takes the text before the
+ * same preposition in the alternative before it (#159, ADR-0010).
+ */
+describe("alternativeTitles: text before a shared preposition (#159)", () => {
+  it("gives 'i tern' the text before 'i' in the alternative before it", () => {
+    expect(alternativeTitles("Tulip bacon i skiver eller i tern", null)).toEqual([
+      "Tulip bacon i skiver",
+      "Tulip bacon i tern",
+    ]);
+  });
+
+  it.each([
+    [
+      "a chain of alternatives",
+      "Tulip bacon i skiver, i tern eller i strimler",
+      ["Tulip bacon i skiver", "Tulip bacon i tern", "Tulip bacon i strimler"],
+    ],
+    [
+      "a title in all capitals",
+      "TULIP BACON I SKIVER ELLER I TERN",
+      ["TULIP BACON I SKIVER", "TULIP BACON I TERN"],
+    ],
+    [
+      "text that starts with an unknown Brand",
+      "Gårdlykke bacon i skiver eller i tern",
+      ["Gårdlykke bacon i skiver", "Gårdlykke bacon i tern"],
+    ],
+    [
+      "an alternative before it that inherits its Brand",
+      "Tulip medister, bacon i skiver eller i tern",
+      ["Tulip medister", "Tulip bacon i skiver", "Tulip bacon i tern"],
+    ],
+    [
+      "a preposition that occurs twice in the alternative before it",
+      "Tulip bacon i skiver i bakke eller i tern",
+      ["Tulip bacon i skiver i bakke", "Tulip bacon i tern"],
+    ],
+  ])("handles %s", (_case, title, expected) => {
+    expect(alternativeTitles(title, null)).toEqual(expected);
+  });
+
+  it.each([
+    [
+      "Tulip bacon i skiver eller med røg",
+      ["Tulip bacon i skiver", "Tulip med røg"],
+    ],
+    ["TULIP Bacon i tern eller skiver", ["TULIP Bacon i tern", "Tulip skiver"]],
+    ["Nornir Vand med eller uden brus", ["Nornir Vand med eller uden brus"]],
+  ])("shares no text in %s", (title, expected) => {
+    expect(alternativeTitles(title, null)).toEqual(expected);
+  });
+
+  it.each([
+    "Tulip bacon i skiver eller i tern",
+    "Coop bacon i skiver eller i tern*",
+  ])("puts both alternatives of %s in the meat Category", (title) => {
+    const alternatives = classifyAlternatives(
+      new DeterministicOfferClassifier(),
+      {
+        title,
+        description: null,
+        isNonFood: false,
+        chainId: "365discount",
+        existingProducts: [],
+        categories: INITIAL_CATEGORIES.map(({ id, name }) => ({ id, name })),
+      },
+      alternativeTitles(title, null),
+    );
+    expect(alternatives).toHaveLength(2);
+    expect(alternatives[1]!.title).toContain("bacon");
+    expect(alternatives.map((a) => a.classification.categoryId)).toEqual([
+      "koed-og-fjerkrae",
+      "koed-og-fjerkrae",
+    ]);
+  });
+});
+
+/**
  * An alternative whose own text gives only the fallback food Category takes
  * the Category of beer, wine and spirits when the whole Offer is in it (#137).
  */

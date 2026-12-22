@@ -82,8 +82,11 @@ interface BrandedAlternative {
  * ("Skinke- eller hamburgerryg", "Laksefilet eller -steg") is not split.
  * An alternative that starts with a hyphen takes a listed first part from
  * an alternative before it, and the text before that compound: "Rose
- * kyllingebrystfilet eller -hele lår" lists "Rose hele kyllingelår" (#130). An alternative without a
- * known Brand inherits the Brand of the alternative before it, unless it
+ * kyllingebrystfilet eller -hele lår" lists "Rose hele kyllingelår" (#130).
+ * An alternative that starts with a preposition takes the text before the
+ * same preposition in the alternative before it: "Tulip bacon i skiver eller
+ * i tern" lists "Tulip bacon i tern" (#159). An alternative without a known
+ * Brand inherits the Brand of the alternative before it, unless it
  * starts with a capital letter in a title that is not all capitals: there
  * the capital marks a Brand we do not know. An alternative that is only a
  * known Brand takes the item type of the last alternative, when that has a
@@ -113,11 +116,13 @@ export function alternativeTitles(
     return [title];
   }
   const isAllCapitals = !/\p{Ll}/u.test(title);
-  const parts = expandSharedFirstParts(
-    listedParts(text).filter(
-      (part) => extractBrand(part).brand !== null || hasItemText(part),
+  const parts = expandSharedPrepositions(
+    expandSharedFirstParts(
+      listedParts(text).filter(
+        (part) => extractBrand(part).brand !== null || hasItemText(part),
+      ),
+      isAllCapitals,
     ),
-    isAllCapitals,
   );
   const hasUnexpandedCompound = parts.some(
     (part) => part.startsWith("-") || part.endsWith("-"),
@@ -243,6 +248,32 @@ function expandSharedFirstParts(
       [shared.leadingText, ...partWords]
         .filter((text) => text !== "")
         .join(" "),
+    );
+  }
+  return expanded;
+}
+
+/**
+ * Gives each alternative that starts with a preposition ("i tern") the text
+ * before the first such preposition in the alternative directly before it,
+ * itself expanded: "Tulip bacon i skiver, i tern eller i strimler" lists
+ * "Tulip bacon i tern" and "Tulip bacon i strimler" (ADR-0010, #159). An
+ * alternative with no such preposition before it keeps its own text.
+ */
+function expandSharedPrepositions(parts: readonly string[]): string[] {
+  const expanded: string[] = [];
+  for (const part of parts) {
+    const preposition = words(part)[0]!.toLowerCase();
+    const previousWords = words(expanded.at(-1) ?? "");
+    const prepositionAt = isClausePreposition(preposition)
+      ? previousWords.findIndex(
+          (word, index) => index > 0 && word.toLowerCase() === preposition,
+        )
+      : -1;
+    expanded.push(
+      prepositionAt > 0
+        ? [...previousWords.slice(0, prepositionAt), part].join(" ")
+        : part,
     );
   }
   return expanded;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
+import { BackfillService } from "../../src/server/backfill/backfill-service.js";
 import { createDatabase } from "../../src/server/db/client.js";
 import type {
   CircularDataSource,
@@ -187,6 +188,43 @@ describe("Sync splits Alternative Offers (#105)", () => {
     expect(
       await productNamesOf("Grimbergen, Jacobsen eller 1664 Blanc"),
     ).toEqual(["1664 Blanc", "Grimbergen", "Jacobsen"]);
+  });
+
+  it("links 'Tulip bacon i skiver eller i tern' to two bacon Products, which a backfill leaves alone (#159)", async () => {
+    const title = "Tulip bacon i skiver eller i tern";
+    const { db, app, sync, productNamesOf } = setup({
+      "365discount": [
+        offer(
+          "365discount",
+          "bacon",
+          title,
+          "2 x 150/3 x 100 g. Kg-pris 66,67. 1 pakke.",
+        ),
+      ],
+    });
+    closables.push(db);
+    await sync();
+
+    expect(await productNamesOf(title)).toEqual([
+      "Tulip bacon i skiver",
+      "Tulip bacon i tern",
+    ]);
+    const { products } = (await (
+      await app.request("/api/products")
+    ).json()) as ProductsResponse;
+    expect(
+      products.map((p) => [p.id, p.name, p.categoryId]).sort(),
+    ).toEqual([
+      ["prod:tulip-bacon-skiver", "Tulip bacon i skiver", "koed-og-fjerkrae"],
+      ["prod:tulip-bacon-tern", "Tulip bacon i tern", "koed-og-fjerkrae"],
+    ]);
+
+    const report = await new BackfillService({
+      db,
+      clock: () => new Date("2026-11-30T10:00:00.000Z"),
+    }).run({ dryRun: true });
+    expect(report.summary.hasChanges).toBe(false);
+    expect(report.productCategoryChanges).toEqual([]);
   });
 
   it("keeps 'med eller uden' and a Multi-item Offer as one Product each", async () => {

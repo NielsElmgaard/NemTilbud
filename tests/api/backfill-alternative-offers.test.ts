@@ -449,6 +449,115 @@ describe("Backfill moves wine alternatives out of the fallback Category (#137)",
   });
 });
 
+describe("Backfill gives 'i tern' the text it shares (#159)", () => {
+  const closables: Array<{ close(): void }> = [];
+  afterEach(() => {
+    while (closables.length > 0) closables.pop()?.close();
+  });
+
+  it("links a stored Tulip Offer to 'Tulip bacon i skiver' and 'Tulip bacon i tern'", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    const title = "Tulip bacon i skiver eller i tern";
+    const tulip: CombinedOffer = {
+      chainId: "365discount",
+      offerKey: "tulip",
+      productId: "prod:tulip-bacon-skiver",
+      normalizedKey: "tulip-bacon-skiver",
+      title,
+      brand: "Tulip",
+      categoryId: "koed-og-fjerkrae",
+    };
+    seedCombinedOffer(db, tulip);
+    // As split before #159: the second alternative had lost "bacon".
+    db.sqlite.exec(`
+      UPDATE products SET name = 'Tulip bacon i skiver';
+      INSERT INTO products (id, name, normalized_key, brand, category_id, created_at, updated_at)
+        VALUES ('prod:tulip-tern', 'Tulip i tern', 'tulip-tern', 'Tulip',
+          'koed-og-fjerkrae', '${SYNCED_AT}', '${SYNCED_AT}');
+      INSERT INTO offer_products (offer_id, product_id)
+        VALUES ('${offerId(tulip)}', 'prod:tulip-tern');
+    `);
+    const service = new BackfillService({ db, clock: () => NOW });
+
+    await service.run({ dryRun: false });
+
+    expect((await readThroughApi(db)).productNamesByOfferTitle.get(title)).toEqual(
+      ["Tulip bacon i skiver", "Tulip bacon i tern"],
+    );
+    const second = await service.run({ dryRun: true });
+    expect(second.summary.hasChanges).toBe(false);
+  });
+});
+
+describe("Backfill reports each Product whose Category changes (#159)", () => {
+  const closables: Array<{ close(): void }> = [];
+  afterEach(() => {
+    while (closables.length > 0) closables.pop()?.close();
+  });
+
+  /**
+   * Products in the meat Category whose Offers' text gives only the fallback
+   * Category, which the Offers are already in.
+   */
+  function setup(titles: ReadonlyArray<{ chainId: string; title: string; key: string }>) {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    for (const { chainId, title, key } of titles) {
+      seedCombinedOffer(db, {
+        chainId,
+        offerKey: key,
+        productId: `prod:${key}`,
+        normalizedKey: key,
+        title,
+        brand: null,
+        categoryId: "koed-og-fjerkrae",
+      });
+    }
+    db.sqlite.exec(
+      "UPDATE offers SET category_id = 'kolonial-og-konserves', description = 'Pakke med 3'",
+    );
+    return new BackfillService({ db, clock: () => NOW });
+  }
+
+  const HYGGESAET = { chainId: "netto", title: "Hyggesæt", key: "hyggesaet" };
+  const FESTPAKKE = { chainId: "meny", title: "Festpakke", key: "festpakke" };
+
+  it.each([{ dryRun: true }, { dryRun: false }])(
+    "names the Product with its old and new Category (dryRun: $dryRun)",
+    async ({ dryRun }) => {
+      const report = await setup([HYGGESAET]).run({ dryRun });
+
+      expect(report.summary.categoryChangesCount).toBe(0);
+      expect(report.summary.productCategoryChangesCount).toBe(1);
+      expect(report.productCategoryChanges).toEqual([
+        {
+          productId: "prod:hyggesaet",
+          productName: "Hyggesæt",
+          beforeCategoryId: "koed-og-fjerkrae",
+          afterCategoryId: "kolonial-og-konserves",
+        },
+      ]);
+      expect(formatBackfillReportText(report)).toContain(
+        "Produkter med ændret kategori (1):\n" +
+          "  - Hyggesæt [prod:hyggesaet]: koed-og-fjerkrae -> kolonial-og-konserves",
+      );
+    },
+  );
+
+  it("lists every Product, also beyond maxExamples", async () => {
+    const report = await setup([HYGGESAET, FESTPAKKE]).run({
+      dryRun: true,
+      maxExamples: 1,
+    });
+
+    expect(report.productCategoryChanges).toHaveLength(2);
+    expect(formatBackfillReportText(report)).toContain(
+      "Produkter med ændret kategori (2):",
+    );
+  });
+});
+
 /** A Cloudflare D1 HTTP API, as the D1 CLI calls it, over a local database. */
 function d1HttpApiBackedBy(db: AppDatabase): typeof fetch {
   const sqlite = db.sqlite!;
