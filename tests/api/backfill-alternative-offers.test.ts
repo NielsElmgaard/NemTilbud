@@ -539,21 +539,21 @@ describe("Backfill reports each Product whose Category changes (#159)", () => {
         },
       ]);
       expect(formatBackfillReportText(report)).toContain(
-        "Produkter med ændret kategori (1 af 1):\n" +
+        "Produkter med ændret kategori (1):\n" +
           "  - Hyggesæt [prod:hyggesaet]: koed-og-fjerkrae -> kolonial-og-konserves",
       );
     },
   );
 
-  it("caps the list and shows the total count", async () => {
+  it("lists every Product, also beyond maxExamples", async () => {
     const report = await setup([HYGGESAET, FESTPAKKE]).run({
       dryRun: true,
       maxExamples: 1,
     });
 
-    expect(report.productCategoryChanges).toHaveLength(1);
+    expect(report.productCategoryChanges).toHaveLength(2);
     expect(formatBackfillReportText(report)).toContain(
-      "Produkter med ændret kategori (1 af 2):",
+      "Produkter med ændret kategori (2):",
     );
   });
 });
