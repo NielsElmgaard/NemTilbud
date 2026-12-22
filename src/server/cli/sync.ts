@@ -12,6 +12,7 @@ import {
   SILENT_SYNC_LOGGER,
 } from "../ingestion/sync-service.js";
 import { TjekDataSource } from "../ingestion/tjek-data-source.js";
+import { reportUncategorizedTitles } from "./uncategorized-titles-report.js";
 
 export interface RunCliSyncOptions {
   db?: AppDatabase;
@@ -47,7 +48,11 @@ export async function runCliSync(
         `Starter synkronisering af tilbudsaviser (${databasePath})...`,
       );
     }
-    const result = await syncService.runSync("cli");
+    const result = await syncService.runSync("cli", {
+      onUncategorizedTitles: options.silent
+        ? undefined
+        : reportUncategorizedTitles,
+    });
 
     if (!options.silent) {
       for (const chain of result.chains) {

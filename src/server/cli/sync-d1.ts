@@ -13,6 +13,7 @@ import {
   SILENT_SYNC_LOGGER,
 } from "../ingestion/sync-service.js";
 import { TjekDataSource } from "../ingestion/tjek-data-source.js";
+import { reportUncategorizedTitles } from "./uncategorized-titles-report.js";
 
 export interface RunD1CliSyncOptions {
   accountId?: string;
@@ -107,6 +108,9 @@ export async function runD1CliSync(
     const result = await syncService.runSync(trigger, {
       existingRunId,
       adoptActiveRunningRun: true,
+      onUncategorizedTitles: options.silent
+        ? undefined
+        : reportUncategorizedTitles,
     });
 
     if (!options.silent) {
