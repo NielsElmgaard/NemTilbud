@@ -3,6 +3,7 @@ import {
   buildProductOfferGroups,
   filterAndSortProductGroups,
 } from "../../shared/offer-filtering.js";
+import { productUnitPrice } from "../../shared/product-unit-price.js";
 import type {
   OfferDto,
   OfferSortMode,
@@ -188,12 +189,13 @@ export class OffersService {
         isUpcoming: row.offer.validFrom > nowIso,
         isExpired: row.offer.validTo < nowIso,
         products: linkedProducts.map(
-          ({ id, name, brand, itemTypeId, itemTypeName }) => ({
+          ({ id, name, brand, itemTypeId, itemTypeName, ...link }) => ({
             id,
             name,
             brand,
             itemTypeId,
             itemTypeName,
+            ...productUnitPrice(row.offer, link),
           }),
         ),
         brand: row.offer.brand ?? primaryProduct?.brand ?? null,
@@ -216,18 +218,18 @@ export class OffersService {
 
     const verdictsByOfferId =
       await this.priceHistoryService.computeVerdictsForOffers(
-        mappedRows.map((row) => ({
-          id: row.offer.id,
-          productIds: row.productIds,
-          unitPriceMin: row.offer.unitPriceMin,
-          unitPriceMax: row.offer.unitPriceMax,
-          standardUnit: row.offer.standardUnit,
-        })),
+        mappedRows.map((row) => row.offer),
       );
 
     const warningsByOfferId =
       await this.nextWeekWarningService.computeWarningsForOffers(
-        mappedRows.map((r) => ({ ...r.offer, productIds: r.productIds })),
+        mappedRows.map(({ offer }) => ({
+          ...offer,
+          products: offer.products.map((p) => ({
+            id: p.id,
+            unitPriceMin: p.unitPriceMin ?? null,
+          })),
+        })),
         {
           activeChainIds,
           includeNonFood,

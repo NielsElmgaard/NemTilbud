@@ -18,7 +18,7 @@ export interface NormalizedUnitPrice {
   packSizeDisplay: string | null;
 }
 
-interface UnitSpec {
+export interface UnitSpec {
   standardUnit: StandardUnit;
   factor: number;
   displayUnit: string;
@@ -30,6 +30,16 @@ interface ParsedUnitPriceCandidate {
   standardUnit: StandardUnit;
   isRange: boolean;
   packSizeDisplay: string | null;
+  /**
+   * How many packs of the size the price was divided by; left out when that
+   * is a range or not known.
+   */
+  packCount?: number;
+  /**
+   * The part of the pack count that is a multipack ("6 x 33 cl"), not a
+   * multi-buy; left out for single packs and when the count is a range.
+   */
+  multipackCount?: number;
 }
 
 const LIMIT_CLAUSE_PATTERNS: readonly RegExp[] = [
@@ -38,11 +48,11 @@ const LIMIT_CLAUSE_PATTERNS: readonly RegExp[] = [
   /\b(?:normalpris|førpris|vejl\.?\s*pris|herefter|derefter)\b.*/i,
 ];
 
-function round2(value: number): number {
+export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function parseDanishNumber(raw: string): number | null {
+export function parseDanishNumber(raw: string): number | null {
   const cleaned = raw.trim().replace(/\s+/g, "");
   if (cleaned === "½" || cleaned === "1/2") {
     return 0.5;
@@ -69,7 +79,7 @@ function parseDanishNumber(raw: string): number | null {
   return num;
 }
 
-function formatDanishAmount(value: number): string {
+export function formatDanishAmount(value: number): string {
   const rounded = Math.round(value * 100) / 100;
   if (Math.abs(rounded - Math.round(rounded)) < 0.001) {
     return String(Math.round(rounded));
@@ -77,7 +87,7 @@ function formatDanishAmount(value: number): string {
   return String(rounded).replace(".", ",");
 }
 
-function resolveUnitSpec(rawUnit: string | null | undefined): UnitSpec | null {
+export function resolveUnitSpec(rawUnit: string | null | undefined): UnitSpec | null {
   if (!rawUnit) {
     return null;
   }
@@ -184,6 +194,7 @@ function detectDrainedWeight(
     standardUnit: spec.standardUnit,
     isRange: false,
     packSizeDisplay: `${formatDanishAmount(v1)} ${spec.displayUnit}`,
+    packCount: effectiveCount,
   };
 }
 
@@ -264,6 +275,8 @@ function detectMixedMultipack(
     standardUnit: spec2.standardUnit,
     isRange: minBase !== maxBase,
     packSizeDisplay,
+    packCount: count1 === count2 ? effectiveCount * count1 : undefined,
+    multipackCount: count1 === count2 ? count1 : undefined,
   };
 }
 
@@ -507,12 +520,16 @@ function resolveExplicitUnitToken(token: string): StandardUnit | null {
   return null;
 }
 
-function computeFromRawQuantity(
-  rawQuantity: ExternalQuantity | null,
-  totalPrice: number,
-  minBuyQuantity: number,
-  ignoreRawPieces = false,
-): ParsedUnitPriceCandidate | null {
+interface RawSize {
+  minSize: number;
+  maxSize: number;
+  standardUnit: StandardUnit;
+  factor: number;
+  displayUnit: string;
+}
+
+/** The size range of one pack that Tjek's structured quantity gives. */
+export function resolveRawSize(rawQuantity: ExternalQuantity | null): RawSize | null {
   if (!rawQuantity) {
     return null;
   }
@@ -553,6 +570,20 @@ function computeFromRawQuantity(
   if (!standardUnit || factor === null) {
     return null;
   }
+  return { minSize, maxSize, standardUnit, factor, displayUnit };
+}
+
+function computeFromRawQuantity(
+  rawQuantity: ExternalQuantity | null,
+  totalPrice: number,
+  minBuyQuantity: number,
+  ignoreRawPieces = false,
+): ParsedUnitPriceCandidate | null {
+  const rawSize = resolveRawSize(rawQuantity);
+  if (!rawQuantity || !rawSize) {
+    return null;
+  }
+  const { minSize, maxSize, standardUnit, factor, displayUnit } = rawSize;
 
   const rawPiecesFrom =
     !ignoreRawPieces &&
@@ -587,10 +618,10 @@ function computeFromRawQuantity(
       : `${formatDanishAmount(minSize)}–${formatDanishAmount(maxSize)} ${displayUnit}`;
   const piecesDisplay =
     minPieces === maxPieces ? `${minPieces}` : `${minPieces}–${maxPieces}`;
-  const packSizeDisplay =
-    maxPieces > 1 && minBuyQuantity === 1
-      ? `${piecesDisplay} x ${singleSizeDisplay}`
-      : singleSizeDisplay;
+  const isMultipack = maxPieces > 1 && minBuyQuantity === 1;
+  const packSizeDisplay = isMultipack
+    ? `${piecesDisplay} x ${singleSizeDisplay}`
+    : singleSizeDisplay;
 
   return {
     unitPriceMin,
@@ -598,6 +629,10 @@ function computeFromRawQuantity(
     standardUnit,
     isRange: minSize !== maxSize || minPieces !== maxPieces,
     packSizeDisplay,
+    packCount:
+      effectiveMinCount === effectiveMaxCount ? effectiveMinCount : undefined,
+    multipackCount:
+      isMultipack && minPieces === maxPieces ? minPieces : undefined,
   };
 }
 
@@ -622,6 +657,7 @@ function computeFromTextSize(
         standardUnit: "kg",
         isRange: false,
         packSizeDisplay: "0,5 kg",
+        packCount: Math.max(minBuyQuantity, 1),
       };
     }
   }
@@ -655,6 +691,7 @@ function computeFromTextSize(
         standardUnit: spec.standardUnit,
         isRange: minSize !== maxSize,
         packSizeDisplay: `${formatDanishAmount(minSize)}–${formatDanishAmount(maxSize)} ${spec.displayUnit}`,
+        packCount: effectiveCount,
       };
     }
   }
@@ -680,6 +717,7 @@ function computeFromTextSize(
           minCount === maxCount
             ? `${minCount}-pak`
             : `${minCount}–${maxCount}-pak`,
+        packCount: minCount === maxCount ? effectiveCount : undefined,
       };
     }
   }
@@ -698,6 +736,7 @@ function computeFromTextSize(
         standardUnit: "stk",
         isRange: false,
         packSizeDisplay: `${count}-pak`,
+        packCount: Math.max(minBuyQuantity, 1),
       };
     }
   }
@@ -730,6 +769,7 @@ function computeFromTextSize(
           standardUnit: spec.standardUnit,
           isRange: false,
           packSizeDisplay: `${formatDanishAmount(size)} ${spec.displayUnit}`,
+          packCount: effectiveCount,
         };
       }
     }
@@ -759,6 +799,7 @@ function computeFromTextSize(
         minCount === maxCount
           ? `${minCount} ${minCount === 1 ? "rulle" : "ruller"}`
           : `${minCount}–${maxCount} ruller`,
+      packCount: effectiveCount,
     };
   }
 
@@ -794,6 +835,7 @@ function computeFromTextSize(
           standardUnit: spec.standardUnit,
           isRange: false,
           packSizeDisplay: `${formatDanishAmount(size)} ${displayUnit}`,
+          packCount: effectiveCount,
         };
       }
     }
@@ -909,6 +951,12 @@ function computeMultipackCandidate(
       multipack.sizeMin !== multipack.sizeMax ||
       multipack.countMin !== multipack.countMax,
     packSizeDisplay: multipack.display,
+    packCount:
+      multipack.countMin === multipack.countMax
+        ? effectiveCount * multipack.countMin
+        : undefined,
+    multipackCount:
+      multipack.countMin === multipack.countMax ? multipack.countMin : undefined,
   };
 }
 
@@ -926,6 +974,7 @@ function computeMultiBuyOnlyCandidate(
     standardUnit: "stk",
     isRange: false,
     packSizeDisplay: `${effectiveBuyDivisor} stk.`,
+    packCount: effectiveBuyDivisor,
   };
 }
 
@@ -1032,15 +1081,27 @@ function selectCalculatedCandidate(params: {
 }
 
 export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
+  return calculateUnitPrice(input).unitPrice;
+}
+
+/** Like {@link normalizeUnitPrice}, with the pack counts it divided by. */
+export function calculateUnitPrice(
+  input: UnitPriceInput,
+): { unitPrice: NormalizedUnitPrice } & Pick<
+  ParsedUnitPriceCandidate,
+  "packCount" | "multipackCount"
+> {
   const { title, description, totalPrice, rawQuantity, isNonFood = false } = input;
 
   if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
     return {
-      unitPriceMin: null,
-      unitPriceMax: null,
-      standardUnit: null,
-      minBuyQuantity: 1,
-      packSizeDisplay: null,
+      unitPrice: {
+        unitPriceMin: null,
+        unitPriceMax: null,
+        standardUnit: null,
+        minBuyQuantity: 1,
+        packSizeDisplay: null,
+      },
     };
   }
 
@@ -1136,31 +1197,39 @@ export function normalizeUnitPrice(input: UnitPriceInput): NormalizedUnitPrice {
 
     const chosenPrice = useExplicitPrice ? explicitCandidate : calculatedCandidate;
     return {
-      unitPriceMin: chosenPrice.unitPriceMin,
-      unitPriceMax: chosenPrice.unitPriceMax,
-      standardUnit: chosenPrice.standardUnit,
-      minBuyQuantity,
-      packSizeDisplay: calculatedCandidate.packSizeDisplay,
+      unitPrice: {
+        unitPriceMin: chosenPrice.unitPriceMin,
+        unitPriceMax: chosenPrice.unitPriceMax,
+        standardUnit: chosenPrice.standardUnit,
+        minBuyQuantity,
+        packSizeDisplay: calculatedCandidate.packSizeDisplay,
+      },
+      packCount: calculatedCandidate.packCount,
+      multipackCount: calculatedCandidate.multipackCount,
     };
   }
 
   // Fallback to explicit printed Unit Price only when pack size is unknown
   if (explicitCandidate) {
     return {
-      unitPriceMin: explicitCandidate.unitPriceMin,
-      unitPriceMax: explicitCandidate.unitPriceMax,
-      standardUnit: explicitCandidate.standardUnit,
-      minBuyQuantity,
-      packSizeDisplay: null,
+      unitPrice: {
+        unitPriceMin: explicitCandidate.unitPriceMin,
+        unitPriceMax: explicitCandidate.unitPriceMax,
+        standardUnit: explicitCandidate.standardUnit,
+        minBuyQuantity,
+        packSizeDisplay: null,
+      },
     };
   }
 
   // Missing or unparseable size: graceful fallback
   return {
-    unitPriceMin: null,
-    unitPriceMax: null,
-    standardUnit: null,
-    minBuyQuantity: 1,
-    packSizeDisplay: null,
+    unitPrice: {
+      unitPriceMin: null,
+      unitPriceMax: null,
+      standardUnit: null,
+      minBuyQuantity: 1,
+      packSizeDisplay: null,
+    },
   };
 }

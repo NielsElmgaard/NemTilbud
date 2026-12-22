@@ -125,6 +125,8 @@ export const offers = sqliteTable(
       .notNull()
       .default(false),
     rawQuantityJson: text("raw_quantity_json"),
+    /** The variants read from the app API (ADR-0012); null means never read. */
+    variantsJson: text("variants_json"),
     rawSnapshot: text("raw_snapshot").notNull(),
     firstSyncedAt: text("first_synced_at").notNull(),
     lastSyncedAt: text("last_synced_at").notNull(),
@@ -151,6 +153,14 @@ export const offerProducts = sqliteTable(
     productId: text("product_id")
       .notNull()
       .references(() => products.id, { onDelete: "cascade" }),
+    /**
+     * The Product's own Unit Price in the Offer's standard unit, and its pack
+     * size (ADR-0012), or all null: then the Offer's apply. Read them through
+     * `productUnitPrice`.
+     */
+    unitPriceMin: real("unit_price_min"),
+    unitPriceMax: real("unit_price_max"),
+    packSizeDisplay: text("pack_size_display"),
   },
   (table) => [
     primaryKey({ columns: [table.offerId, table.productId] }),

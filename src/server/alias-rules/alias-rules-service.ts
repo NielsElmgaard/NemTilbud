@@ -352,7 +352,11 @@ export class AliasRulesService {
       upsertRuleStatement,
       // Link the Offers to the target Product, keeping an Alternative Offer's
       // other Products; deleting sourceProduct then drops their old link
-      linkOffersOfProductTo(this.db.db, sourceProduct.id, targetProduct.id),
+      ...(await linkOffersOfProductTo(
+        this.db.db,
+        sourceProduct.id,
+        targetProduct.id,
+      )),
       // Remove merged source Product row now that all Offers & rules have been moved
       this.db.db
         .delete(products)

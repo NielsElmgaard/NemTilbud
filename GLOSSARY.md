@@ -29,6 +29,10 @@ An **Offer** whose **Circular** title lists alternatives (e.g. `Coca-Cola eller 
 An alternative whose own text names no **Category** takes the **Offer**'s **Category** only when that is Øl, vin & spiritus (e.g. `Crudo 2025` in a wine **Offer**); any other alternative keeps the **Category** its own text gives.
 _Avoid_: Eller-tilbud, combined offer, variant offer
 
+**Variant**:
+An item in eTilbudsavis' catalogue that an **Offer** covers, with a name and often a pack size (e.g. `SØDMÆLK 3,5%`, 1 l). It is not an alternative, which comes from the **Circular** title of an **Alternative Offer**: one alternative can have several variants or none. It is not a **Product** either, and never creates one.
+_Avoid_: Alternative, flavour, SKU
+
 **Member Requirement**:
 A **Chain** loyalty condition required to obtain an **Offer**'s primary price — such as using a chain app, activating a digital coupon, holding a paid membership, or meeting a minimum basket spend.
 _Avoid_: Loyalty tag, app-only flag, coupon badge, club condition
@@ -60,7 +64,7 @@ A normalized grocery classification (e.g. Skrabeæg, Mælk) grouping **Products*
 _Avoid_: Department, aisle, group, tag
 
 **Unit Price**:
-The normalized price of an **Offer** expressed per standard unit (kr/kg, kr/l, or kr/stk), enabling fair comparison of **Offers** with different pack sizes across **Chains** and over time.
+The normalized price of an **Offer** expressed per standard unit (kr/kg, kr/l, or kr/stk), enabling fair comparison of **Offers** with different pack sizes across **Chains** and over time. A **Product** in an **Alternative Offer** can have its own, when **Variants** tell its pack size; otherwise the **Offer**'s applies to it.
 _Avoid_: Kilopris, comparison price
 
 **Price Verdict**:

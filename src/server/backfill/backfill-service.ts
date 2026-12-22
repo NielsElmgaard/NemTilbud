@@ -1,5 +1,6 @@
-import { asc, eq, getTableColumns } from "drizzle-orm";
+import { asc, eq, getTableColumns, isNotNull } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import type { UnitPriceValues } from "../../shared/product-unit-price.js";
 import type { StandardUnit } from "../../shared/types.js";
 import {
   AliasRuleOfferClassifier,
@@ -16,6 +17,7 @@ import {
 import { type AppDatabase, batchInChunks } from "../db/database.js";
 import {
   linkedProductIdsColumn,
+  type OfferProductSet,
   parseLinkedProductIds,
   primaryLinkedProduct,
   replaceOfferProductLinks,
@@ -25,6 +27,7 @@ import {
   categories,
   circulars,
   itemTypes,
+  offerProducts,
   offers,
   products,
   shoppingListEntries,
@@ -34,9 +37,11 @@ import type { Clock, ExternalQuantity } from "../ingestion/circular-data-source.
 import {
   clusterOverlappingOffers,
   findOffersListedThroughDuplicates,
+  parseRawQuantity,
   type OfferClusterSummary,
   summarizeOfferCluster,
 } from "../ingestion/offer-deduplication.js";
+import { deriveLinkUnitPrices } from "../ingestion/link-unit-price.js";
 import {
   type ExistingOfferRow,
   OfferDuplicateReconciler,
@@ -94,6 +99,18 @@ export interface BackfillUnitPriceChangeExample {
   totalPrice: number;
   before: BackfillUnitPriceSnapshot;
   after: BackfillUnitPriceSnapshot;
+}
+
+/** The own Unit Price of one of an Offer's Products (ADR-0012), null for none. */
+export interface BackfillLinkUnitPriceChangeExample {
+  offerId: string;
+  title: string;
+  chainId: string;
+  productId: string;
+  productName: string;
+  standardUnit: StandardUnit | null;
+  before: UnitPriceValues | null;
+  after: UnitPriceValues | null;
 }
 
 export interface BackfillCategoryChangeExample {
@@ -167,6 +184,8 @@ export interface BackfillAuditSummary {
   totalProductsAfter: number;
   offersUpdatedCount: number;
   unitPriceChangesCount: number;
+  /** Products in Offers whose own Unit Price or pack size changed (ADR-0012). */
+  linkUnitPriceChangesCount: number;
   /** Offers whose primary price or Member Requirement changed on re-normalization (ADR-0009). */
   memberPricingChangesCount: number;
   /** Redundant overlapping Offers merged onto their canonical winner (ADR-0008). */
@@ -232,6 +251,7 @@ export interface BackfillAuditReport {
   summary: BackfillAuditSummary;
   itemTypes: BackfillItemTypeReport;
   unitPriceChanges: BackfillUnitPriceChangeExample[];
+  linkUnitPriceChanges: BackfillLinkUnitPriceChangeExample[];
   categoryChanges: BackfillCategoryChangeExample[];
   productMerges: BackfillProductMergeExample[];
   productSplits: BackfillProductSplitExample[];
@@ -262,10 +282,12 @@ interface ExistingProductRow {
 /**
  * A stored Offer. `primaryProductId` is its primary linked Product and
  * `storedProductIds` every Product `offer_products` links it to (ADR-0010).
+ * `storedLinkUnitPrices` holds the Products with their own Unit Price in it.
  */
 type OfferRow = typeof offers.$inferSelect & {
   primaryProductId: string | null;
   storedProductIds: readonly string[];
+  storedLinkUnitPrices: ReadonlyMap<string, UnitPriceValues>;
 };
 
 /** Primary price and Member Requirement columns re-derived from stored raw data. */
@@ -307,21 +329,6 @@ interface ProductCluster {
   targetBrand: string | null;
   targetCategoryId: string;
   targetItemTypeId: string | null;
-}
-
-function parseRawQuantity(raw: string | null): ExternalQuantity | null {
-  if (!raw) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null;
-    }
-    return parsed as ExternalQuantity;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -396,6 +403,17 @@ function unitPricesEqual(
     a.standardUnit === b.standardUnit &&
     a.minBuyQuantity === b.minBuyQuantity &&
     a.packSizeDisplay === b.packSizeDisplay
+  );
+}
+
+function linkUnitPricesEqual(
+  a: UnitPriceValues | null,
+  b: UnitPriceValues | null,
+): boolean {
+  return (
+    numbersEqual(a?.unitPriceMin ?? null, b?.unitPriceMin ?? null) &&
+    numbersEqual(a?.unitPriceMax ?? null, b?.unitPriceMax ?? null) &&
+    (a?.packSizeDisplay ?? null) === (b?.packSizeDisplay ?? null)
   );
 }
 
@@ -572,14 +590,31 @@ export class BackfillService {
     const mergedAwayOfferIds = new Set(
       duplicateMerges.flatMap((summary) => summary.redundant.map((r) => r.id)),
     );
+    const linkPlan = this.planLinkUpdates(
+      inputs,
+      offerPlans,
+      mutations,
+      duplicateMerges,
+      mergedAwayOfferIds,
+      maxExamples,
+    );
     const duplicateOffersMergedCount = mergedAwayOfferIds.size;
     // Offers merged away are reported as merges only, never also as updates.
-    const updatedOfferIds = mutations.offerUpdates
-      .map((update) => update.offerId)
-      .filter((offerId) => !mergedAwayOfferIds.has(offerId));
+    const updatedOfferIds = [
+      ...new Set(
+        [...mutations.offerUpdates, ...linkPlan.linkUpdates].map(
+          (update) => update.offerId,
+        ),
+      ),
+    ].filter((offerId) => !mergedAwayOfferIds.has(offerId));
 
     if (!dryRun) {
-      await this.applyBackfillWrites(inputs, mutations, nowIso);
+      await this.applyBackfillWrites(
+        inputs,
+        mutations,
+        linkPlan.linkUpdates,
+        nowIso,
+      );
       if (duplicateMerges.length > 0) {
         await this.duplicateReconciler.applyOfferDuplicateMerges(
           duplicateMerges,
@@ -600,6 +635,7 @@ export class BackfillService {
 
     const hasChanges =
       mutations.offerUpdates.length > 0 ||
+      linkPlan.linkUpdates.length > 0 ||
       duplicateOffersMergedCount > 0 ||
       mutations.productsToInsert.length > 0 ||
       mutations.productsToUpdate.length > 0 ||
@@ -617,6 +653,7 @@ export class BackfillService {
         totalProductsAfter: mutations.finalProductById.size,
         offersUpdatedCount: updatedOfferIds.length,
         unitPriceChangesCount: mutations.unitPriceChangesCount,
+        linkUnitPriceChangesCount: linkPlan.linkUnitPriceChangesCount,
         memberPricingChangesCount: mutations.memberPricingChangesCount,
         duplicateOffersMergedCount,
         categoryChangesCount: mutations.categoryChangesCount,
@@ -639,6 +676,7 @@ export class BackfillService {
         [...mutations.finalProductById.values()],
       ),
       unitPriceChanges: mutations.unitPriceChanges,
+      linkUnitPriceChanges: linkPlan.linkUnitPriceChanges,
       categoryChanges: mutations.categoryChanges,
       productMerges: mutations.productMerges,
       productSplits: mutations.productSplits,
@@ -701,6 +739,100 @@ export class BackfillService {
         listedOfferIds.add(offerId);
       }
     }
+  }
+
+  /**
+   * Plans the rows of `offer_products` to rewrite: those of Offers whose
+   * Products or own Unit Prices change. The Unit Prices are derived as a sync
+   * after this run would, from the final Products, Alias Rules and prices,
+   * and from the variants an Offer keeps when duplicates are merged onto it,
+   * so a second run finds nothing to change (ADR-0012).
+   */
+  private planLinkUpdates(
+    inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
+    offerPlans: readonly ComputedOfferPlan[],
+    mutations: ReturnType<BackfillService["planDatabaseMutations"]>,
+    duplicateMerges: readonly OfferClusterSummary<ExistingOfferRow>[],
+    mergedAwayOfferIds: ReadonlySet<string>,
+    maxExamples: number,
+  ) {
+    const ruleUpdateById = new Map(
+      mutations.aliasRuleUpdates.map((update) => [update.id, update]),
+    );
+    const finalAliasRules = inputs.persistedAliasRules.map((rule) => ({
+      ...rule,
+      ...ruleUpdateById.get(rule.id),
+    }));
+    const context = {
+      classifier: new AliasRuleOfferClassifier({
+        loadRules: () => finalAliasRules,
+        baseClassifier: this.baseClassifier,
+      }),
+      aliasRules: finalAliasRules,
+      categories: inputs.allCategories,
+      // In a fixed order, which decides between equally similar Products.
+      products: [...mutations.finalProductById.values()].sort((a, b) =>
+        a.id < b.id ? -1 : 1,
+      ),
+    };
+    const variantsByWinnerId = new Map(
+      duplicateMerges.map((merge) => [merge.winner.id, merge.merged.variantsJson]),
+    );
+
+    const linkUpdates: OfferProductSet[] = [];
+    const linkUnitPriceChanges: BackfillLinkUnitPriceChangeExample[] = [];
+    let linkUnitPriceChangesCount = 0;
+    for (const { offer, pricing, unitPrice, ...plan } of offerPlans) {
+      const productIds = mutations.newProductIdsByOfferId.get(offer.id)!;
+      const productsChanged = !sameIds(offer.storedProductIds, productIds);
+      if (mergedAwayOfferIds.has(offer.id)) {
+        // Deleted by the merge; until then it keeps a link to live Products.
+        if (productsChanged) {
+          linkUpdates.push({ offerId: offer.id, productIds });
+        }
+        continue;
+      }
+
+      const unitPrices = deriveLinkUnitPrices(
+        {
+          ...offer,
+          ...unitPrice,
+          totalPrice: pricing.totalPrice,
+          isNonFood: plan.resolvedIsNonFood,
+          listedInNonFoodCircular: plan.listedInNonFoodCircular,
+          productIds,
+          variantsJson: variantsByWinnerId.get(offer.id) ?? offer.variantsJson,
+        },
+        context,
+      );
+      const changedProductIds = productIds.filter(
+        (productId) =>
+          !linkUnitPricesEqual(
+            offer.storedLinkUnitPrices.get(productId) ?? null,
+            unitPrices.get(productId) ?? null,
+          ),
+      );
+      if (productsChanged || changedProductIds.length > 0) {
+        linkUpdates.push({ offerId: offer.id, productIds, unitPrices });
+      }
+      linkUnitPriceChangesCount += changedProductIds.length;
+      for (const productId of changedProductIds) {
+        if (linkUnitPriceChanges.length < maxExamples) {
+          linkUnitPriceChanges.push({
+            offerId: offer.id,
+            title: offer.title,
+            chainId: offer.chainId,
+            productId,
+            productName:
+              mutations.finalProductById.get(productId)?.name ?? productId,
+            standardUnit: unitPrice.standardUnit,
+            before: offer.storedLinkUnitPrices.get(productId) ?? null,
+            after: unitPrices.get(productId) ?? null,
+          });
+        }
+      }
+    }
+    return { linkUpdates, linkUnitPriceChanges, linkUnitPriceChangesCount };
   }
 
   private async loadInputs() {
@@ -801,12 +933,24 @@ export class BackfillService {
       .from(offers)
       .orderBy(asc(offers.firstSyncedAt), asc(offers.id))
       .all();
+    const ownUnitPriceLinks = await this.db.db
+      .select()
+      .from(offerProducts)
+      .where(isNotNull(offerProducts.unitPriceMin))
+      .all();
+    const linkUnitPricesByOfferId = new Map<string, Map<string, UnitPriceValues>>();
+    for (const { offerId, productId, ...values } of ownUnitPriceLinks) {
+      const byProductId = linkUnitPricesByOfferId.get(offerId) ?? new Map();
+      byProductId.set(productId, values);
+      linkUnitPricesByOfferId.set(offerId, byProductId);
+    }
     return rows.map(({ linkedProductIdsJson, ...row }) => {
       const storedProductIds = parseLinkedProductIds(linkedProductIdsJson);
       return {
         ...row,
         primaryProductId: primaryLinkedProduct(storedProductIds) ?? null,
         storedProductIds,
+        storedLinkUnitPrices: linkUnitPricesByOfferId.get(row.id) ?? new Map(),
       };
     });
   }
@@ -1559,7 +1703,7 @@ export class BackfillService {
     let alternativeOffersSplitCount = 0;
     const offerUpdates: Array<{
       offerId: string;
-      /** The Products the Offer links to, sorted. */
+      /** The Products the Offer links to, sorted; planLinkUpdates writes them. */
       productIds: string[];
       set: MemberPricingColumns & {
         categoryId: string;
@@ -1872,6 +2016,7 @@ export class BackfillService {
       combinedProductsDeletedCount,
       alternativeOffersSplitCount,
       finalProductById,
+      newProductIdsByOfferId,
       productsToDelete,
       productsToInsert,
       productsToUpdate,
@@ -1901,7 +2046,7 @@ export class BackfillService {
     listedOfferIds: ReadonlySet<string>,
   ): ExistingOfferRow[] {
     const updateByOfferId = new Map(offerUpdates.map((u) => [u.offerId, u]));
-    return allOfferRows.map(({ storedProductIds, ...row }) => {
+    return allOfferRows.map(({ storedProductIds, storedLinkUnitPrices: _, ...row }) => {
       const update = updateByOfferId.get(row.id);
       return {
         ...row,
@@ -1938,6 +2083,7 @@ export class BackfillService {
   private async applyBackfillWrites(
     inputs: Awaited<ReturnType<BackfillService["loadInputs"]>>,
     mutations: ReturnType<BackfillService["planDatabaseMutations"]>,
+    linkUpdates: readonly OfferProductSet[],
     nowIso: string,
   ): Promise<void> {
     const statements: BatchItem<"sqlite">[] = [];
@@ -1997,15 +2143,7 @@ export class BackfillService {
           .where(eq(offers.id, update.offerId)),
       );
     }
-    statements.push(
-      ...replaceOfferProductLinks(
-        this.db.db,
-        mutations.offerUpdates.map(({ offerId, productIds }) => ({
-          offerId,
-          productIds,
-        })),
-      ),
-    );
+    statements.push(...replaceOfferProductLinks(this.db.db, linkUpdates));
     for (const update of mutations.shoppingListUpdates) {
       statements.push(
         this.db.db
@@ -2204,15 +2342,29 @@ export class BackfillService {
   }
 }
 
+function formatAmountRange(min: number, max: number | null): string {
+  return max !== null && max !== min
+    ? `${min.toFixed(2)}-${max.toFixed(2)}`
+    : min.toFixed(2);
+}
+
 function formatPriceRange(snap: BackfillUnitPriceSnapshot): string {
   if (snap.unitPriceMin === null || snap.standardUnit === null) {
     return "ingen";
   }
-  const range =
-    snap.unitPriceMax !== null && snap.unitPriceMax !== snap.unitPriceMin
-      ? `${snap.unitPriceMin.toFixed(2)}-${snap.unitPriceMax.toFixed(2)}`
-      : snap.unitPriceMin.toFixed(2);
+  const range = formatAmountRange(snap.unitPriceMin, snap.unitPriceMax);
   return `${range} kr/${snap.standardUnit} (minBuy=${snap.minBuyQuantity})`;
+}
+
+function formatLinkUnitPrice(
+  values: UnitPriceValues | null,
+  standardUnit: StandardUnit | null,
+): string {
+  if (values === null || values.unitPriceMin === null) {
+    return "ingen";
+  }
+  const range = formatAmountRange(values.unitPriceMin, values.unitPriceMax);
+  return `${range} kr/${standardUnit ?? "?"} (${values.packSizeDisplay ?? "ukendt størrelse"})`;
 }
 
 /** Counts the final Products per Item Type and lists those without one. */
@@ -2260,7 +2412,7 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     `Tidspunkt: ${summary.executedAt}`,
     `Tilbud scannet: ${summary.totalOffersScanned}`,
     `Produkter før -> efter: ${summary.totalProductsBefore} -> ${summary.totalProductsAfter}`,
-    `Opdaterede tilbud: ${summary.offersUpdatedCount} (priser: ${summary.unitPriceChangesCount}, medlemspriser: ${summary.memberPricingChangesCount}, kategorier: ${summary.categoryChangesCount}, produkt-flyt: ${summary.productReassignmentsCount})`,
+    `Opdaterede tilbud: ${summary.offersUpdatedCount} (priser: ${summary.unitPriceChangesCount}, priser pr. produkt: ${summary.linkUnitPriceChangesCount}, medlemspriser: ${summary.memberPricingChangesCount}, kategorier: ${summary.categoryChangesCount}, produkt-flyt: ${summary.productReassignmentsCount})`,
     `Flettede dublet-tilbud: ${summary.duplicateOffersMergedCount}`,
     `Produkter: +${summary.productsCreatedCount} oprettet, ${summary.productsUpdatedCount} opdateret, ${summary.productsMergedCount} flettet, ${summary.productsSplitCount} splittet, -${summary.orphanedProductsDeletedCount} forældreløse slettet`,
     `FK-opdateringer: indkøbsliste=${summary.shoppingListEntriesUpdatedCount}, watches=${summary.watchesUpdatedCount}, aliasregler=${summary.aliasRulesUpdatedCount}`,
@@ -2305,6 +2457,15 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     for (const item of report.unitPriceChanges) {
       lines.push(
         `  - [${item.chainId}] ${item.title} (${item.totalPrice} kr): ${formatPriceRange(item.before)} -> ${formatPriceRange(item.after)}`,
+      );
+    }
+  }
+
+  if (report.linkUnitPriceChanges.length > 0) {
+    lines.push("", `Ændrede enhedspriser pr. produkt (${report.linkUnitPriceChanges.length} af ${summary.linkUnitPriceChangesCount}):`);
+    for (const item of report.linkUnitPriceChanges) {
+      lines.push(
+        `  - [${item.chainId}] ${item.title} / ${item.productName}: ${formatLinkUnitPrice(item.before, item.standardUnit)} -> ${formatLinkUnitPrice(item.after, item.standardUnit)}`,
       );
     }
   }

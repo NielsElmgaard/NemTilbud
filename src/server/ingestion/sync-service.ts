@@ -21,7 +21,10 @@ import {
   type PersistedAliasRuleRecord,
 } from "../alias-rules/alias-rules-service.js";
 import { type AppDatabase, batchInChunks } from "../db/database.js";
-import { replaceOfferProductLinks } from "../db/offer-product-links.js";
+import {
+  type OfferProductSet,
+  replaceOfferProductLinks,
+} from "../db/offer-product-links.js";
 import {
   categories,
   chains,
@@ -74,17 +77,33 @@ import {
   sortCircularsForIngestion,
   summarizeOfferCluster,
   type DeduplicationOfferCandidate,
+  type MergedOfferFields,
   type OfferClusterSummary,
 } from "./offer-deduplication.js";
 import {
   type ExistingOfferRow,
   OfferDuplicateReconciler,
 } from "./offer-duplicate-reconciler.js";
+import { deriveLinkUnitPrices, type LinkUnitPriceContext } from "./link-unit-price.js";
+import type { OfferVariantSource, VariantSourceOptions } from "./offer-variant-source.js";
+import {
+  hasStoredVariants,
+  preferStoredVariants,
+  type StoredVariantsJson,
+  summarizeUnavailable,
+  toStoredVariants,
+} from "./offer-variants.js";
 import type { SyncDispatcher } from "./sync-dispatcher.js";
 
-export interface ConfiguredSyncServiceOptions {
+/** Where a sync reports the variant enrichment to the operator. */
+export type SyncLogger = Pick<Console, "log" | "warn">;
+
+export const SILENT_SYNC_LOGGER: SyncLogger = { log() {}, warn() {} };
+
+export interface ConfiguredSyncServiceOptions extends VariantSourceOptions {
   db: AppDatabase;
   dataSource: CircularDataSource;
+  logger?: SyncLogger;
   clock?: Clock;
   classifier?: OfferClassifier;
   settingsService?: SettingsService;
@@ -118,6 +137,9 @@ export function createConfiguredSyncService(
   return new SyncService({
     db: options.db,
     dataSource: options.dataSource,
+    variantSource: options.variantSource,
+    noVariantSourceReason: options.noVariantSourceReason,
+    logger: options.logger,
     clock,
     classifier: options.classifier,
     watchEvaluator,
@@ -143,25 +165,26 @@ export type CloudSyncDispatchResult =
   | { httpStatus: 502; error: string; syncRunId: number };
 
 
-interface OfferMergeBounds {
-  validFrom: string;
-  validTo: string;
-  listedInNonFoodCircular: boolean;
-}
-
 interface CoalescedOfferUpdate {
   existingRow: ExistingOfferRow;
   metadataSource: DeduplicationOfferCandidate | ExistingOfferRow;
   fallbackSource: DeduplicationOfferCandidate | ExistingOfferRow;
-  validFrom: string;
-  validTo: string;
-  listedInNonFoodCircular: boolean;
+  merged: MergedOfferFields;
 }
 
 interface CanonicalOfferCluster {
   canonicalOffer: DeduplicationOfferCandidate;
   dedupKey: string;
-  externalTupleKeys: string[];
+  /** The variants just read for each fetched copy, by its external tuple. */
+  variantsByExternalTuple: ReadonlyMap<string, StoredVariantsJson>;
+}
+
+interface PersistedChainOffers {
+  offerIds: string[];
+  /** How many of them this sync read variants for. */
+  withReadVariantsCount: number;
+  /** How many of their links have a Unit Price of their own. */
+  linksWithUnitPriceCount: number;
 }
 
 interface ChainSyncContext {
@@ -196,8 +219,22 @@ interface CollectedChainIngestionData {
   circularStatements: BatchItem<"sqlite">[];
   productStatements: BatchItem<"sqlite">[];
   candidateOffers: DeduplicationOfferCandidate[];
+  /** Every Product, as this Chain's Offers leave them. */
+  products: readonly ExistingProductCandidate[];
   newlyCreatedProducts: ExistingProductCandidate[];
   repairedCategoryByProductId: Map<string, string>;
+}
+
+function toLinkUnitPriceContext(
+  context: ChainSyncContext,
+  products: readonly ExistingProductCandidate[],
+): LinkUnitPriceContext {
+  return {
+    classifier: context.classifier,
+    aliasRules: context.persistedAliasRules,
+    categories: context.allCategories,
+    products,
+  };
 }
 
 type FetchedOffer = Awaited<ReturnType<CircularDataSource["fetchOffers"]>>[number];
@@ -230,7 +267,7 @@ function shouldUseIncomingOfferMetadata(
 function buildOfferUpdateSet(
   source: DeduplicationOfferCandidate | ExistingOfferRow,
   fallback: DeduplicationOfferCandidate | ExistingOfferRow,
-  bounds: OfferMergeBounds,
+  merged: MergedOfferFields,
   lastSyncedAt: string,
 ) {
   return {
@@ -240,12 +277,13 @@ function buildOfferUpdateSet(
     prePrice: source.prePrice ?? fallback.prePrice,
     currency: source.currency,
     imageUrl: source.imageUrl ?? fallback.imageUrl,
-    validFrom: bounds.validFrom,
-    validTo: bounds.validTo,
+    validFrom: merged.validFrom,
+    validTo: merged.validTo,
     publishedAt: source.publishedAt ?? fallback.publishedAt,
     circularPage: source.circularPage ?? fallback.circularPage,
     isNonFood: source.isNonFood,
-    listedInNonFoodCircular: bounds.listedInNonFoodCircular,
+    listedInNonFoodCircular: merged.listedInNonFoodCircular,
+    variantsJson: merged.variantsJson,
     categoryId: source.categoryId,
     brand: source.brand,
     unitPriceMin: source.unitPriceMin,
@@ -263,6 +301,9 @@ function buildOfferUpdateSet(
 export class SyncService {
   private readonly db: AppDatabase;
   private readonly dataSource: CircularDataSource;
+  private readonly variantSource?: OfferVariantSource;
+  private readonly noVariantSourceReason?: string;
+  private readonly logger: SyncLogger;
   private readonly clock: Clock;
   private readonly baseClassifier: OfferClassifier;
   private readonly aliasRulesService: AliasRulesService;
@@ -273,14 +314,18 @@ export class SyncService {
   constructor(options: {
     db: AppDatabase;
     dataSource: CircularDataSource;
+    logger?: SyncLogger;
     clock: Clock;
     classifier?: OfferClassifier;
     watchEvaluator?: WatchEvaluator;
     syncDispatcher?: SyncDispatcher;
-  }) {
+  } & VariantSourceOptions) {
     this.db = options.db;
     this.duplicateReconciler = new OfferDuplicateReconciler(options.db);
     this.dataSource = options.dataSource;
+    this.variantSource = options.variantSource;
+    this.noVariantSourceReason = options.noVariantSourceReason;
+    this.logger = options.logger ?? console;
     this.clock = options.clock;
     this.aliasRulesService = new AliasRulesService({
       db: options.db,
@@ -675,6 +720,7 @@ export class SyncService {
       rawQuantityJson: offer.rawQuantity
         ? JSON.stringify(offer.rawQuantity)
         : null,
+      variantsJson: null,
       rawSnapshot: JSON.stringify(offer.rawSnapshot),
     };
   }
@@ -857,7 +903,7 @@ export class SyncService {
    * every copy of a duplicate cluster resolves its non-food status alike (#75).
    */
   private async collectChainIngestionData(
-    chainId: string,
+    { id: chainId, name: chainName }: typeof chains.$inferSelect,
     chainSyncTime: string,
     context: ChainSyncContext,
     existingChainOffers: readonly ExistingOfferRow[],
@@ -940,14 +986,46 @@ export class SyncService {
       }
     }
 
+    await this.readVariants(chainName, candidateOffers);
+
     return {
       fetchedCircularsCount: fetchedCirculars.length,
       circularStatements,
       productStatements,
       candidateOffers,
+      products: txProducts,
       newlyCreatedProducts,
       repairedCategoryByProductId,
     };
+  }
+
+  /**
+   * Fills in the variants the optional source has for one Chain's fetched
+   * Offers. A failure is only logged: it never affects the Chain's sync
+   * (ADR-0012).
+   */
+  private async readVariants(
+    chainName: string,
+    fetchedOffers: readonly DeduplicationOfferCandidate[],
+  ): Promise<void> {
+    if (!this.variantSource || fetchedOffers.length === 0) {
+      return;
+    }
+    const externalIds = fetchedOffers.map((offer) => offer.externalId);
+    try {
+      const answers = await this.variantSource.fetchVariants(externalIds);
+      for (const offer of fetchedOffers) {
+        offer.variantsJson = toStoredVariants(answers.get(offer.externalId));
+      }
+      for (const [cause, count] of summarizeUnavailable(answers, externalIds)) {
+        this.logger.warn(
+          `  Varianter, ${chainName}: intet svar for ${count} tilbud (${cause})`,
+        );
+      }
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : "ukendt fejl";
+      this.logger.warn(`  Varianter, ${chainName}: kunne ikke hentes (${cause})`);
+    }
   }
 
   /** Accumulates one canonical Offer match into the coalesced UPDATE map for an existing DB row. */
@@ -965,9 +1043,12 @@ export class SyncService {
           existingRow,
           metadataSource: incomingOffer,
           fallbackSource: incomingOffer,
-          validFrom: incomingOffer.validFrom,
-          validTo: incomingOffer.validTo,
-          listedInNonFoodCircular: incomingOffer.listedInNonFoodCircular,
+          merged: {
+            validFrom: incomingOffer.validFrom,
+            validTo: incomingOffer.validTo,
+            listedInNonFoodCircular: incomingOffer.listedInNonFoodCircular,
+            variantsJson: existingRow.variantsJson,
+          },
         });
         return;
       }
@@ -985,17 +1066,20 @@ export class SyncService {
             ? incomingOffer
             : existingRow
           : incomingOffer,
-        validFrom: minValidityTimestamp(
-          existingRow.validFrom,
-          incomingOffer.validFrom,
-        ),
-        validTo: maxValidityTimestamp(
-          existingRow.validTo,
-          incomingOffer.validTo,
-        ),
-        listedInNonFoodCircular:
-          Boolean(existingRow.listedInNonFoodCircular) ||
-          incomingOffer.listedInNonFoodCircular,
+        merged: {
+          validFrom: minValidityTimestamp(
+            existingRow.validFrom,
+            incomingOffer.validFrom,
+          ),
+          validTo: maxValidityTimestamp(
+            existingRow.validTo,
+            incomingOffer.validTo,
+          ),
+          listedInNonFoodCircular:
+            Boolean(existingRow.listedInNonFoodCircular) ||
+            incomingOffer.listedInNonFoodCircular,
+          variantsJson: existingRow.variantsJson,
+        },
       });
       return;
     }
@@ -1011,15 +1095,13 @@ export class SyncService {
         ? incomingOffer
         : existingUpdate.existingRow;
     }
-    existingUpdate.validFrom = minValidityTimestamp(
-      existingUpdate.validFrom,
+    const { merged } = existingUpdate;
+    merged.validFrom = minValidityTimestamp(
+      merged.validFrom,
       incomingOffer.validFrom,
     );
-    existingUpdate.validTo = maxValidityTimestamp(
-      existingUpdate.validTo,
-      incomingOffer.validTo,
-    );
-    existingUpdate.listedInNonFoodCircular ||=
+    merged.validTo = maxValidityTimestamp(merged.validTo, incomingOffer.validTo);
+    merged.listedInNonFoodCircular ||=
       incomingOffer.listedInNonFoodCircular;
   }
 
@@ -1042,7 +1124,7 @@ export class SyncService {
       const cluster = canonicalClusters[i]!;
       const tupleMatches: ExistingOfferRow[] = [];
 
-      for (const tupleKey of cluster.externalTupleKeys) {
+      for (const tupleKey of cluster.variantsByExternalTuple.keys()) {
         const existingRow = existingByExternalTuple.get(tupleKey);
         if (!existingRow) {
           continue;
@@ -1073,31 +1155,38 @@ export class SyncService {
     return { tupleMatchedRowsByCluster, claimedShiftedOfferIds };
   }
 
-  /** Builds Drizzle UPDATE/INSERT statements from coalesced updates and new Offers. */
+  /**
+   * Builds Drizzle UPDATE/INSERT statements from coalesced updates and new
+   * Offers. Link Unit Prices are derived here, from the values each Offer is
+   * stored with, so they follow its current price and final variants.
+   */
   private buildOfferPersistStatements(
     coalescedUpdates: ReadonlyMap<string, CoalescedOfferUpdate>,
     insertedOffers: readonly DeduplicationOfferCandidate[],
     chainSyncTime: string,
-  ): BatchItem<"sqlite">[] {
+    linkUnitPriceContext: LinkUnitPriceContext,
+  ): { statements: BatchItem<"sqlite">[]; linksWithUnitPriceCount: number } {
     const offerStatements: BatchItem<"sqlite">[] = [];
+    const productSets: OfferProductSet[] = [];
     for (const [offerId, update] of coalescedUpdates) {
-      offerStatements.push(
-        this.db.db
-          .update(offers)
-          .set(
-            buildOfferUpdateSet(
-              update.metadataSource,
-              update.fallbackSource,
-              {
-                validFrom: update.validFrom,
-                validTo: update.validTo,
-                listedInNonFoodCircular: update.listedInNonFoodCircular,
-              },
-              chainSyncTime,
-            ),
-          )
-          .where(eq(offers.id, offerId)),
+      const updateSet = buildOfferUpdateSet(
+        update.metadataSource,
+        update.fallbackSource,
+        update.merged,
+        chainSyncTime,
       );
+      offerStatements.push(
+        this.db.db.update(offers).set(updateSet).where(eq(offers.id, offerId)),
+      );
+      const { productIds, chainId } = update.metadataSource;
+      productSets.push({
+        offerId,
+        productIds,
+        unitPrices: deriveLinkUnitPrices(
+          { ...updateSet, chainId, productIds },
+          linkUnitPriceContext,
+        ),
+      });
     }
 
     for (const offer of insertedOffers) {
@@ -1111,34 +1200,25 @@ export class SyncService {
           })
           .onConflictDoUpdate({
             target: [offers.chainId, offers.circularId, offers.externalId],
-            set: buildOfferUpdateSet(
-              offer,
-              offer,
-              {
-                validFrom: offer.validFrom,
-                validTo: offer.validTo,
-                listedInNonFoodCircular: offer.listedInNonFoodCircular,
-              },
-              chainSyncTime,
-            ),
+            set: buildOfferUpdateSet(offer, offer, offer, chainSyncTime),
           }),
       );
+      productSets.push({
+        offerId: offer.id,
+        productIds: offer.productIds,
+        unitPrices: deriveLinkUnitPrices(offer, linkUnitPriceContext),
+      });
     }
 
-    offerStatements.push(
-      ...replaceOfferProductLinks(this.db.db, [
-        ...[...coalescedUpdates].map(([offerId, update]) => ({
-          offerId,
-          productIds: update.metadataSource.productIds,
-        })),
-        ...insertedOffers.map((offer) => ({
-          offerId: offer.id,
-          productIds: offer.productIds,
-        })),
-      ]),
-    );
+    offerStatements.push(...replaceOfferProductLinks(this.db.db, productSets));
 
-    return offerStatements;
+    return {
+      statements: offerStatements,
+      linksWithUnitPriceCount: productSets.reduce(
+        (sum, { unitPrices }) => sum + (unitPrices?.size ?? 0),
+        0,
+      ),
+    };
   }
 
   /**
@@ -1150,22 +1230,24 @@ export class SyncService {
     existingChainOffers: readonly ExistingOfferRow[],
     collected: CollectedChainIngestionData,
     chainSyncTime: string,
-  ): Promise<string[]> {
+    context: ChainSyncContext,
+  ): Promise<PersistedChainOffers> {
     const canonicalClusters: CanonicalOfferCluster[] = clusterOverlappingOffers(
       collected.candidateOffers,
     ).map((cluster) => {
-      const summary = summarizeOfferCluster(cluster);
+      const { winner, merged } = summarizeOfferCluster(cluster);
       const canonicalOffer: DeduplicationOfferCandidate = {
-        ...summary.winner,
-        validFrom: summary.validFrom,
-        validTo: summary.validTo,
-        listedInNonFoodCircular: summary.listedInNonFoodCircular,
+        ...winner,
+        ...merged,
       };
       return {
         canonicalOffer,
         dedupKey: buildOfferDeduplicationKey(canonicalOffer),
-        externalTupleKeys: cluster.map((member) =>
-          externalTupleKey(member.circularId, member.externalId),
+        variantsByExternalTuple: new Map(
+          cluster.map((member) => [
+            externalTupleKey(member.circularId, member.externalId),
+            member.variantsJson,
+          ]),
         ),
       };
     });
@@ -1195,6 +1277,7 @@ export class SyncService {
     const insertedOffers: DeduplicationOfferCandidate[] = [];
     const collisionMerges: OfferClusterSummary<ExistingOfferRow>[] = [];
     const deletedDuplicateIds = new Set<string>();
+    const offerIdsWithReadVariants = new Set<string>();
 
     for (let i = 0; i < canonicalClusters.length; i += 1) {
       const cluster = canonicalClusters[i]!;
@@ -1216,6 +1299,9 @@ export class SyncService {
       }
       if (matchedById.size === 0) {
         insertedOffers.push(canonicalOffer);
+        if (hasStoredVariants(canonicalOffer.variantsJson)) {
+          offerIdsWithReadVariants.add(canonicalOffer.id);
+        }
         continue;
       }
 
@@ -1237,11 +1323,8 @@ export class SyncService {
         }
         collisionMerges.push({
           winner: winnerExisting,
-          validFrom: winnerExisting.validFrom,
-          validTo: winnerExisting.validTo,
-          listedInNonFoodCircular: sortedMatches.some((row) =>
-            Boolean(row.listedInNonFoodCircular),
-          ),
+          // Not written here: the coalesced update below has the final values.
+          merged: winnerExisting,
           redundant,
         });
       }
@@ -1260,10 +1343,23 @@ export class SyncService {
         sameExternalTuple,
         isSameKeyOverlap,
       );
+      const { merged } = coalescedUpdates.get(winnerExisting.id)!;
       if (
         sortedMatches.some((row) => row.listedInNonFoodCircular)
       ) {
-        coalescedUpdates.get(winnerExisting.id)!.listedInNonFoodCircular = true;
+        merged.listedInNonFoodCircular = true;
+      }
+      // The stored Offer's own variants, just read or stored, before a copy's.
+      merged.variantsJson = preferStoredVariants(
+        cluster.variantsByExternalTuple.get(
+          externalTupleKey(winnerExisting.circularId, winnerExisting.externalId),
+        ) ?? null,
+        merged.variantsJson,
+        canonicalOffer.variantsJson,
+        ...sortedMatches.map((row) => row.variantsJson),
+      );
+      if (hasStoredVariants(canonicalOffer.variantsJson)) {
+        offerIdsWithReadVariants.add(winnerExisting.id);
       }
     }
 
@@ -1273,11 +1369,13 @@ export class SyncService {
       });
     }
 
-    const offerStatements = this.buildOfferPersistStatements(
-      coalescedUpdates,
-      insertedOffers,
-      chainSyncTime,
-    );
+    const { statements: offerStatements, linksWithUnitPriceCount } =
+      this.buildOfferPersistStatements(
+        coalescedUpdates,
+        insertedOffers,
+        chainSyncTime,
+        toLinkUnitPriceContext(context, collected.products),
+      );
 
     const batchStatements = [
       ...collected.circularStatements,
@@ -1288,12 +1386,16 @@ export class SyncService {
       await batchInChunks(this.db.db, batchStatements);
     }
 
-    return [
-      ...new Set([
-        ...coalescedUpdates.keys(),
-        ...insertedOffers.map((offer) => offer.id),
-      ]),
-    ];
+    return {
+      offerIds: [
+        ...new Set([
+          ...coalescedUpdates.keys(),
+          ...insertedOffers.map((offer) => offer.id),
+        ]),
+      ],
+      withReadVariantsCount: offerIdsWithReadVariants.size,
+      linksWithUnitPriceCount,
+    };
   }
 
   /** Commits newly created Products and category repairs to shared context after DB batch success. */
@@ -1362,18 +1464,31 @@ export class SyncService {
     const chainSyncTime = this.clock().toISOString();
     try {
       const existingChainOffers =
-        await this.duplicateReconciler.reconcileChainOffers(chain.id);
+        await this.duplicateReconciler.reconcileChainOffers(
+          chain.id,
+          toLinkUnitPriceContext(context, context.existingProducts),
+        );
       const collected = await this.collectChainIngestionData(
-        chain.id,
+        chain,
         chainSyncTime,
         context,
         existingChainOffers,
       );
-      const persistedOfferIds = await this.persistCanonicalChainOffers(
+      const {
+        offerIds: persistedOfferIds,
+        withReadVariantsCount,
+        linksWithUnitPriceCount,
+      } = await this.persistCanonicalChainOffers(
         existingChainOffers,
         collected,
         chainSyncTime,
+        context,
       );
+      if (this.variantSource && persistedOfferIds.length > 0) {
+        this.logger.log(
+          `  Varianter, ${chain.name}: ${withReadVariantsCount} af ${persistedOfferIds.length} tilbud fik varianter, ${linksWithUnitPriceCount} produktlinks har egen enhedspris`,
+        );
+      }
 
       this.commitChainProductsToContext(
         context,
@@ -1416,6 +1531,12 @@ export class SyncService {
 
     try {
       const { allChains, context } = await this.loadChainSyncContext();
+      if (!this.variantSource) {
+        const reason = this.noVariantSourceReason
+          ? ` (${this.noVariantSourceReason})`
+          : "";
+        this.logger.log(`Varianter springes over: ingen variantkilde${reason}.`);
+      }
 
       let totalCircularsIngested = 0;
       let totalOffersIngested = 0;

@@ -4,6 +4,7 @@ import { normalizeAliasTitle } from "../alias-rules/alias-rules-service.js";
 import type { MemberPricingColumns } from "../normalization/member-pricing.js";
 import { normalizeUnitPrice } from "../normalization/unit-price.js";
 import type { ExternalCircular, ExternalQuantity } from "./circular-data-source.js";
+import { preferStoredVariants, type StoredVariantsJson } from "./offer-variants.js";
 
 export interface OfferClusterCandidate extends MemberPricingColumns {
   id: string;
@@ -34,6 +35,8 @@ export interface OfferClusterCandidate extends MemberPricingColumns {
   minBuyQuantity: number;
   packSizeDisplay: string | null;
   rawQuantityJson: string | null;
+  /** Not part of the deduplication key (ADR-0012). */
+  variantsJson: StoredVariantsJson;
   rawSnapshot: string;
   firstSyncedAt?: string | null;
 }
@@ -150,7 +153,8 @@ export function pushToBucket<K, V>(map: Map<K, V[]>, key: K, item: V): void {
   }
 }
 
-function parseRawQuantity(rawQuantityJson: string | null): ExternalQuantity | null {
+/** The Tjek quantity in an `offers.raw_quantity_json` value. */
+export function parseRawQuantity(rawQuantityJson: string | null): ExternalQuantity | null {
   if (!rawQuantityJson) {
     return null;
   }
@@ -253,12 +257,20 @@ export function compareOfferPriority(
   return compareIngestionPriority(a, b, a.id, b.id);
 }
 
-export interface OfferClusterSummary<T extends OfferClusterCandidate> {
-  winner: T;
+/** What the surviving Offer takes from every merged copy, not from one alone. */
+export interface MergedOfferFields {
+  /** The union of the copies' validity windows. */
   validFrom: string;
   validTo: string;
   /** OR of every copy: the Non-food Circular signal survives merging (#75). */
   listedInNonFoodCircular: boolean;
+  /** The survivor's variants, or another copy's when it has none (ADR-0012). */
+  variantsJson: StoredVariantsJson;
+}
+
+export interface OfferClusterSummary<T extends OfferClusterCandidate> {
+  winner: T;
+  merged: MergedOfferFields;
   redundant: T[];
 }
 
@@ -283,25 +295,27 @@ export function summarizeOfferCluster<T extends OfferClusterCandidate>(
     }
   }
 
+  const redundant = cluster.filter((candidate) => candidate.id !== winner.id);
   return {
     winner,
-    validFrom: minValidFrom,
-    validTo: maxValidTo,
-    listedInNonFoodCircular,
-    redundant: cluster.filter((candidate) => candidate.id !== winner.id),
+    merged: {
+      validFrom: minValidFrom,
+      validTo: maxValidTo,
+      listedInNonFoodCircular,
+      variantsJson: preferStoredVariants(
+        winner.variantsJson,
+        ...redundant.map((offer) => offer.variantsJson),
+      ),
+    },
+    redundant,
   };
 }
 
 function mergeOverlapCluster<T extends OfferClusterCandidate>(
   cluster: readonly T[],
 ): T {
-  const summary = summarizeOfferCluster(cluster);
-  return {
-    ...summary.winner,
-    validFrom: summary.validFrom,
-    validTo: summary.validTo,
-    listedInNonFoodCircular: summary.listedInNonFoodCircular,
-  };
+  const { winner, merged } = summarizeOfferCluster(cluster);
+  return { ...winner, ...merged };
 }
 
 /**

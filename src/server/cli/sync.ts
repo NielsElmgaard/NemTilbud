@@ -6,7 +6,11 @@ import type {
   CircularDataSource,
   Clock,
 } from "../ingestion/circular-data-source.js";
-import { createConfiguredSyncService } from "../ingestion/sync-service.js";
+import { variantSourceOptionsFromEnv } from "../ingestion/etilbudsavis-variant-source.js";
+import {
+  createConfiguredSyncService,
+  SILENT_SYNC_LOGGER,
+} from "../ingestion/sync-service.js";
 import { TjekDataSource } from "../ingestion/tjek-data-source.js";
 
 export interface RunCliSyncOptions {
@@ -32,6 +36,8 @@ export async function runCliSync(
   const syncService = createConfiguredSyncService({
     db,
     dataSource,
+    ...variantSourceOptionsFromEnv(),
+    logger: options.silent ? SILENT_SYNC_LOGGER : undefined,
     clock,
   });
 

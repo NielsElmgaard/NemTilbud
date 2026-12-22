@@ -1,20 +1,29 @@
-import { and, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, ne, notInArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
+import type { UnitPriceValues } from "../../shared/product-unit-price.js";
+import { coveringUnitPrice } from "../normalization/link-pack-size.js";
 import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE, type DrizzleDb } from "./database.js";
 import { offerProducts, offers } from "./schema.js";
 
 /**
- * Links per multi-row insert: each row binds two parameters, so this many
- * rows bind as many parameters as an `IN` clause of
+ * Links per multi-row insert: each row binds one parameter per column, so
+ * this many rows bind at most as many parameters as an `IN` clause of
  * {@link D1_IN_CLAUSE_CHUNK_SIZE} items, below D1's limit.
  */
-const LINK_ROWS_PER_INSERT = D1_IN_CLAUSE_CHUNK_SIZE / 2;
+const LINK_ROWS_PER_INSERT = Math.floor(
+  D1_IN_CLAUSE_CHUNK_SIZE / Object.keys(getTableColumns(offerProducts)).length,
+);
 
 /** The Products an Offer links to (ADR-0010). */
 export interface OfferProductSet {
   offerId: string;
   productIds: readonly string[];
+  /**
+   * The Unit Price of each Product that has its own in the Offer (ADR-0012).
+   * A Product left out is stored without one.
+   */
+  unitPrices?: ReadonlyMap<string, UnitPriceValues>;
 }
 
 /**
@@ -26,8 +35,17 @@ export function replaceOfferProductLinks(
   db: DrizzleDb,
   productSets: readonly OfferProductSet[],
 ): BatchItem<"sqlite">[] {
-  const rows = productSets.flatMap(({ offerId, productIds }) =>
-    [...new Set(productIds)].map((productId) => ({ offerId, productId })),
+  const rows = productSets.flatMap(({ offerId, productIds, unitPrices }) =>
+    [...new Set(productIds)].map((productId) => {
+      const own = unitPrices?.get(productId);
+      return {
+        offerId,
+        productId,
+        unitPriceMin: own?.unitPriceMin ?? null,
+        unitPriceMax: own?.unitPriceMax ?? null,
+        packSizeDisplay: own?.packSizeDisplay ?? null,
+      };
+    }),
   );
   return [
     ...chunkArray([...new Set(productSets.map((set) => set.offerId))]).map(
@@ -65,32 +83,80 @@ export function offersLinkedOnlyTo(db: DrizzleDb, productId: string) {
     );
 }
 
+const linkedToTarget = alias(offerProducts, "linked_to_target");
+
 /**
- * A statement that links every Offer linked to `fromProductId` to
+ * Statements that link every Offer linked to `fromProductId` to
  * `toProductId` as well, keeping the Offer's other links (ADR-0010). The
- * link to `fromProductId` goes when that Product is deleted.
+ * link to `fromProductId` goes when that Product is deleted. A new link takes
+ * over the Unit Price of the one it replaces; where the Offer was linked to
+ * both, the link gets the range covering both, or none if either had none.
  */
-export function linkOffersOfProductTo(
+export async function linkOffersOfProductTo(
   db: DrizzleDb,
   fromProductId: string,
   toProductId: string,
-): BatchItem<"sqlite"> {
-  return db
+): Promise<BatchItem<"sqlite">[]> {
+  const linkedToBoth = await db
+    .select({ from: offerProducts, to: linkedToTarget })
+    .from(offerProducts)
+    .innerJoin(
+      linkedToTarget,
+      and(
+        eq(linkedToTarget.offerId, offerProducts.offerId),
+        eq(linkedToTarget.productId, toProductId),
+      ),
+    )
+    .where(eq(offerProducts.productId, fromProductId))
+    .all();
+  const coveringLinks = linkedToBoth
+    // A target without its own stays without.
+    .filter(({ to }) => to.unitPriceMin !== null)
+    .map(({ from, to }) => ({
+      offerId: to.offerId,
+      productId: toProductId,
+      ...coveringUnitPrice(from, to),
+    }));
+
+  const linkStatement = db
     .insert(offerProducts)
     .select(
       db
         .select({
           offerId: offerProducts.offerId,
           productId: sql<string>`${toProductId}`.as("product_id"),
+          unitPriceMin: offerProducts.unitPriceMin,
+          unitPriceMax: offerProducts.unitPriceMax,
+          packSizeDisplay: offerProducts.packSizeDisplay,
         })
         .from(offerProducts)
         .where(eq(offerProducts.productId, fromProductId)),
     )
     .onConflictDoNothing();
+  return [
+    linkStatement,
+    ...chunkArray(coveringLinks, LINK_ROWS_PER_INSERT).map((chunk) =>
+      db
+        .insert(offerProducts)
+        .values(chunk)
+        .onConflictDoUpdate({
+          target: [offerProducts.offerId, offerProducts.productId],
+          set: {
+            unitPriceMin: sql`excluded.unit_price_min`,
+            unitPriceMax: sql`excluded.unit_price_max`,
+            packSizeDisplay: sql`excluded.pack_size_display`,
+          },
+        }),
+    ),
+  ];
 }
 
-/** A Product linked to an Offer, as readers need it. */
-export interface LinkedProduct {
+/**
+ * A Product linked to an Offer, as readers need it. Its Unit Price and pack
+ * size are the link's own, null when it has none: `productUnitPrice` gives
+ * those that apply.
+ */
+export interface LinkedProduct extends UnitPriceValues {
   id: string;
   name: string;
   brand: string | null;
@@ -119,7 +185,7 @@ export function parseLinkedProductIds(value: string | null): string[] {
 
 /**
  * Like {@link linkedProductIdsColumn}, holding each linked Product's id,
- * name, Brand, Category and Item Type. Parse it with {@link parseLinkedProducts}.
+ * name, Brand, Category, Item Type and own Unit Price. Parse it with {@link parseLinkedProducts}.
  */
 export const linkedProductsColumn = sql<string>`(
   SELECT json_group_array(json_object(
@@ -128,7 +194,10 @@ export const linkedProductsColumn = sql<string>`(
     'brand', linked_product.brand,
     'categoryId', linked_product.category_id,
     'itemTypeId', linked_product.item_type_id,
-    'itemTypeName', linked_item_type.name
+    'itemTypeName', linked_item_type.name,
+    'unitPriceMin', linked.unit_price_min,
+    'unitPriceMax', linked.unit_price_max,
+    'packSizeDisplay', linked.pack_size_display
   ))
   FROM offer_products AS linked
   INNER JOIN products AS linked_product ON linked_product.id = linked.product_id
