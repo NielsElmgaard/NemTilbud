@@ -44,8 +44,8 @@ export interface OfferAliasKeys {
 
 /**
  * The keys of an Offer or alternative as it is classified, its inherited
- * Category included. A Product merge stores the keys that sync and backfill
- * later look up, so all of them compute the keys here.
+ * Category included. The classifier looks these keys up, and a Product merge
+ * stores them for the alternatives linked to the merged-away Product.
  */
 export function offerAliasKeys(input: OfferClassificationInput): OfferAliasKeys {
   return {

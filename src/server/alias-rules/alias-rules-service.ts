@@ -36,7 +36,10 @@ import {
   watches,
 } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
-import { classifyAlternatives } from "../matching/alternative-offers.js";
+import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../matching/alternative-offers.js";
 import {
   classifyOfferCategory,
   computeOfferNormalizedKey,
@@ -256,30 +259,29 @@ export class AliasRulesService {
       ).map((c) => c.id),
     );
     const extraKeysSet = new Set<string>();
-    for (const offer of sourceOffers) {
-      const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
-      if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
-        extraKeysSet.add(normalizedTitle);
+    const addExtraKey = (key: string) => {
+      if (key && key !== sourceProduct.normalizedKey) {
+        extraKeysSet.add(key);
       }
-      const computedKey = computeOfferNormalizedKey(
-        offer.title,
-        offer.description,
-        classifyOfferCategory(
+    };
+    for (const offer of sourceOffers) {
+      addExtraKey(offerAliasTitleKey(offer.title, offer.description));
+      addExtraKey(
+        computeOfferNormalizedKey(
           offer.title,
           offer.description,
-          offer.isNonFood,
-          validCategoryIds,
-        ),
-      ).normalizedKey;
-      if (computedKey && computedKey !== sourceProduct.normalizedKey) {
-        extraKeysSet.add(computedKey);
-      }
+          classifyOfferCategory(
+            offer.title,
+            offer.description,
+            offer.isNonFood,
+            validCategoryIds,
+          ),
+        ).normalizedKey,
+      );
     }
 
     for (const key of await this.alternativeKeysOf(sourceProduct.id)) {
-      if (key !== sourceProduct.normalizedKey) {
-        extraKeysSet.add(key);
-      }
+      addExtraKey(key);
     }
 
     const sourceOfferIds = sourceOffers.map((o) => o.id);
@@ -395,6 +397,12 @@ export class AliasRulesService {
       .innerJoin(circulars, eq(circulars.id, offers.circularId))
       .where(eq(offerProducts.productId, productId))
       .all();
+    const alternativeOffers = linkedOffers.filter(
+      (offer) => alternativeTitles(offer.title, offer.description).length > 1,
+    );
+    if (alternativeOffers.length === 0) {
+      return [];
+    }
     const rules = await this.getPersistedRules();
     const existingProducts = await this.db.db
       .select({
@@ -415,7 +423,7 @@ export class AliasRulesService {
       baseClassifier: this.baseClassifier,
     });
 
-    return linkedOffers.flatMap((offer) => {
+    return alternativeOffers.flatMap((offer) => {
       const titles = offerProductTitles(
         rules,
         offer.title,
