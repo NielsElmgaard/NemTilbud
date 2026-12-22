@@ -3,9 +3,12 @@ dist/
 data/
 *.db
 *.sqlite*
-.env
 .env.local
+.env
+.env.*
+!.env.example
 coverage/
+
 
 # Claude Code agent worktrees
 .claude/worktrees/
