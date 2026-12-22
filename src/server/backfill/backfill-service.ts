@@ -6,6 +6,7 @@ import {
   AliasRuleOfferClassifier,
   findItemTypeAliasRule,
   hasCategoryReassignmentRule,
+  isMovedByAliasRule,
   offerProductTitles,
   resolveProductItemType,
 } from "../alias-rules/alias-rule-offer-classifier.js";
@@ -962,26 +963,75 @@ export class BackfillService {
     const {
       allCategories,
       allOfferRows,
+      existingProductRows,
       persistedAliasRules,
       existingProductsById,
     } = inputs;
     const validCategoryIdSet = new Set(allCategories.map((c) => c.id));
 
+    // Alias Rules, then deterministic matching against `freshProducts` alone,
+    // to which a tracking classifier adds the Products it creates.
+    const freshOnlyClassifier = (
+      freshProducts: ExistingProductCandidate[],
+      track: boolean,
+    ) =>
+      new AliasRuleOfferClassifier({
+        loadRules: () => persistedAliasRules,
+        baseClassifier: {
+          classify: (input) => {
+            const res = this.baseClassifier.classify({
+              ...input,
+              existingProducts: freshProducts,
+            });
+            if (track) {
+              trackFreshClassification(freshProducts, res, input.isNonFood);
+            }
+            return res;
+          },
+        },
+      });
+
     // Pass 1: Run deterministic base classifier fresh (isolated from stale DB products)
     // so we know each offer's uncorrupted deterministic normalizedKey/category/brand
-    // and can supply up-to-date metadata for AliasRule target products.
+    // and can supply up-to-date metadata for AliasRule target products. Only a
+    // Product's own Offers describe it: an Alternative Offer's whole title gives
+    // no Product's key, and an Offer an Alias Rule moved gives the key of the
+    // Product it came from. As in pass 2, only the alternatives of an
+    // Alternative Offer become fresh Products, which later Offers can match.
     const pass1Products: ExistingProductCandidate[] = [];
+    const pass1AlternativeClassifier = freshOnlyClassifier(pass1Products, true);
     const pass1ByOldProductId = new Map<string, OfferClassificationResult[]>();
 
     for (const offer of allOfferRows) {
       const listedInNonFoodCircular = listedOfferIds.has(offer.id);
-      const result = this.baseClassifier.classify({
+      const classificationInput = {
         title: offer.title,
         description: offer.description,
         isNonFood: listedInNonFoodCircular,
         chainId: offer.chainId,
-        existingProducts: pass1Products,
+        existingProducts: existingProductRows,
         categories: allCategories,
+      };
+      const titles = offerProductTitles(
+        persistedAliasRules,
+        offer.title,
+        offer.description,
+        existingProductRows,
+      );
+      if (titles.length > 1) {
+        classifyAlternatives(
+          pass1AlternativeClassifier,
+          classificationInput,
+          titles,
+        );
+        continue;
+      }
+      if (isMovedByAliasRule(persistedAliasRules, classificationInput)) {
+        continue;
+      }
+      const result = this.baseClassifier.classify({
+        ...classificationInput,
+        existingProducts: pass1Products,
       });
 
       const { categoryId: resolvedCategoryId } = resolveOfferNonFood({
@@ -1019,25 +1069,9 @@ export class BackfillService {
     // An Alternative Offer's whole title is classified without becoming a
     // fresh Product, as on sync: only its alternatives become Products.
     const pass2FreshProducts: ExistingProductCandidate[] = [];
-    const freshOnlyClassifier = (track: boolean) =>
-      new AliasRuleOfferClassifier({
-        loadRules: () => persistedAliasRules,
-        baseClassifier: {
-          classify: (input) => {
-            const res = this.baseClassifier.classify({
-              ...input,
-              existingProducts: pass2FreshProducts,
-            });
-            if (track) {
-              trackFreshClassification(pass2FreshProducts, res, input.isNonFood);
-            }
-            return res;
-          },
-        },
-      });
     // Every classification but an Alternative Offer's whole title tracks.
-    const effectiveClassifier = freshOnlyClassifier(true);
-    const untrackedClassifier = freshOnlyClassifier(false);
+    const effectiveClassifier = freshOnlyClassifier(pass2FreshProducts, true);
+    const untrackedClassifier = freshOnlyClassifier(pass2FreshProducts, false);
 
     const titleRuleKeys = new Set(
       persistedAliasRules

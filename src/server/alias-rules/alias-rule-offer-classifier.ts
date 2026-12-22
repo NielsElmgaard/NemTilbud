@@ -138,6 +138,12 @@ export function hasCategoryReassignmentRule(
   );
 }
 
+/** An Alias Rule that applies to an Offer, and the existing Product it targets. */
+interface AliasRuleTarget {
+  rule: PersistedAliasRuleRecord;
+  target: ExistingProductCandidate;
+}
+
 /**
  * The Product a title-scoped Alias Rule assigns the Offer's whole title to,
  * if that Product exists. Such a rule wins over splitting an Alternative
@@ -147,7 +153,7 @@ function titleReassignmentTarget(
   rules: readonly PersistedAliasRuleRecord[],
   normalizedTitle: string,
   existingProducts: readonly ExistingProductCandidate[],
-): { rule: PersistedAliasRuleRecord; target: ExistingProductCandidate } | null {
+): AliasRuleTarget | null {
   const rule = rules.find(
     (r) =>
       r.ruleType === "offer_product_reassignment" &&
@@ -159,6 +165,72 @@ function titleReassignmentTarget(
     ? findExistingProduct(existingProducts, rule.targetProductId)
     : undefined;
   return rule && target ? { rule, target } : null;
+}
+
+/**
+ * The existing Product a `product_merge` Alias Rule moves an Offer with one of
+ * these keys to. A rule's own and extra match keys hold the keys and titles of
+ * the merged-away Product's Offers.
+ */
+function productMergeTarget(
+  rules: readonly PersistedAliasRuleRecord[],
+  offerKeys: readonly string[],
+  existingProducts: readonly ExistingProductCandidate[],
+): AliasRuleTarget | null {
+  const rule = rules.find(
+    (r) =>
+      r.ruleType === "product_merge" &&
+      r.targetProductId !== null &&
+      offerKeys.some(
+        (key) => r.matchKey === key || r.extraMatchKeys.includes(key),
+      ),
+  );
+  const target = rule
+    ? findExistingProduct(existingProducts, rule.targetProductId)
+    : undefined;
+  return rule && target ? { rule, target } : null;
+}
+
+/**
+ * The Product an Alias Rule moves the Offer to, before any deterministic
+ * matching: a title-scoped reassignment, else a Product merge.
+ */
+function aliasRuleTarget(
+  rules: readonly PersistedAliasRuleRecord[],
+  normalizedTitle: string,
+  computedKey: string,
+  existingProducts: readonly ExistingProductCandidate[],
+): AliasRuleTarget | null {
+  return (
+    titleReassignmentTarget(rules, normalizedTitle, existingProducts) ??
+    productMergeTarget(rules, [computedKey, normalizedTitle], existingProducts)
+  );
+}
+
+/**
+ * Whether an Alias Rule, rather than the Offer's own text, decides the
+ * Product of an Offer that is not split into alternatives.
+ */
+export function isMovedByAliasRule(
+  rules: readonly PersistedAliasRuleRecord[],
+  input: OfferClassificationInput,
+): boolean {
+  if (rules.length === 0) {
+    return false;
+  }
+  const { normalizedKey } = computeOfferNormalizedKey(
+    input.title,
+    input.description,
+    classifyInputCategory(input),
+  );
+  return (
+    aliasRuleTarget(
+      rules,
+      offerAliasTitleKey(input.title, input.description),
+      normalizedKey,
+      input.existingProducts,
+    ) !== null
+  );
 }
 
 /** A title-scoped Alias Rule assigns the Offer's whole title to one Product. */
@@ -226,7 +298,6 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     input: OfferClassificationInput,
     rules: readonly PersistedAliasRuleRecord[],
   ): OfferClassificationResult {
-
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
     const normalizedTitle = offerAliasTitleKey(input.title, input.description);
     const { normalizedKey: computedKey } = computeOfferNormalizedKey(
@@ -235,68 +306,39 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
       classifyInputCategory(input),
     );
 
-    // 1. Exact raw-title reassignment to a canonical Product (highest specificity)
-    const titleReassignment = titleReassignmentTarget(
-      rules,
-      normalizedTitle,
-      input.existingProducts,
-    );
-    if (titleReassignment) {
-      const { rule: titleProductRule, target } = titleReassignment;
-      const categoryId = resolveCategoryAliasRule(
+    const classifyToTarget = ({
+      rule,
+      target,
+    }: AliasRuleTarget): OfferClassificationResult => ({
+      productId: target.id,
+      productName: target.name,
+      normalizedKey: target.normalizedKey,
+      brand: target.brand,
+      categoryId: resolveCategoryAliasRule(
         rules,
         normalizedTitle,
         target.normalizedKey,
-        titleProductRule.targetCategoryId,
+        rule.targetCategoryId,
         target.categoryId,
         validCategoryIds,
-      );
-      return {
-        productId: target.id,
-        productName: target.name,
-        normalizedKey: target.normalizedKey,
-        brand: target.brand,
-        categoryId,
-        matchedExistingProduct: true,
-      };
-    }
+      ),
+      matchedExistingProduct: true,
+    });
 
-    // 2. Persisted Product merge rule (by normalized product key or captured source offer keys/titles)
-    const mergeRule = rules.find(
-      (r) =>
-        r.ruleType === "product_merge" &&
-        r.targetProductId !== null &&
-        (r.matchKey === computedKey ||
-          r.matchKey === normalizedTitle ||
-          r.extraMatchKeys.includes(computedKey) ||
-          r.extraMatchKeys.includes(normalizedTitle)),
+    // 1. Exact raw-title reassignment to a canonical Product (highest
+    // specificity), else a persisted Product merge rule (by normalized product
+    // key or captured source offer keys/titles)
+    const moved = aliasRuleTarget(
+      rules,
+      normalizedTitle,
+      computedKey,
+      input.existingProducts,
     );
-    if (mergeRule) {
-      const target = findExistingProduct(
-        input.existingProducts,
-        mergeRule.targetProductId,
-      );
-      if (target) {
-        const categoryId = resolveCategoryAliasRule(
-          rules,
-          normalizedTitle,
-          target.normalizedKey,
-          mergeRule.targetCategoryId,
-          target.categoryId,
-          validCategoryIds,
-        );
-        return {
-          productId: target.id,
-          productName: target.name,
-          normalizedKey: target.normalizedKey,
-          brand: target.brand,
-          categoryId,
-          matchedExistingProduct: true,
-        };
-      }
+    if (moved) {
+      return classifyToTarget(moved);
     }
 
-    // 3. Title-scoped or product-key-scoped Category reassignment rule
+    // 2. Title-scoped or product-key-scoped Category reassignment rule
     const titleCategoryRule = rules.find(
       (r) =>
         r.ruleType === "category_reassignment" &&
@@ -343,38 +385,16 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
       };
     }
 
-    // 4. Fall back to deterministic / custom base classifier, then verify base normalizedKey against rules
+    // 3. Fall back to deterministic / custom base classifier, then verify base normalizedKey against rules
     const baseResult = this.baseClassifier.classify(input);
 
-    const postMergeRule = rules.find(
-      (r) =>
-        r.ruleType === "product_merge" &&
-        r.targetProductId !== null &&
-        (r.matchKey === baseResult.normalizedKey ||
-          r.extraMatchKeys.includes(baseResult.normalizedKey)),
+    const mergedAfterMatching = productMergeTarget(
+      rules,
+      [baseResult.normalizedKey],
+      input.existingProducts,
     );
-    if (postMergeRule) {
-      const target = findExistingProduct(
-        input.existingProducts,
-        postMergeRule.targetProductId,
-      );
-      if (target) {
-        return {
-          productId: target.id,
-          productName: target.name,
-          normalizedKey: target.normalizedKey,
-          brand: target.brand,
-          categoryId: resolveCategoryAliasRule(
-            rules,
-            normalizedTitle,
-            target.normalizedKey,
-            postMergeRule.targetCategoryId,
-            target.categoryId,
-            validCategoryIds,
-          ),
-          matchedExistingProduct: true,
-        };
-      }
+    if (mergedAfterMatching) {
+      return classifyToTarget(mergedAfterMatching);
     }
 
     const postCategoryId = resolveCategoryAliasRule(
