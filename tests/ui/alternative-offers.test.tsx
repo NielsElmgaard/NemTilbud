@@ -62,7 +62,8 @@ function renderAppAgainstServer(offersToSeed: SeedOffer[]) {
     if (url === "/api/sync" && init?.method === "POST") {
       return new Response("{}", { status: 200 });
     }
-    return server.request(url, init);
+    // jsdom replaces AbortSignal, and Node's own Request rejects jsdom's signals.
+    return server.request(url, { ...init, signal: undefined });
   };
   render(<App fetchImpl={fetchImpl} />);
   return { server };

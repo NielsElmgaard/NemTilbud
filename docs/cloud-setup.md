@@ -6,7 +6,7 @@ Denne guide beskriver de få manuelle engangstrin, der skal til for at deploye N
 
 - En gratis Cloudflare-konto (kræver ikke kreditkort).
 - Adgang til GitHub-repository'et (`Settings -> Secrets and variables -> Actions`).
-- Node.js 22 lokalt til engangskommandoer med Wrangler.
+- Node.js 26 lokalt til engangskommandoer med Wrangler. Versionen står i `.nvmrc`; kør `nvm use` i projektmappen.
 
 ## 1. Opret D1-databasen i Cloudflare
 
