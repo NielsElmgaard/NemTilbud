@@ -2789,14 +2789,15 @@ export function computeOfferNormalizedKey(
 ): ComputedOfferKey {
   const keyText = offerIdentityText(title, description);
   const cleanedTitle = stripVintages(cleanTitleText(keyText), categoryId);
-  const { brand, remainder } = extractBrand(cleanedTitle);
+  const { brand, remainder: fullRemainder } = extractBrand(cleanedTitle);
   const expandedRemainder = stripRedundantOriginClauses(
-    expandEllipticalCompounds(remainder),
+    expandEllipticalCompounds(fullRemainder),
   );
-  const itemTokens = tokenizeNormalized(expandedRemainder);
-  if (brand && isOnlyGenericWord(brand, itemTokens)) {
-    return { cleanedTitle, brand, remainder: "", normalizedKey: slugifyDanish(brand) };
-  }
+  const allItemTokens = tokenizeNormalized(expandedRemainder);
+  const onlyGenericWord =
+    brand !== null && isOnlyGenericWord(brand, allItemTokens);
+  const remainder = onlyGenericWord ? "" : fullRemainder;
+  const itemTokens = onlyGenericWord ? [] : allItemTokens;
   const sluggedItemTokens = itemTokens.map(slugifyDanish).filter(Boolean);
   if (hasAlternativeConjunction(remainder, keyText)) {
     sluggedItemTokens.sort();
