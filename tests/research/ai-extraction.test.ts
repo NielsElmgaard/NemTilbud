@@ -6,7 +6,7 @@ import {
 import {
   answerKey,
   type AnswerKeyEntry,
-  parseFields,
+  parseBatch,
   PROMPT_EXAMPLES,
 } from "../../scripts/research/ai-extraction/extraction.js";
 import {
@@ -37,9 +37,20 @@ describe("AI extraction prototype (#90)", () => {
     }
   });
 
-  it("rejects an answer without the asked fields", () => {
-    expect(() => parseFields('{"itemText":"smør"}')).toThrow("brand");
-    expect(() => parseFields("not json")).toThrow();
+  it("gives an error for each item without one valid answer", () => {
+    const fields = { brand: null, itemText: "smør", variant: null };
+    const answers = parseBatch(
+      JSON.stringify([
+        { id: 4, ...fields },
+        { id: 1, ...fields },
+        { id: 2, itemText: "ost" },
+        { id: 4, ...fields },
+      ]),
+      4,
+    );
+    expect(answers[0]).toEqual(fields);
+    for (const answer of answers.slice(1)) expect(answer).toBeInstanceOf(Error);
+    expect(() => parseBatch("not json", 1)).toThrow();
   });
 
   it("scores a missing answer as wrong, not as no Brand", () => {

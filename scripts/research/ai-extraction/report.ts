@@ -186,10 +186,10 @@ const used = attempts.reduce(
   }),
   { input: 0, output: 0 },
 );
-out(`Used ${used.input} input and ${used.output} output tokens: $${cost(used).toFixed(2)}.`);
+out(`Used ${used.input} input and ${used.output} output tokens. Free on the free tier; $${cost(used).toFixed(2)} at paid prices.`);
 if (attempts.length > 0) {
   const daily = (cost(used) / attempts.length) * NEW_TITLES_A_DAY;
-  out(`At ${NEW_TITLES_A_DAY} new titles a day: $${daily.toFixed(3)} a day, $${(daily * 30).toFixed(2)} a month.`);
+  out(`At ${NEW_TITLES_A_DAY} new titles a day: $${daily.toFixed(3)} a day, $${(daily * 30).toFixed(2)} a month at paid prices.`);
 }
 out();
 

@@ -10,7 +10,7 @@ They compare three variants:
 
 ## Setup
 
-1. In [AI Studio](https://aistudio.google.com), claim the monthly credits of the Google AI Pro plan, make an API key on that billing account, and set a monthly spend cap.
+1. In [AI Studio](https://aistudio.google.com), make an API key in a project without a billing account. The model is free there, within the limits AI Studio shows. Google may use what is sent to improve its products, so send only Circular text.
 2. Put the key in `.env` as `GEMINI_API_KEY=...`. Never commit it.
 
 ## Run
@@ -31,7 +31,7 @@ npx tsx --env-file=.env scripts/research/ai-extraction/extract.ts --run 2
 npx tsx scripts/research/ai-extraction/report.ts > data/ai-extraction/report.md
 ```
 
-An interrupted or partly failed run continues where it stopped when the same command runs again. A changed prompt starts a new cache.
+Each request holds 20 titles, in another order per run. An interrupted or partly failed run continues where it stopped when the same command runs again. A changed prompt starts a new cache.
 
 ## Brand answer key
 

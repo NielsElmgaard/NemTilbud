@@ -12,6 +12,8 @@ import answerKeyJson from "./brand-answer-key.json" with { type: "json" };
 export const MODEL = "gemini-3.5-flash-lite";
 /** USD per million tokens, standard tier, read from Google's pricing page on 2026-12-22. */
 export const PRICE = { input: 0.3, output: 2.5 };
+/** Offers in one request: the free tier limits requests, not titles. */
+export const BATCH_SIZE = 20;
 export const DATA_DIR = "data/ai-extraction";
 
 /** One alternative's text (ADR-0010) with the context of its Offer. */
@@ -85,7 +87,7 @@ export const PROMPT_EXAMPLES: readonly {
   },
 ];
 
-export const SYSTEM_INSTRUCTION = `You read one item from a Danish grocery circular and return its fields as JSON.
+export const SYSTEM_INSTRUCTION = `You read a JSON list of separate items from Danish grocery circulars. Return the fields of every item, with the id it had. Judge each item on its own: never use one item to understand another.
 
 - brand: the manufacturer, producer or label that the text itself names, chain private labels included. Write it as the text spells it, in normal capitalisation. For wine it is the producer or the wine's own name. A grape, a region, an appellation, a country, a quality term or the kind of item is never a brand. Return null when the text names no brand. Never infer a brand from the chain or from your knowledge of the item.
 - itemText: what the item is, in lower case, without the brand, pack size, price, campaign words and wine vintage. Correct an obvious spelling mistake. Keep words that make it a different item, such as "økologisk", "alkoholfri", "røget" or the cut of meat. When the text names only a brand, name the items the description lists.
@@ -97,13 +99,17 @@ Examples:
 ${PROMPT_EXAMPLES.map(({ text, fields }) => `${text}\n${JSON.stringify(fields)}`).join("\n\n")}`;
 
 export const RESPONSE_SCHEMA = {
-  type: "object",
-  properties: {
-    brand: { type: ["string", "null"] },
-    itemText: { type: "string" },
-    variant: { type: ["string", "null"] },
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "integer" },
+      brand: { type: ["string", "null"] },
+      itemText: { type: "string" },
+      variant: { type: ["string", "null"] },
+    },
+    required: ["id", "brand", "itemText", "variant"],
   },
-  required: ["brand", "itemText", "variant"],
 };
 
 export const GENERATION_CONFIG = { thinking_level: "minimal" };
@@ -113,9 +119,10 @@ export const PROMPT_VERSION = hash([
   SYSTEM_INSTRUCTION,
   RESPONSE_SCHEMA,
   GENERATION_CONFIG,
+  BATCH_SIZE,
 ]);
 
-function hash(value: unknown): string {
+export function hash(value: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(value))
     .digest("hex")
@@ -126,11 +133,32 @@ export function inputKey({ text, description, chain }: ExtractionInput): string 
   return hash([text, description, chain]);
 }
 
-/** The model's answer as fields, or an error: never a silent "no Brand". */
-export function parseFields(json: string): ExtractedFields {
-  const value = JSON.parse(json) as Record<string, unknown> | null;
+/**
+ * The fields per item of a batch of `size`, by position. An item that is
+ * missing, invalid or answered twice gives an error, never "no Brand".
+ */
+export function parseBatch(
+  json: string,
+  size: number,
+): (ExtractedFields | Error)[] {
+  const answers = JSON.parse(json) as unknown;
+  if (!Array.isArray(answers)) throw new Error("the answer is not a list");
+  return Array.from({ length: size }, (_, index) => {
+    const own = answers.filter(
+      (answer) => (answer as { id?: unknown } | null)?.id === index + 1,
+    );
+    if (own.length !== 1) return new Error(`${own.length} answers for the item`);
+    try {
+      return parseFields(own[0]);
+    } catch (error) {
+      return error as Error;
+    }
+  });
+}
+
+function parseFields(value: Record<string, unknown>): ExtractedFields {
   const optional = (name: string): string | null => {
-    const field = value?.[name];
+    const field = value[name];
     if (field === null) return null;
     if (typeof field !== "string") throw new Error(`${name} is missing`);
     return field.trim() || null;
