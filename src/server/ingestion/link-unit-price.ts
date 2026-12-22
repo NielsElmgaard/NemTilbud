@@ -1,6 +1,6 @@
 import type { UnitPriceValues } from "../../shared/product-unit-price.js";
 import { offerProductTitles } from "../alias-rules/alias-rule-offer-classifier.js";
-import type { PersistedAliasRuleRecord } from "../alias-rules/alias-rules-service.js";
+import type { PersistedAliasRuleRecord } from "../alias-rules/alias-rule-keys.js";
 import { classifyAlternatives } from "../matching/alternative-offers.js";
 import {
   type CategoryReference,

@@ -17,7 +17,8 @@ import { createStrictFakeD1 } from "../helpers/strict-fake-d1.js";
  * A backfill keeps what an Alias Rule decided: the target of a merge or a
  * reassignment gets its key, Brand and Category from its own Offers only,
  * never from an Alternative Offer's whole title or from an Offer the rule
- * moved to it (#153, #154).
+ * moved to it (#153, #154). A sync and a backfill both keep the alternatives
+ * that were linked to a merged-away Product because they resembled it (#156).
  */
 
 const NOW = new Date("2026-11-30T10:00:00.000Z");
@@ -32,6 +33,10 @@ const SOEDMAELK = "Arla sødmælk 3.5%";
 const AEBLEJUICE = "Rynkeby æblejuice";
 const THREE = `${PISKEFLOEDE}, ${SOEDMAELK} eller ${AEBLEJUICE}`;
 const TWO = `${PISKEFLOEDE} eller ${SOEDMAELK}`;
+
+/** Its Product is the one {@link SOEDMAELK} resembles when synced after it. */
+const MILD_SOEDMAELK = "Arla frisk sødmælk mild 3.5%";
+const MILD_SOEDMAELK_ID = "prod:arla-soedmaelk-mild-3-5";
 
 const PRODUCT_IDS: Record<string, string> = {
   [PISKEFLOEDE]: "prod:karolines-koekken-piskefloede-36",
@@ -199,10 +204,9 @@ describe.each(DATABASES)("Backfill after an Alias Rule moved Offers, on %s", (ki
   });
 
   it("keeps a merge into a Product whose own Offer only resembles the alternative", async () => {
-    const similar = "Arla frisk sødmælk mild 3.5%";
     const { post, read, expectBackfillsToChangeNothing } = await syncOffers([
       TWO,
-      similar,
+      MILD_SOEDMAELK,
     ]);
     await post("/api/alias-rules/merge-products", {
       sourceProductId: PRODUCT_IDS[PISKEFLOEDE],
@@ -210,7 +214,7 @@ describe.each(DATABASES)("Backfill after an Alias Rule moved Offers, on %s", (ki
     });
     expect((await read()).productIdsByTitle).toEqual({
       [TWO]: [PRODUCT_IDS[SOEDMAELK]],
-      [similar]: [PRODUCT_IDS[SOEDMAELK]],
+      [MILD_SOEDMAELK]: [PRODUCT_IDS[SOEDMAELK]],
     });
 
     await expectBackfillsToChangeNothing();
@@ -236,5 +240,132 @@ describe.each(DATABASES)("Backfill after an Alias Rule moved Offers, on %s", (ki
 
     expect(await read()).toEqual(merged);
     await expectBackfillsToChangeNothing();
+  });
+
+  const WEINBACH_ID = "prod:peter-weinbach-riesling";
+  const MONTE_CRUDO_ID = "prod:monte-crudo";
+  const SEVERAL = `${SOEDMAELK} eller ${MILD_SOEDMAELK}`;
+  const MONTECRUDO = "Peter Weinbach Riesling eller Montecrudo 2025";
+  const resembling = [
+    {
+      name: "an alternative beside another Product",
+      offers: [MILD_SOEDMAELK, TWO],
+      watched: TWO,
+      linked: [MILD_SOEDMAELK_ID, PRODUCT_IDS[PISKEFLOEDE]!],
+      merges: [[MILD_SOEDMAELK_ID, PRODUCT_IDS[PISKEFLOEDE]!]],
+      merged: [PRODUCT_IDS[PISKEFLOEDE]!],
+    },
+    {
+      name: "one of three alternatives",
+      offers: [MILD_SOEDMAELK, THREE],
+      watched: THREE,
+      linked: [
+        MILD_SOEDMAELK_ID,
+        PRODUCT_IDS[PISKEFLOEDE]!,
+        PRODUCT_IDS[AEBLEJUICE]!,
+      ],
+      merges: [[MILD_SOEDMAELK_ID, PRODUCT_IDS[PISKEFLOEDE]!]],
+      merged: [PRODUCT_IDS[PISKEFLOEDE]!, PRODUCT_IDS[AEBLEJUICE]!],
+    },
+    {
+      name: "several alternatives of one Offer",
+      offers: [MILD_SOEDMAELK, PISKEFLOEDE, SEVERAL],
+      watched: SEVERAL,
+      linked: [MILD_SOEDMAELK_ID],
+      merges: [[MILD_SOEDMAELK_ID, PRODUCT_IDS[PISKEFLOEDE]!]],
+      merged: [PRODUCT_IDS[PISKEFLOEDE]!],
+    },
+    {
+      name: "an alternative through two merges in a row",
+      offers: [MILD_SOEDMAELK, THREE],
+      watched: THREE,
+      linked: [
+        MILD_SOEDMAELK_ID,
+        PRODUCT_IDS[PISKEFLOEDE]!,
+        PRODUCT_IDS[AEBLEJUICE]!,
+      ],
+      merges: [
+        [MILD_SOEDMAELK_ID, PRODUCT_IDS[PISKEFLOEDE]!],
+        [PRODUCT_IDS[PISKEFLOEDE]!, PRODUCT_IDS[AEBLEJUICE]!],
+      ],
+      merged: [PRODUCT_IDS[AEBLEJUICE]!],
+    },
+    {
+      name: "a wine alternative with a vintage",
+      offers: ["Peter Weinbach Riesling eller Monte Crudo 2024", MONTECRUDO],
+      watched: MONTECRUDO,
+      linked: [MONTE_CRUDO_ID, WEINBACH_ID],
+      merges: [[MONTE_CRUDO_ID, WEINBACH_ID]],
+      merged: [WEINBACH_ID],
+    },
+  ];
+
+  it.each(
+    resembling.flatMap((setup) =>
+      [true, false].map((syncFirst) => ({
+        ...setup,
+        syncFirst,
+        sequence: syncFirst ? "a sync and backfills" : "backfills",
+      })),
+    ),
+  )(
+    "keeps $name merged with the Product it only resembled, through $sequence",
+    async ({ offers, watched, linked, merges, merged, syncFirst }) => {
+      const { post, read, expectBackfillsToChangeNothing } =
+        await syncOffers(offers);
+      expect((await read()).productIdsByTitle[watched]).toEqual([...linked].sort());
+
+      for (const [sourceProductId, targetProductId] of merges) {
+        await post("/api/alias-rules/merge-products", {
+          sourceProductId,
+          targetProductId,
+        });
+      }
+      const afterMerge = await read();
+      expect(afterMerge.productIdsByTitle[watched]).toEqual([...merged].sort());
+
+      if (syncFirst) {
+        await post("/api/sync");
+        expect(await read()).toEqual(afterMerge);
+      }
+      await expectBackfillsToChangeNothing();
+    },
+  );
+
+  it("keeps a wine alternative merged when a later Offer has another vintage", async () => {
+    const offers = ["Peter Weinbach Riesling eller Monte Crudo 2024", MONTECRUDO];
+    const { post, read } = await syncOffers(offers);
+    await post("/api/alias-rules/merge-products", {
+      sourceProductId: MONTE_CRUDO_ID,
+      targetProductId: WEINBACH_ID,
+    });
+
+    const nextVintage = "Peter Weinbach Riesling eller Montecrudo 2026";
+    offers.push(nextVintage);
+    await post("/api/sync");
+
+    expect((await read()).productIdsByTitle[nextVintage]).toEqual([WEINBACH_ID]);
+  });
+
+  it("does not merge the alternatives of an Offer whose whole title is assigned to the merged-away Product", async () => {
+    const offers = [MILD_SOEDMAELK, TWO];
+    const { post, read } = await syncOffers(offers);
+    await post("/api/alias-rules/reassign", {
+      offerId: "netto:fake:netto-w49:o-1",
+      targetProductId: MILD_SOEDMAELK_ID,
+    });
+    offers.push(AEBLEJUICE);
+    await post("/api/sync");
+    await post("/api/alias-rules/merge-products", {
+      sourceProductId: MILD_SOEDMAELK_ID,
+      targetProductId: PRODUCT_IDS[AEBLEJUICE],
+    });
+
+    offers.push(SOEDMAELK);
+    await post("/api/sync");
+
+    const { productIdsByTitle } = await read();
+    expect(productIdsByTitle[TWO]).toEqual([PRODUCT_IDS[AEBLEJUICE]]);
+    expect(productIdsByTitle[SOEDMAELK]).toEqual([PRODUCT_IDS[SOEDMAELK]]);
   });
 });

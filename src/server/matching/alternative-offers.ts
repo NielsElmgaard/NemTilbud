@@ -283,6 +283,8 @@ function sharedHead(last: BrandedAlternative): string | null {
 /** One alternative of an Offer and the Product it was classified to. */
 export interface ClassifiedAlternative {
   title: string;
+  /** What it was classified as, its inherited Category included. */
+  input: OfferClassificationInput;
   classification: OfferClassificationResult;
 }
 
@@ -305,12 +307,13 @@ export function classifyAlternatives(
       ? BEER_WINE_SPIRITS_CATEGORY_ID
       : undefined;
   return titles.map((title) => {
-    const classification = classifier.classify({
+    const alternativeInput = {
       ...input,
       title,
       existingProducts,
       inheritedCategoryId,
-    });
+    };
+    const classification = classifier.classify(alternativeInput);
     if (!existingProducts.some((p) => p.id === classification.productId)) {
       existingProducts.push({
         id: classification.productId,
@@ -320,6 +323,6 @@ export function classifyAlternatives(
         categoryId: classification.categoryId,
       });
     }
-    return { title, classification };
+    return { title, input: alternativeInput, classification };
   });
 }

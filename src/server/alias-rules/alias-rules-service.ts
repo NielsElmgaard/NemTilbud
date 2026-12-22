@@ -27,7 +27,9 @@ import {
 import {
   aliasRules,
   categories,
+  circulars,
   itemTypes,
+  offerProducts,
   offers,
   products,
   shoppingListEntries,
@@ -35,11 +37,24 @@ import {
 } from "../db/schema.js";
 import type { Clock } from "../ingestion/circular-data-source.js";
 import {
+  alternativeTitles,
+  classifyAlternatives,
+} from "../matching/alternative-offers.js";
+import {
   classifyOfferCategory,
   computeOfferNormalizedKey,
-  offerIdentityText,
   isNonFoodCategory,
+  type OfferClassifier,
 } from "../matching/offer-classifier.js";
+import {
+  offerAliasKeys,
+  offerAliasTitleKey,
+  type PersistedAliasRuleRecord,
+} from "./alias-rule-keys.js";
+import {
+  AliasRuleOfferClassifier,
+  offerProductTitles,
+} from "./alias-rule-offer-classifier.js";
 
 export class AliasRuleValidationError extends Error {
   constructor(message: string) {
@@ -55,18 +70,6 @@ export class AliasRuleNotFoundError extends Error {
   }
 }
 
-export function normalizeAliasTitle(title: string): string {
-  return title.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
-/** The key title-scoped Alias Rules match an Offer by. */
-export function offerAliasTitleKey(
-  title: string,
-  description: string | null,
-): string {
-  return normalizeAliasTitle(offerIdentityText(title, description));
-}
-
 function parseExtraKeys(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -78,28 +81,20 @@ function parseExtraKeys(raw: string): string[] {
   }
 }
 
-export interface PersistedAliasRuleRecord {
-  id: number;
-  ruleType: AliasRuleType;
-  matchScope: AliasRuleMatchScope;
-  matchKey: string;
-  extraMatchKeys: string[];
-  sourceLabel: string;
-  sourceProductId: string | null;
-  targetProductId: string | null;
-  targetCategoryId: string | null;
-  targetItemTypeId: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export class AliasRulesService {
   private readonly db: AppDatabase;
   private readonly clock: Clock;
+  private readonly baseClassifier: OfferClassifier | undefined;
 
-  constructor(options: { db: AppDatabase; clock: Clock }) {
+  constructor(options: {
+    db: AppDatabase;
+    clock: Clock;
+    /** The classifier sync uses under the Alias Rules, if not the default. */
+    classifier?: OfferClassifier;
+  }) {
     this.db = options.db;
     this.clock = options.clock;
+    this.baseClassifier = options.classifier;
   }
 
   async listRules(): Promise<AliasRuleDto[]> {
@@ -264,24 +259,29 @@ export class AliasRulesService {
       ).map((c) => c.id),
     );
     const extraKeysSet = new Set<string>();
-    for (const offer of sourceOffers) {
-      const normalizedTitle = offerAliasTitleKey(offer.title, offer.description);
-      if (normalizedTitle && normalizedTitle !== sourceProduct.normalizedKey) {
-        extraKeysSet.add(normalizedTitle);
+    const addExtraKey = (key: string) => {
+      if (key && key !== sourceProduct.normalizedKey) {
+        extraKeysSet.add(key);
       }
-      const computedKey = computeOfferNormalizedKey(
-        offer.title,
-        offer.description,
-        classifyOfferCategory(
+    };
+    for (const offer of sourceOffers) {
+      addExtraKey(offerAliasTitleKey(offer.title, offer.description));
+      addExtraKey(
+        computeOfferNormalizedKey(
           offer.title,
           offer.description,
-          offer.isNonFood,
-          validCategoryIds,
-        ),
-      ).normalizedKey;
-      if (computedKey && computedKey !== sourceProduct.normalizedKey) {
-        extraKeysSet.add(computedKey);
-      }
+          classifyOfferCategory(
+            offer.title,
+            offer.description,
+            offer.isNonFood,
+            validCategoryIds,
+          ),
+        ).normalizedKey,
+      );
+    }
+
+    for (const key of await this.alternativeKeysOf(sourceProduct.id)) {
+      addExtraKey(key);
     }
 
     const sourceOfferIds = sourceOffers.map((o) => o.id);
@@ -374,6 +374,82 @@ export class AliasRulesService {
       upsertRuleIndex: 4 + selectedOfferUpdates.length,
       targetProductId: targetProduct.id,
       targetCategoryId: targetProduct.categoryId,
+    });
+  }
+
+  /**
+   * The Alias Rule keys of the alternatives linked to a Product, also those
+   * that only resemble it. A link does not say which alternative it comes
+   * from, so the alternatives of every Alternative Offer linked to the
+   * Product are classified again, as the next sync would (#156).
+   */
+  private async alternativeKeysOf(productId: string): Promise<string[]> {
+    const linkedOffers = await this.db.db
+      .select({
+        title: offers.title,
+        description: offers.description,
+        chainId: offers.chainId,
+        listedInNonFoodCircular: offers.listedInNonFoodCircular,
+        circularIsNonFood: circulars.isNonFood,
+      })
+      .from(offerProducts)
+      .innerJoin(offers, eq(offers.id, offerProducts.offerId))
+      .innerJoin(circulars, eq(circulars.id, offers.circularId))
+      .where(eq(offerProducts.productId, productId))
+      .all();
+    const alternativeOffers = linkedOffers.filter(
+      (offer) => alternativeTitles(offer.title, offer.description).length > 1,
+    );
+    if (alternativeOffers.length === 0) {
+      return [];
+    }
+    const rules = await this.getPersistedRules();
+    const existingProducts = await this.db.db
+      .select({
+        id: products.id,
+        name: products.name,
+        normalizedKey: products.normalizedKey,
+        brand: products.brand,
+        categoryId: products.categoryId,
+      })
+      .from(products)
+      .all();
+    const allCategories = await this.db.db
+      .select({ id: categories.id, name: categories.name })
+      .from(categories)
+      .all();
+    const classifier = new AliasRuleOfferClassifier({
+      loadRules: () => rules,
+      baseClassifier: this.baseClassifier,
+    });
+
+    return alternativeOffers.flatMap((offer) => {
+      const titles = offerProductTitles(
+        rules,
+        offer.title,
+        offer.description,
+        existingProducts,
+      );
+      if (titles.length < 2) {
+        return [];
+      }
+      return classifyAlternatives(
+        classifier,
+        {
+          title: offer.title,
+          description: offer.description,
+          isNonFood: offer.listedInNonFoodCircular || offer.circularIsNonFood,
+          chainId: offer.chainId,
+          existingProducts,
+          categories: allCategories,
+        },
+        titles,
+      )
+        .filter(({ classification }) => classification.productId === productId)
+        .flatMap(({ input }) => {
+          const { titleKey, productKey } = offerAliasKeys(input);
+          return [titleKey, productKey];
+        });
     });
   }
 

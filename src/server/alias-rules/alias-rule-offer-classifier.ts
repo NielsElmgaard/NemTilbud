@@ -6,16 +6,16 @@ import type {
   OfferClassifier,
 } from "../matching/offer-classifier.js";
 import {
-  classifyInputCategory,
   classifyOfferCategory,
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
   productItemType,
 } from "../matching/offer-classifier.js";
 import {
+  offerAliasKeys,
   offerAliasTitleKey,
   type PersistedAliasRuleRecord,
-} from "./alias-rules-service.js";
+} from "./alias-rule-keys.js";
 
 function findExistingProduct(
   existingProducts: readonly ExistingProductCandidate[],
@@ -219,18 +219,10 @@ export function isMovedByAliasRule(
   if (rules.length === 0) {
     return false;
   }
-  const { normalizedKey } = computeOfferNormalizedKey(
-    input.title,
-    input.description,
-    classifyInputCategory(input),
-  );
+  const { titleKey, productKey } = offerAliasKeys(input);
   return (
-    aliasRuleTarget(
-      rules,
-      offerAliasTitleKey(input.title, input.description),
-      normalizedKey,
-      input.existingProducts,
-    ) !== null
+    aliasRuleTarget(rules, titleKey, productKey, input.existingProducts) !==
+    null
   );
 }
 
@@ -300,12 +292,8 @@ export class AliasRuleOfferClassifier implements OfferClassifier {
     rules: readonly PersistedAliasRuleRecord[],
   ): OfferClassificationResult {
     const validCategoryIds = new Set(input.categories.map((c) => c.id));
-    const normalizedTitle = offerAliasTitleKey(input.title, input.description);
-    const { normalizedKey: computedKey } = computeOfferNormalizedKey(
-      input.title,
-      input.description,
-      classifyInputCategory(input),
-    );
+    const { titleKey: normalizedTitle, productKey: computedKey } =
+      offerAliasKeys(input);
 
     const classifyToTarget = ({
       rule,
