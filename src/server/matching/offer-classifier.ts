@@ -440,6 +440,11 @@ interface CategoryRule {
   categoryId: string;
   keywords: readonly string[];
   compoundHeads?: readonly string[];
+  /**
+   * Names too ambiguous to be keywords: they count only when they are all the
+   * text says, so "Royal" is beer and "Royal long sliced" is not (#171).
+   */
+  wholeTitles?: readonly string[];
 }
 
 const CATEGORY_RULES: readonly CategoryRule[] = [
@@ -472,6 +477,9 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "plantemargarine",
       "steger",
       "bagemargarine",
+      "ama",
+      "oma",
+      "naturli block",
     ],
   },
   {
@@ -521,6 +529,11 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "dessertoste",
       "oste",
       "ost",
+      "friskost",
+      "manchego",
+      "comté",
+      "prima donna",
+      "fætter kras",
     ],
     compoundHeads: ["ost", "oste"],
   },
@@ -569,7 +582,15 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "budding",
       "vaniljebudding",
       "karolines køkken",
+      "fraiche",
+      "acido",
+      "havrekakaodrik",
+      "ama madlavning",
+      "protein drik",
+      "proteinshake",
+      "milkshake",
     ],
+    wholeTitles: ["naturli", "piskning"],
     compoundHeads: ["mælk", "yoghurt", "fløde", "skyr"],
   },
   {
@@ -637,7 +658,26 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "ølandshvedemel",
       "manitobamel",
       "mel",
+      "pizzamel",
+      "melblanding",
+      "brødblanding",
+      "kageblanding",
+      "pizzabund",
+      "pizzabunde",
+      "vaniljekranse",
+      "spandauer",
+      "wienerpekan",
+      "pain au chocolat",
+      "hvedestykke",
+      "luksusstykke",
+      "ølandsstykker",
+      "roulade",
+      "roulader",
+      "mazarin",
+      "dan cake",
+      "sigdal",
     ],
+    wholeTitles: ["gluten"],
     compoundHeads: ["brød", "boller", "kage", "kager", "baguette", "snurre", "snurrer", "tarteletter", "hvedemel"],
   },
   {
@@ -741,6 +781,11 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "frugt",
       "grønt",
       "grøntsager",
+      "dild",
+      "granatæblekerner",
+      "pebre",
+      "vinterkålsalat",
+      "vinterslaw",
     ],
     compoundHeads: [
       "løg",
@@ -848,6 +893,18 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "wienerpølser",
       "spaghetti bolognese",
       "kød",
+      "mørbrad",
+      "landand",
+      "frilandsand",
+      "pekingand",
+      "andebrystfilet",
+      "fasan",
+      "fasanbryst",
+      "inderfilet",
+      "lårmix",
+      "kyllingelårmix",
+      "sirloin",
+      "cevapcici",
     ],
     compoundHeads: [
       "pølse",
@@ -909,6 +966,14 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "rogn",
       "kaviar",
       "fisk",
+      "røget",
+      "varmrøget",
+      "koldrøget",
+      "gravad",
+      "luksusrogn",
+      "sockeye",
+      "skagenfood",
+      "long sliced",
     ],
     compoundHeads: [
       "laks",
@@ -988,6 +1053,20 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "frikadelleplatte",
       "roastbeefplatte",
       "stjerneskud",
+      "serrano",
+      "børnemenu",
+      "nytårsmenu",
+      "luksusstjerneskud",
+      "hverdagssalat",
+      "frugtsalat",
+      "couscoussalat",
+      "pastasalat",
+      "pastaret",
+      "risret",
+      "lasagne",
+      "lasagnette",
+      "carbonara",
+      "udenlandske specialiteter",
     ],
     compoundHeads: ["postej", "sandwich", "smørrebrød", "pålæg", "skinke", "salami", "platte", "sylte"],
   },
@@ -1004,6 +1083,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "pommes frites",
       "flødeis",
       "iscreme",
+      "flødebolle is",
       "pindis",
       "magnum",
       "premier is",
@@ -1028,6 +1108,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "findus",
       "forårsruller",
     ],
+    wholeTitles: ["rema 1000 is"],
   },
   {
     categoryId: "kaffe-og-te",
@@ -1060,7 +1141,13 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "lipton",
       "twinings",
       "kakao",
+      "espressokapsler",
+      "black coffee",
+      "karat original",
+      "irma formalet",
+      "original refill",
     ],
+    wholeTitles: ["cirkel", "amora"],
   },
   {
     categoryId: "morgenmad",
@@ -1085,6 +1172,10 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "pålægschokolade",
       "galle & jessen",
       "peanutbutter",
+      "branflakes",
+      "guldkorn",
+      "fras",
+      "sorthavregryn",
     ],
     compoundHeads: ["honning"],
   },
@@ -1117,7 +1208,6 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
     keywords: [
       "øl",
       "pilsner",
-      "classic",
       "ipa",
       "india pale ale",
       "stout",
@@ -1138,7 +1228,6 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "tuborg",
       "carlsberg",
       "heineken",
-      "royal",
       "harboe",
       "corona",
       "to øl",
@@ -1290,7 +1379,29 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "spiritus",
       "aperol",
       "campari",
+      "royal club",
+      "royal classic",
+      "royal pilsner",
+      "royal export",
+      "ølmarked",
+      "albani",
+      "ceres",
+      "thisted",
+      "anarkist",
+      "bavaria",
+      "kaiserdom",
+      "oranjeboom",
+      "delirium tremens",
+      "abbey",
+      "breezer",
+      "bacardi",
+      "kahlua",
+      "captain morgan",
+      "havana club",
+      "spätburgunder",
+      "demi-sec",
     ],
+    wholeTitles: ["royal", "sol", "gb jul"],
     compoundHeads: [
       "porter",
       "stout",
@@ -1349,7 +1460,15 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "red bull",
       "cult",
       "læskedrik",
+      "god morgen",
+      "godmorgen",
+      "schweppes",
+      "lemonade",
+      "ice tea",
+      "innocent shot",
+      "valsølille",
     ],
+    wholeTitles: ["starbucks", "fun"],
     compoundHeads: ["smoothie", "juice"],
   },
   {
@@ -1427,7 +1546,43 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "tyggegummi",
       "pastiller",
       "snacks",
+      "lays",
+      "doritos",
+      "bugles",
+      "daim",
+      "mars",
+      "maltesers",
+      "m&m's",
+      "toffifee",
+      "werthers",
+      "riesen",
+      "maoam",
+      "kvikk lunsj",
+      "nestlé bars",
+      "nestle poser",
+      "bridgeblanding",
+      "center rulle",
+      "kex",
+      "fudge",
+      "trøfler",
+      "lakridskonfekt",
+      "julevingummi",
+      "mandelsplitter",
+      "hjerteæske",
+      "spangsberg hello lovely",
+      "spangsberg new originals",
+      "earth control",
+      "flæskesvær",
+      "go'e stænger",
+      "hülten",
+      "frugtstænger",
+      "proteinbar",
+      "bornholmerkiksen",
+      "tuc",
+      "biscuits",
+      "rugbrødssnacks",
     ],
+    wholeTitles: ["spangsberg"],
     compoundHeads: ["kiks", "cookies", "chokolade", "nødder", "slik", "lakrids"],
   },
   {
@@ -1480,7 +1635,19 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "longo vital",
       "kreatinpulver",
       "fitness pharma",
+      "always",
+      "tampax",
+      "hemojern",
+      "gerimax",
+      "poly swing",
+      "creatine",
+      "whey milkshake",
+      "elektrolyt",
+      "børstehoveder",
+      "mundskyl",
+      "mundskyller",
     ],
+    wholeTitles: ["jordan", "respons", "futura"],
   },
   {
     categoryId: "baby-og-smaaboern",
@@ -1547,6 +1714,7 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "hundefoder",
       "hundefuldfoder",
       "hundepate",
+      "hundepaté",
       "hundesticks",
       "hundesnacks",
       "hundekiks",
@@ -1561,6 +1729,27 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "tørfoder",
       "vådfoder",
       "kattegrus",
+      "husholdningsfilm",
+      "stegeposer",
+      "støvsugerposer",
+      "skuresvampe",
+      "universalklude",
+      "microfiberklude",
+      "mikrofiberklude",
+      "frosch",
+      "minirisk",
+      "a+ vask",
+      "a+ limited edition",
+      "grøn balance vask",
+      "excellent pet",
+      "best friend",
+      "sheba",
+      "perfect fit",
+      "dreamies",
+      "frolic",
+      "chewy chomps",
+      "gourmet gold",
+      "vitakraft",
     ],
     compoundHeads: ["servietter", "foder"],
   },
@@ -1612,6 +1801,34 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "gær",
       "rosiner",
       "konserves",
+      "dijonsennep",
+      "vinaigrette",
+      "jævner",
+      "sirup",
+      "fond",
+      "survarer",
+      "aspargessnitter",
+      "paradiso",
+      "grønlangkål",
+      "ribsgelé",
+      "tyttebær",
+      "dessert kirsebær",
+      "ajvar",
+      "patak",
+      "go-tan",
+      "tex mex",
+      "gløggmix",
+      "flormelis",
+      "erythritol",
+      "natron",
+      "krymmel",
+      "sprinkles",
+      "konditorfarve",
+      "oetker aroma",
+      "vaniljestang",
+      "vaniljestænger",
+      "vaniljeekstrakt",
+      "palmin",
     ],
     compoundHeads: ["sauce", "sovs", "olie", "eddike", "dressing", "suppe", "bouillon"],
   },
@@ -1850,7 +2067,38 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "kuffert",
       "paraply",
       "solbriller",
+      "julebuket",
+      "hyacintdekoration",
+      "pulverslukker",
+      "hårbørster",
+      "kosmetikpensler",
+      "skægtrimmer",
+      "blodtryksmåler",
+      "multimarkers",
+      "kontorartikler",
+      "forsendelsestilbehør",
+      "opbevaring med låg",
+      "lim",
+      "limstift",
+      "superlim",
+      "squishy",
+      "sengesæt",
+      "sengehimmel",
+      "boxershorts",
+      "halsedisse",
+      "balaclava",
+      "varmedunk",
+      "massageapparat",
+      "massagemadras",
+      "fodstøtte",
+      "fleeceplaid",
+      "fotoalbum",
+      "imiteret skind",
+      "bilbane",
+      "galakseprojektor",
+      "basketkurv",
     ],
+    wholeTitles: ["billede"],
     compoundHeads: [
       "lampe",
       "form",
@@ -2177,17 +2425,21 @@ interface CompiledCategoryRule {
   singleWordKeywords: Set<string>;
   phrasePatterns: Array<{ keyword: string; pattern: RegExp }>;
   compoundHeads: string[];
+  wholeTitles: ReadonlySet<string>;
 }
+
+/** A keyword {@link extractWordTokens} can return; "lay's" and "albariño" are not. */
+const SINGLE_WORD_KEYWORD = /^[a-zæøåéöäß0-9]+$/;
 
 const COMPILED_CATEGORY_RULES: readonly CompiledCategoryRule[] = CATEGORY_RULES.map(
   (rule) => {
     const singleWordKeywords = new Set<string>();
     const phrasePatterns: Array<{ keyword: string; pattern: RegExp }> = [];
     for (const kw of rule.keywords) {
-      if (/[\s-]/.test(kw)) {
-        phrasePatterns.push({ keyword: kw, pattern: buildWordBoundaryPattern(kw) });
-      } else {
+      if (SINGLE_WORD_KEYWORD.test(kw)) {
         singleWordKeywords.add(kw);
+      } else {
+        phrasePatterns.push({ keyword: kw, pattern: buildWordBoundaryPattern(kw) });
       }
     }
     const compoundHeads = [...(rule.compoundHeads ?? [])].sort(
@@ -2198,6 +2450,7 @@ const COMPILED_CATEGORY_RULES: readonly CompiledCategoryRule[] = CATEGORY_RULES.
       singleWordKeywords,
       phrasePatterns,
       compoundHeads,
+      wholeTitles: new Set(rule.wholeTitles),
     };
   },
 );
@@ -2218,6 +2471,7 @@ const STRICT_NONFOOD_BRAND_PATTERNS = [
   "easymaxx",
   "vitalmaxx",
   "rokitta",
+  "ultimate speed",
 ].map(buildWordBoundaryPattern);
 
 const LUPILU_BRAND_PATTERN = buildWordBoundaryPattern("lupilu");
@@ -2375,6 +2629,11 @@ function scoreCategoryRule(
 ): number {
   let score = 0;
 
+  const wholeText = extractWordTokens(analyzed.lowerText).join(" ");
+  if (rule.wholeTitles.has(wholeText)) {
+    score += 40 + Math.min(wholeText.length, 15);
+  }
+
   for (const { keyword, pattern } of rule.phrasePatterns) {
     if (pattern.test(analyzed.mainClauseText)) {
       const phraseLastWord = extractWordTokens(keyword).at(-1);
@@ -2479,6 +2738,14 @@ function nonFoodCategoryOrFallback(validCategoryIds: ReadonlySet<string>): strin
 }
 
 /**
+ * How Circulars describe a wine whose title is only its name: the country and
+ * a bottle or box size ("Italien. 75 cl. Literpris 73,33.") (#171).
+ */
+const WINE_COUNTRY_PATTERN =
+  /(?:^|[^a-zæøå])(?:frankrig|italien|spanien|portugal|tyskland|østrig|chile|argentina|australien|new zealand|sydafrika|usa|californien)(?![a-zæøå])/;
+const WINE_VOLUME_PATTERN = /(?:^|[^\d.,])(?:75\s*cl|(?:2,25|3)\s*liter)(?![a-zæøå])/;
+
+/**
  * Returns the Category an Offer's own title/description text places it in, or
  * null when nothing matches (the classifier would fall back to the fallback
  * food Category).
@@ -2510,7 +2777,9 @@ export function classifyCategoryFromOfferText(
     }
     if (
       validCategoryIds.has(BEER_WINE_SPIRITS_CATEGORY_ID) &&
-      /\b\d+(?:[.,]\d+)?\s*%\s*alc\b/i.test(lowerDesc)
+      (/\b\d+(?:[.,]\d+)?\s*%\s*alc\b/i.test(lowerDesc) ||
+        (WINE_COUNTRY_PATTERN.test(lowerDesc) &&
+          WINE_VOLUME_PATTERN.test(lowerDesc)))
     ) {
       return BEER_WINE_SPIRITS_CATEGORY_ID;
     }
