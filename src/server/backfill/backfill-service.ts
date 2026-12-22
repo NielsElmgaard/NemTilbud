@@ -122,6 +122,14 @@ export interface BackfillCategoryChangeExample {
   afterCategoryId: string;
 }
 
+/** An existing Product whose Category changes, its Offers' own or not (#159). */
+export interface BackfillProductCategoryChangeExample {
+  productId: string;
+  productName: string;
+  beforeCategoryId: string;
+  afterCategoryId: string;
+}
+
 export interface BackfillProductMergeExample {
   survivingProductId: string;
   survivingProductName: string;
@@ -191,7 +199,10 @@ export interface BackfillAuditSummary {
   memberPricingChangesCount: number;
   /** Redundant overlapping Offers merged onto their canonical winner (ADR-0008). */
   duplicateOffersMergedCount: number;
+  /** Offers whose Category changes. */
   categoryChangesCount: number;
+  /** Existing Products whose Category changes. */
+  productCategoryChangesCount: number;
   /** Products whose Item Type the backfill sets, changes or clears (ADR-0011). */
   itemTypeChangesCount: number;
   productReassignmentsCount: number;
@@ -254,6 +265,7 @@ export interface BackfillAuditReport {
   unitPriceChanges: BackfillUnitPriceChangeExample[];
   linkUnitPriceChanges: BackfillLinkUnitPriceChangeExample[];
   categoryChanges: BackfillCategoryChangeExample[];
+  productCategoryChanges: BackfillProductCategoryChangeExample[];
   productMerges: BackfillProductMergeExample[];
   productSplits: BackfillProductSplitExample[];
   combinedProductReferences: BackfillCombinedProductReferences;
@@ -658,6 +670,7 @@ export class BackfillService {
         memberPricingChangesCount: mutations.memberPricingChangesCount,
         duplicateOffersMergedCount,
         categoryChangesCount: mutations.categoryChangesCount,
+        productCategoryChangesCount: mutations.productCategoryChangesCount,
         itemTypeChangesCount: mutations.itemTypeChangesCount,
         productReassignmentsCount: mutations.productReassignmentsCount,
         productsCreatedCount: mutations.productsToInsert.length,
@@ -679,6 +692,7 @@ export class BackfillService {
       unitPriceChanges: mutations.unitPriceChanges,
       linkUnitPriceChanges: linkPlan.linkUnitPriceChanges,
       categoryChanges: mutations.categoryChanges,
+      productCategoryChanges: mutations.productCategoryChanges,
       productMerges: mutations.productMerges,
       productSplits: mutations.productSplits,
       combinedProductReferences: mutations.combinedProductReferences,
@@ -1686,6 +1700,8 @@ export class BackfillService {
       cluster: ProductCluster;
       existing: ExistingProductRow;
     }> = [];
+    const productCategoryChanges: BackfillProductCategoryChangeExample[] = [];
+    let productCategoryChangesCount = 0;
 
     for (const cluster of clusters) {
       if (cluster.isNewProduct) {
@@ -1709,10 +1725,23 @@ export class BackfillService {
         if (itemTypeChanged) {
           itemTypeChangesCount += 1;
         }
+        const categoryChanged =
+          existing.categoryId !== cluster.targetCategoryId;
+        if (categoryChanged) {
+          productCategoryChangesCount += 1;
+          if (productCategoryChanges.length < maxExamples) {
+            productCategoryChanges.push({
+              productId: existing.id,
+              productName: existing.name,
+              beforeCategoryId: existing.categoryId,
+              afterCategoryId: cluster.targetCategoryId,
+            });
+          }
+        }
         const metadataChanged =
           existing.normalizedKey !== cluster.normalizedKey ||
           existing.brand !== cluster.targetBrand ||
-          existing.categoryId !== cluster.targetCategoryId ||
+          categoryChanged ||
           itemTypeChanged;
         if (metadataChanged) {
           productsToUpdate.push({ cluster, existing });
@@ -2064,6 +2093,8 @@ export class BackfillService {
       memberPricingChangesCount,
       categoryChanges,
       categoryChangesCount,
+      productCategoryChanges,
+      productCategoryChangesCount,
       productReassignmentsCount,
       productMerges,
       productsMergedCount,
@@ -2510,6 +2541,15 @@ export function formatBackfillReportText(report: BackfillAuditReport): string {
     for (const item of report.categoryChanges) {
       lines.push(
         `  - [${item.chainId}] ${item.title}: ${item.beforeCategoryId ?? "null"} -> ${item.afterCategoryId}`,
+      );
+    }
+  }
+
+  if (report.productCategoryChanges.length > 0) {
+    lines.push("", `Produkter med ændret kategori (${report.productCategoryChanges.length} af ${summary.productCategoryChangesCount}):`);
+    for (const item of report.productCategoryChanges) {
+      lines.push(
+        `  - ${item.productName} [${item.productId}]: ${item.beforeCategoryId} -> ${item.afterCategoryId}`,
       );
     }
   }
