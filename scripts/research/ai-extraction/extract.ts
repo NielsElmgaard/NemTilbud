@@ -73,7 +73,10 @@ async function request(batch: readonly ExtractionInput[]): Promise<InteractionRe
       if (response.status !== 429 && response.status < 500) {
         throw new FatalError(problem);
       }
-      retryAfter = Number(response.headers.get("retry-after")) || 0;
+      // The free tier names the wait in its message, not in a header.
+      retryAfter =
+        Number(response.headers.get("retry-after")) ||
+        Number(/retry in (\d+)s/.exec(problem)?.[1] ?? 0);
     } catch (error) {
       if (error instanceof FatalError) throw error;
       problem = String(error);

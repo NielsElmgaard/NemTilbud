@@ -31,7 +31,7 @@ npx tsx --env-file=.env scripts/research/ai-extraction/extract.ts --run 2
 npx tsx scripts/research/ai-extraction/report.ts > data/ai-extraction/report.md
 ```
 
-Each request holds 20 titles, in another order per run. An interrupted or partly failed run continues where it stopped when the same command runs again. A changed prompt starts a new cache.
+Each request holds 20 titles, in another order per run. On 2026-12-22 the free tier allowed 15 requests a minute, so a full run of about 1,950 titles takes about 7 minutes. An interrupted or partly failed run continues where it stopped when the same command runs again. A changed prompt starts a new cache.
 
 ## Brand answer key
 

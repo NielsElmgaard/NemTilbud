@@ -6,6 +6,7 @@
 import {
   DeterministicOfferClassifier,
   extractBrand,
+  slugifyDanish,
 } from "../../../src/server/matching/offer-classifier.js";
 import {
   describePair,
@@ -162,8 +163,8 @@ if (both.length === 0) {
   out(`${both.length} inputs answered in both runs. Different answers:`);
   out();
   for (const [name, count] of [
-    ["brand", differ((f) => f.brand)],
-    ["itemText", differ((f) => f.itemText)],
+    ["brand, ignoring case and punctuation", differ((f) => slugifyDanish(f.brand ?? ""))],
+    ["itemText, ignoring case and punctuation", differ((f) => slugifyDanish(f.itemText))],
     ["key of variant 3", differ(fieldsKey)],
   ] as const) {
     out(`- ${name}: ${count} (${percent(count, both.length)})`);
