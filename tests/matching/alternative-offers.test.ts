@@ -220,7 +220,7 @@ describe("alternativeTitles: preparation words (#98)", () => {
 
   it.each([
     ["Røget eller frisk laks", ["Røget", "frisk laks"]],
-    ["Glyngøre Tun i vand, olie eller tomat", ["Glyngøre Tun i vand", "olie", "tomat"]],
+    ["Glyngøre Tun i vand, olie eller tomat", ["Glyngøre Tun i vand", "Glyngøre olie", "Glyngøre tomat"]],
     ["Dame eller herre fleecejakke", ["Dame", "herre fleecejakke"]],
     ["Skinke- eller hamburgerryg", ["Skinke- eller hamburgerryg"]],
     [
@@ -389,6 +389,29 @@ describe("classifyAlternatives: wine-only Category inheritance (#137)", () => {
     expect(alternatives.map((a) => a.categoryId)).toEqual([
       "kolonial-og-konserves",
       "kolonial-og-konserves",
+    ]);
+  });
+});
+
+describe("alternativeTitles: Brands that stand alone (#165)", () => {
+  it.each([
+    [
+      "ROYAL GREENLAND STORE REJER ELLER RAHBEK RØDSPÆTTEFILETER",
+      ["ROYAL GREENLAND STORE REJER", "RAHBEK RØDSPÆTTEFILETER"],
+    ],
+    [
+      "VALPOLICELLA CÀ DEI NANI, LA MASSERIETTA BAROLO ELLER CESARI PINOT GRIGIO",
+      ["VALPOLICELLA CÀ DEI NANI", "LA MASSERIETTA BAROLO", "CESARI PINOT GRIGIO"],
+    ],
+    ["Kleenex eller Palmolive deodorant", ["Kleenex", "Palmolive deodorant"]],
+  ])("shares nothing between the alternatives of %s", (title, expected) => {
+    expect(alternativeTitles(title, null)).toEqual(expected);
+  });
+
+  it("still gives its Brand to a lower-case alternative", () => {
+    expect(alternativeTitles("Palmolive håndsæbe eller shower gel", null)).toEqual([
+      "Palmolive håndsæbe",
+      "Palmolive shower gel",
     ]);
   });
 });

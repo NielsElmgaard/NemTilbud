@@ -8,6 +8,7 @@ import {
   extractBrand,
   isClausePreposition,
   isMultiItemOffer,
+  standsAlone,
   stripTitlePackSizes,
   tokenizeNormalized,
 } from "./offer-classifier.js";
@@ -90,7 +91,8 @@ interface BrandedAlternative {
  * starts with a capital letter in a title that is not all capitals: there
  * the capital marks a Brand we do not know. An alternative that is only a
  * known Brand takes the item type of the last alternative, when that has a
- * Brand to tell its item type apart.
+ * Brand to tell its item type apart. A Brand that stands alone shares neither
+ * its name in an all-capitals title nor its item type (#165).
  *
  * An alternative that is only a preparation word ("Varmrøget") takes the
  * head of a last alternative that starts with preparation words ("gravad
@@ -143,7 +145,11 @@ export function alternativeTitles(
         brand: own.brand,
         isBrandOnly: !hasItemText(own.remainder),
       });
-    } else if (previousBrand !== null && !marksUnknownBrand) {
+    } else if (
+      previousBrand !== null &&
+      !marksUnknownBrand &&
+      !(isAllCapitals && standsAlone(previousBrand))
+    ) {
       alternatives.push({
         text: `${previousBrand} ${part}`,
         brand: previousBrand,
@@ -156,7 +162,9 @@ export function alternativeTitles(
 
   const last = alternatives.at(-1)!;
   const lastItemType =
-    last.brand !== null && !last.isBrandOnly ? itemText(last) : null;
+    last.brand !== null && !last.isBrandOnly && !standsAlone(last.brand)
+      ? itemText(last)
+      : null;
   const head = sharedHead(last);
   return alternatives.map((alternative, index) => {
     if (index === alternatives.length - 1) {

@@ -46,7 +46,6 @@ const KNOWN_WRONG_MERGES: readonly string[] = [];
 
 /** Ratchet: `same` pairs that are not merged today. Only remove entries. */
 const KNOWN_MISSED_MERGES: readonly string[] = [
-  "seed-1",
   "seed-16",
   "seed-22",
   "seed-34",
