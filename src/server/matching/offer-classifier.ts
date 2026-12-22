@@ -1004,6 +1004,11 @@ const CATEGORY_RULES: readonly CategoryRule[] = [
       "stryhn's",
       "stryhns",
       "spegepølse",
+      "røget mørbrad",
+      // Outweighs the meat named after it, as in "Røget mørbrad af gris".
+      "røget mørbrad af",
+      "røget grisemørbrad",
+      "røget svinemørbrad",
       "3-stjernet",
       "rullepølse",
       "skinke",
