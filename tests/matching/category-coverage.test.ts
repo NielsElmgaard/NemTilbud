@@ -57,6 +57,22 @@ describe("Category rules for items that fell back or were misread (#171)", () =>
   });
 
   it.each([
+    ["Højer Røget Mørbrad", "paalaeg-og-koel"],
+    ["HØJER SPEGEPØLSE ELLER RØGET MØRBRAD", "paalaeg-og-koel"],
+    ["Røget mørbrad af dansk frilandsgris", "paalaeg-og-koel"],
+    ["Røget grisemørbrad", "paalaeg-og-koel"],
+    ["Røget svinemørbrad", "paalaeg-og-koel"],
+    ["Mørbrad af dansk gris", "koed-og-fjerkrae"],
+    ["MADVÆRKET 3 x grisemørbrad", "koed-og-fjerkrae"],
+    ["MØRBRAD AF DANSK KALV", "koed-og-fjerkrae"],
+    ["REMA 1000 Frilandsgris Mørbrad", "koed-og-fjerkrae"],
+    ["Coop mørbrad af gris", "koed-og-fjerkrae"],
+    ["DELUXE Røget andebryst", "koed-og-fjerkrae"],
+  ])("tells smoked tenderloin from fresh meat (#174): %s", (title, categoryId) => {
+    expect(categoryOf(title)).toBe(categoryId);
+  });
+
+  it.each([
     ["Lay's", "slik-og-snacks"],
     ["M&M's", "slik-og-snacks"],
     ["Axa Gold Müsli", "morgenmad"],
