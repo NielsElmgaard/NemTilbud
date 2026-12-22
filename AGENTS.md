@@ -11,6 +11,7 @@
 
 - Ask Niels before each step that touches production, and wait for a yes to that step: a sync (`sync.yml`), a backfill dry-run, and a backfill apply (`backfill-d1.yml`). A yes to one step does not cover the next.
 - Run a backfill dry-run before a backfill apply, and run the apply with a backup.
+- After a change to the title-splitting or matching rules, follow the first sync that runs the new rules with a backfill: dry-run, then apply. A sync skips stored Offers whose Circular was republished under a new id, so until the backfill they keep their old Product links and show up as duplicates.
 - Read-only queries against the production database need no confirmation.
 
 ## Agent skills
