@@ -14,6 +14,7 @@ import {
   AliasRuleOfferClassifier,
   findItemTypeAliasRule,
   hasCategoryReassignmentRule,
+  isMovedByAliasRule,
   offerProductTitles,
   resolveProductItemType,
 } from "../alias-rules/alias-rule-offer-classifier.js";
@@ -38,7 +39,9 @@ import {
   resolveOfferNonFood,
 } from "../matching/non-food-resolution.js";
 import {
+  classifyCategoryFromOfferText,
   DeterministicOfferClassifier,
+  FALLBACK_FOOD_CATEGORY_ID,
   isMultiItemOffer,
   isNonFoodCategory,
   shouldRepairNonFoodCategory,
@@ -153,7 +156,15 @@ export const RUNNING_SYNC_STALE_MS = 15 * 60 * 1000;
 
 export type { SyncTrigger };
 
+/** A title of a new Offer that no Category rule matched (#172). */
+export interface UncategorizedTitle {
+  chainName: string;
+  title: string;
+}
+
 export interface RunSyncOptions {
+  /** Called once with a run's {@link UncategorizedTitle}s, also when empty. */
+  onUncategorizedTitles?: (titles: readonly UncategorizedTitle[]) => void;
   existingRunId?: number;
   adoptActiveRunningRun?: boolean;
 }
@@ -179,6 +190,8 @@ interface CanonicalOfferCluster {
 
 interface PersistedChainOffers {
   offerIds: string[];
+  /** The ones that were not stored before. */
+  insertedOfferIds: string[];
   /** How many of them this sync read variants for. */
   withReadVariantsCount: number;
   /** How many of their links have a Unit Price of their own. */
@@ -217,6 +230,8 @@ interface CollectedChainIngestionData {
   circularStatements: BatchItem<"sqlite">[];
   productStatements: BatchItem<"sqlite">[];
   candidateOffers: DeduplicationOfferCandidate[];
+  /** By candidate Offer id: its titles that no Category rule matched. */
+  uncategorizedTitlesByOfferId: ReadonlyMap<string, readonly string[]>;
   /** Every Product, as this Chain's Offers leave them. */
   products: readonly ExistingProductCandidate[];
   newlyCreatedProducts: ExistingProductCandidate[];
@@ -615,6 +630,7 @@ export class SyncService {
       offer: FetchedOffer;
       context: ChainSyncContext;
       listedInNonFoodCircular: boolean;
+      uncategorizedTitlesByOfferId: Map<string, readonly string[]>;
     },
   ): DeduplicationOfferCandidate {
     const {
@@ -658,22 +674,47 @@ export class SyncService {
       offer.description,
       txProducts,
     );
+    const uncategorizedTitles: string[] = [];
+    const noteIfUncategorized = (title: string, resolved: ResolvedCategory) => {
+      if (
+        resolved.categoryId === FALLBACK_FOOD_CATEGORY_ID &&
+        !resolved.hasCategoryOverride &&
+        !isMovedByAliasRule(context.persistedAliasRules, {
+          ...offerInput,
+          title,
+        }) &&
+        classifyCategoryFromOfferText(
+          title,
+          offer.description,
+          context.validCategoryIds,
+        ) === null
+      ) {
+        uncategorizedTitles.push(title);
+      }
+    };
+    if (titles.length === 1) {
+      noteIfUncategorized(offer.title, resolvedCategory);
+    }
+
     const productIds =
       titles.length > 1
         ? classifyAlternatives(context.classifier, offerInput, titles).map(
-            ({ title, classification: alternativeClassification }) =>
-              this.resolveClassifiedProduct({
+            ({ title, classification: alternativeClassification }) => {
+              const alternativeCategory = this.resolveCategory({
+                context,
+                title,
+                description: offer.description,
+                listedInNonFoodCircular,
+                classification: alternativeClassification,
+              });
+              noteIfUncategorized(title, alternativeCategory);
+              return this.resolveClassifiedProduct({
                 ...params,
                 fromMultiItemOffer: false,
                 classification: alternativeClassification,
-                resolvedCategory: this.resolveCategory({
-                  context,
-                  title,
-                  description: offer.description,
-                  listedInNonFoodCircular,
-                  classification: alternativeClassification,
-                }),
-              }),
+                resolvedCategory: alternativeCategory,
+              });
+            },
           )
         : [
             this.resolveClassifiedProduct({
@@ -687,9 +728,12 @@ export class SyncService {
             }),
           ];
     const linkedProductIds = [...new Set(productIds)].sort();
+    const offerId = `${chainId}:${circularId}:${offer.externalId}`;
+    // Set even when empty: an Offer classified again replaces its first answer.
+    params.uncategorizedTitlesByOfferId.set(offerId, uncategorizedTitles);
 
     return {
-      id: `${chainId}:${circularId}:${offer.externalId}`,
+      id: offerId,
       chainId,
       circularId,
       source: offer.source,
@@ -919,6 +963,7 @@ export class SyncService {
       txProducts.map((p) => [p.normalizedKey, p]),
     );
     const candidateOffers: DeduplicationOfferCandidate[] = [];
+    const uncategorizedTitlesByOfferId = new Map<string, readonly string[]>();
     const fetchedOffersByCandidateId = new Map<
       string,
       { circularId: string; offer: FetchedOffer }
@@ -941,6 +986,7 @@ export class SyncService {
         repairedCategoryByProductId,
         productStatements,
         listedInNonFoodCircular,
+        uncategorizedTitlesByOfferId,
       });
 
     for (const circular of fetchedCirculars) {
@@ -991,6 +1037,7 @@ export class SyncService {
       circularStatements,
       productStatements,
       candidateOffers,
+      uncategorizedTitlesByOfferId,
       products: txProducts,
       newlyCreatedProducts,
       repairedCategoryByProductId,
@@ -1391,6 +1438,7 @@ export class SyncService {
           ...insertedOffers.map((offer) => offer.id),
         ]),
       ],
+      insertedOfferIds: insertedOffers.map((offer) => offer.id),
       withReadVariantsCount: offerIdsWithReadVariants.size,
       linksWithUnitPriceCount,
     };
@@ -1458,6 +1506,7 @@ export class SyncService {
     chain: typeof chains.$inferSelect,
     context: ChainSyncContext,
     ingestedOfferIds: Set<string>,
+    uncategorizedTitles: UncategorizedTitle[],
   ): Promise<SyncChainResultDto> {
     const chainSyncTime = this.clock().toISOString();
     try {
@@ -1474,6 +1523,7 @@ export class SyncService {
       );
       const {
         offerIds: persistedOfferIds,
+        insertedOfferIds,
         withReadVariantsCount,
         linksWithUnitPriceCount,
       } = await this.persistCanonicalChainOffers(
@@ -1495,6 +1545,14 @@ export class SyncService {
       );
       for (const offerId of persistedOfferIds) {
         ingestedOfferIds.add(offerId);
+      }
+      const newTitles = new Set(
+        insertedOfferIds.flatMap(
+          (id) => collected.uncategorizedTitlesByOfferId.get(id) ?? [],
+        ),
+      );
+      for (const title of newTitles) {
+        uncategorizedTitles.push({ chainName: chain.name, title });
       }
 
       return await this.recordChainSyncResult(runId, chain, {
@@ -1542,6 +1600,7 @@ export class SyncService {
       let failureCount = 0;
       const chainResults: SyncChainResultDto[] = [];
       const ingestedOfferIds = new Set<string>();
+      const uncategorizedTitles: UncategorizedTitle[] = [];
 
       for (const chain of allChains) {
         const result = await this.syncSingleChain(
@@ -1549,6 +1608,7 @@ export class SyncService {
           chain,
           context,
           ingestedOfferIds,
+          uncategorizedTitles,
         );
         chainResults.push(result);
         if (result.status === "success") {
@@ -1589,6 +1649,8 @@ export class SyncService {
         })
         .where(eq(syncRuns.id, runRecord.id))
         .run();
+
+      options?.onUncategorizedTitles?.(uncategorizedTitles);
 
       return {
         syncRunId: runRecord.id,
