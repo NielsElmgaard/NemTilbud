@@ -414,3 +414,81 @@ describe("Brands found in several Offers (#165)", () => {
     });
   });
 });
+
+describe("A Brand's generic word does not make a different Product (#168)", () => {
+  it.each([
+    ["Tuborg", "øl", "tuborg"],
+    ["Carlsberg", "øl", "carlsberg"],
+    ["Leffe", "øl", "leffe"],
+    ["Hoegaarden", "øl", "hoegaarden"],
+    ["Grimbergen", "øl", "grimbergen"],
+    ["Jacobsen", "øl", "jacobsen"],
+    ["Coca-Cola", "sodavand", "coca-cola"],
+    ["Fanta", "sodavand", "fanta"],
+    ["Faxe Kondi", "sodavand", "faxe-kondi"],
+    ["Pepsi Max", "sodavand", "pepsi-max"],
+    ["Häagen-Dazs", "is", "haeagen-dazs"],
+    ["Gammel Dansk", "bitter", "gammel-dansk"],
+    ["Fernet-Branca", "bitter", "fernet-branca"],
+    ["Red Bull", "energy", "red-bull"],
+  ])("puts %s with and without '%s' on one Product", (brand, word, key) => {
+    const titles = [brand, `${brand} ${word}`];
+    for (const [firstTitle, secondTitle] of [titles, [...titles].reverse()]) {
+      const first = classifyTitle(firstTitle!);
+      expect(first.normalizedKey).toBe(key);
+      expect(first.productName).toBe(brand);
+      const second = classifyTitle(secondTitle!, {
+        existingProducts: [toExistingProduct(first)],
+      });
+      expect(second.matchedExistingProduct).toBe(true);
+      expect(second.productId).toBe(first.productId);
+    }
+  });
+
+  it.each(["TUBORG Øl", "Tuborg øl*", "Tuborg øl 24 x 33 cl", "Tuborg øl, flere varianter"])(
+    "keys and names %s as Tuborg",
+    (title) => {
+      const result = classifyTitle(title);
+      expect(result.normalizedKey).toBe("tuborg");
+      expect(result.productName).toBe("Tuborg");
+    },
+  );
+
+  it("keeps the Category the whole title gives", () => {
+    expect(classifyTitle("Tuborg øl").categoryId).toBe("oel-vin-og-spiritus");
+    expect(classifyTitle("Coca-Cola sodavand").categoryId).toBe("drikkevarer");
+  });
+
+  it.each([
+    ["Carlsberg Alkoholfri Øl", "Carlsberg øl"],
+    ["Tuborg Grøn", "Tuborg øl"],
+    ["Tuborg Classic", "Tuborg øl"],
+    ["Tuborg Squash", "Tuborg øl"],
+    ["Tuborg Grøn", "Tuborg Classic"],
+    ["Tuborg Classic", "Tuborg Squash"],
+    ["Tuborg Grøn", "Tuborg Squash"],
+    ["Faxe Kondi Booster", "Faxe Kondi"],
+    ["Harboe øl", "Harboe sodavand"],
+    ["Øl", "Tuborg øl"],
+    ["Sodavand", "Coca-Cola sodavand"],
+  ])("keeps %s and %s on separate Products", (a, b) => {
+    for (const [firstTitle, secondTitle] of [[a, b], [b, a]]) {
+      const first = classifyTitle(firstTitle!);
+      const second = classifyTitle(secondTitle!, {
+        existingProducts: [toExistingProduct(first)],
+      });
+      expect(second.productId).not.toBe(first.productId);
+    }
+  });
+
+  it.each([
+    ["Harboe øl", "harboe-oel"],
+    ["Harboe sodavand", "harboe-sodavand"],
+    ["Øl", "oel"],
+    ["Sodavand", "sodavand"],
+    ["Tuborg sodavand", "tuborg-sodavand"],
+    ["Carlsberg Alkoholfri Øl", "carlsberg-alkoholfri-oel"],
+  ])("leaves the key of %s unchanged", (title, key) => {
+    expect(classifyTitle(title).normalizedKey).toBe(key);
+  });
+});

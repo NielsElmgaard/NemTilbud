@@ -1389,8 +1389,8 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       { key: "livarno-home-toiletsaede", name: "LIVARNO HOME Toiletsæde", brand: "LIVARNO HOME", categoryId: "nonfood-og-diverse" },
       { key: "tulip-bacon-skiver", name: "Tulip Bacon i skiver", brand: "Tulip", categoryId: "koed-og-fjerkrae" },
       { key: "tulip-bacon", name: "Tulip bacon", brand: "Tulip", categoryId: "koed-og-fjerkrae" },
-      { key: "red-bull", name: "Red Bull", brand: "Red Bull", categoryId: "drikkevarer" },
-      { key: "red-bull-energy", name: "Red Bull Energy", brand: "Red Bull", categoryId: "drikkevarer" },
+      { key: "marabou", name: "Marabou", brand: "Marabou", categoryId: "slik-og-snacks" },
+      { key: "marabou-chokolade", name: "Marabou chokolade", brand: "Marabou", categoryId: "slik-og-snacks" },
     ];
 
     await db.db.insert(schema.products).values(
@@ -1446,7 +1446,7 @@ describe("BackfillService & Audit CLI seam (Ticket #58)", () => {
       .map((pair) => [pair.productA.name, pair.productB.name].sort().join(" <> "))
       .sort();
     expect(reportedPairs).toEqual([
-      "Red Bull <> Red Bull Energy",
+      "Marabou <> Marabou chokolade",
       "Tulip Bacon i skiver <> Tulip bacon",
     ]);
     expect(report.anomalies.potentialNearDuplicateProductsCount).toBe(2);

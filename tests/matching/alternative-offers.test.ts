@@ -415,3 +415,24 @@ describe("alternativeTitles: Brands that stand alone (#165)", () => {
     ]);
   });
 });
+
+describe("classifyAlternatives: a Brand's generic word (#168)", () => {
+  it("links 'Tuborg eller Carlsberg' with and without 'øl' to the same two Products", () => {
+    const productIds = (title: string) =>
+      classifyAlternatives(
+        new DeterministicOfferClassifier(),
+        {
+          title,
+          description: null,
+          isNonFood: false,
+          chainId: "netto",
+          existingProducts: [],
+          categories: INITIAL_CATEGORIES,
+        },
+        alternativeTitles(title, null),
+      ).map((alternative) => alternative.classification.productId);
+
+    expect(productIds("Tuborg eller Carlsberg")).toEqual(["prod:tuborg", "prod:carlsberg"]);
+    expect(productIds("Tuborg eller Carlsberg øl")).toEqual(["prod:tuborg", "prod:carlsberg"]);
+  });
+});
