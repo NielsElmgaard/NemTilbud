@@ -112,13 +112,13 @@ export function promoteProductCandidateToNonFood(
   return true;
 }
 
-interface BrandEntry {
+export interface BrandEntry {
   canonical: string;
   aliases: readonly string[];
   excludePatterns?: readonly RegExp[];
 }
 
-const KNOWN_BRANDS: readonly BrandEntry[] = [
+export const KNOWN_BRANDS: readonly BrandEntry[] = [
   // Sub-brands / specific lines listed before parent brands (e.g. Arla Kærgården -> Kærgården)
   { canonical: "Kærgården", aliases: ["arla kærgården", "kærgården", "kaergaarden"] },
   { canonical: "Lurpak", aliases: ["arla lurpak", "lurpak"] },

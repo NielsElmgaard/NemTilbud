@@ -1,0 +1,1261 @@
+{
+  "approval": {
+    "status": "draft",
+    "approvedBy": null,
+    "approvedOn": null
+  },
+  "entries": [
+    {
+      "id": "brand-0",
+      "text": "Chateauneuf du Pape",
+      "description": "14 % alc. 75 cl. Pr. l 198,67",
+      "chain": "lidl",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-1",
+      "text": "TO ØL IMPLOSION ALKOHOLFRI LAGER",
+      "description": "6 X 33 CL\nLiterpris 25,23.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "To Øl"
+    },
+    {
+      "id": "brand-2",
+      "text": "TO ØL IMPLOSION ALKOHOLFRI",
+      "description": "Amber Lager 0,5%, Lager 0,3 % eller IPA 0,3 %. 33 cl. Literpris 36,36.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "To Øl"
+    },
+    {
+      "id": "brand-3",
+      "text": "KOSKENKORVA ORGANIC VODKA",
+      "description": "70 cl. Literpris 128,50.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Koskenkorva"
+    },
+    {
+      "id": "brand-4",
+      "text": "DE LUZE XO FINE COGNAC",
+      "description": "50 cl. Literpris 999,90. BEGRÆNSET PARTI",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "De Luze"
+    },
+    {
+      "id": "brand-5",
+      "text": "Zonin Primitivo",
+      "description": "37,5-75 cl. Rødvin. Pr. liter max. 157,33",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Zonin"
+    },
+    {
+      "id": "brand-6",
+      "text": "Adobe Reserva",
+      "description": "Nyhed\nChile. 75 cl. Literpris 52,00. 1 flaske.",
+      "chain": "365discount",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Adobe Reserva",
+      "accepted": [
+        "Adobe"
+      ]
+    },
+    {
+      "id": "brand-7",
+      "text": "MÂCON-VILLAGES CAVE DE LUGNY",
+      "description": "Frankrig. 75 cl. Literpris 106,60. BEGRÆNSET PARTI",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Cave de Lugny"
+    },
+    {
+      "id": "brand-8",
+      "text": "JAMESON IRISH WHISKEY",
+      "description": "70 cl. Literpris 185,64.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Jameson"
+    },
+    {
+      "id": "brand-9",
+      "text": "Ceres",
+      "description": "6 x 33 cl. Literpris 10,10 + pant. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Ceres"
+    },
+    {
+      "id": "brand-10",
+      "text": "BOMBAY SAPPHIRE LONDON DRY GIN",
+      "description": "70 cl. Literpris 142,79.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Bombay Sapphire"
+    },
+    {
+      "id": "brand-11",
+      "text": "TALISKER 10 ÅRS SINGLE MALT WHISKY",
+      "description": "70 cl. Literpris 371,36.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Talisker"
+    },
+    {
+      "id": "brand-12",
+      "text": "Le Arche Amarone",
+      "description": "75 cl. Rødvin eller mousserende. Pr. liter 132,00",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Le Arche"
+    },
+    {
+      "id": "brand-13",
+      "text": "Oscar Haussmann",
+      "description": "75 cl. Rødvin eller hvidvin.\nPr. liter 60,00",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Oscar Haussmann"
+    },
+    {
+      "id": "brand-14",
+      "text": "Løgismose alkoholfri gløgg",
+      "description": "75 cl. + pant. Pr. liter 41,43",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Løgismose"
+    },
+    {
+      "id": "brand-15",
+      "text": "Tempranillo Cabernet Sauvignon",
+      "description": "10,5-12 % alc.\n3 l.\nPr. l 26,33",
+      "chain": "lidl",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-16",
+      "text": "BRANCA MENTA",
+      "description": "70 cl. Literpris 164,29.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Branca",
+      "accepted": [
+        "Branca Menta",
+        "Fernet-Branca"
+      ]
+    },
+    {
+      "id": "brand-17",
+      "text": "Diciotto Primitivo Puglia",
+      "description": "Italien, 75 cl, 18%\n99 point Italien Wineguy\n132.00 pr. liter",
+      "chain": "rema-1000",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Diciotto"
+    },
+    {
+      "id": "brand-18",
+      "text": "Jean Marie Garnier Bag-in-Box",
+      "description": "3 liter. Rødvin, hvidvin eller rosé.\nPr. liter 31,67",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Jean Marie Garnier"
+    },
+    {
+      "id": "brand-19",
+      "text": "Chablis AOP",
+      "description": "10-13 % alc.\n50-300 cl.\nPr. l maks. 198,00",
+      "chain": "lidl",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-20",
+      "text": "Anthon Berg jordbær i mousserende vin",
+      "description": "175-192.5 g Partivare. Max. 142.86 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Anthon Berg"
+    },
+    {
+      "id": "brand-21",
+      "text": "DOMAINE LEYRE-LOUP MORGON 2022",
+      "description": "Frankrig/Portugal/Spanien. 75 cl. Literpris 133,27. BEGRÆNSET ANTAL.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Domaine Leyre-Loup"
+    },
+    {
+      "id": "brand-22",
+      "text": "Van Volxem Riesling",
+      "description": "75 cl. Hvidvin. Pr. liter 118,67",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Van Volxem"
+    },
+    {
+      "id": "brand-23",
+      "text": "Marques de Caseres Cava",
+      "description": "75 cl. Rødvin eller mousserende. Pr. liter 132,00",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Marques de Caseres",
+      "accepted": [
+        "Marques de Caceres"
+      ]
+    },
+    {
+      "id": "brand-24",
+      "text": "FAUSTINO ICON GRAN RESERVA",
+      "description": "Smag Riojaen, der er nr. 17 på Wine Enthusiasts årlige top 100-liste med vine fra hele verden. Spanien. 75 cl. Literpris 266,60. BEGRÆNSET PARTI. PR. FLASKE",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Faustino"
+    },
+    {
+      "id": "brand-25",
+      "text": "ST FEUILLIEN TRIPEL",
+      "description": "DEN AUTENTISKE TRAPPISTØL FRA WESTMALLE\nWestmalle Dubbel er en klassisk belgisk trappistøl, brygget af munkene på Westmalle Klosteret. Den har en dyb ravfarve og en flot, cremet skumkrone. Øllen byder på komplekse smagsnoter af mørk frugt, karamel og krydderi, balanceret af en mild bitterhed og en tør finish. I munden oplever man en prikkende og fyldig fornemmelse.\n75 cl. Literpris 79,93.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "St Feuillien",
+      "accepted": [
+        "St. Feuillien"
+      ]
+    },
+    {
+      "id": "brand-26",
+      "text": "Rioja Bordon Reserva",
+      "description": "75 cl. Rødvin eller hvidvin.\nPr. liter 60,00",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Bordon",
+      "accepted": [
+        "Rioja Bordon"
+      ]
+    },
+    {
+      "id": "brand-27",
+      "text": "Vidal Fleury GSM",
+      "description": "75 cl. Rødvin. Pr. liter 66,67",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Vidal Fleury"
+    },
+    {
+      "id": "brand-28",
+      "text": "Pasqua Italiensk rød-, hvid- eller rosévin, 75 cl",
+      "description": "Villa Borghetti Pinot Grigio Rosé, 12%\nVilla Borghetti Soave Classico DOC, 12%\nPinot Grigio IGT, 12%\nVilla Borghetti Lapaccino Vino Rosso, 13.5%",
+      "chain": "rema-1000",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Pasqua"
+    },
+    {
+      "id": "brand-29",
+      "text": "SPIRITUSMARKED",
+      "description": "Absolut Vodka, Absolut Vodka Lime, Beefeater London Dry Gin, Beefeater London Pink Gin, Alkoholfri Beefeater Gin, Ballantine’s Finest Scotch Whisky eller Havana Club 3 Años Rom. 70 cl. Literpris 128,50.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-30",
+      "text": "HIGHLAND PARK 12 ÅRS SINGLE MALT SCOTCH WHISKY",
+      "description": "70 cl. Literpris 428,50.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Highland Park"
+    },
+    {
+      "id": "brand-31",
+      "text": "IN ME SAUVIGNON BLANC",
+      "description": "Italien. 75 cl. Literpris v/6 flasker 66,66.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "In Me"
+    },
+    {
+      "id": "brand-32",
+      "text": "LIMFJORDSPORTER",
+      "description": "Thy Whisky Fad 49 eller Ekstra Engelsk Lakrids. 50 cl. Literpris 59,90.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-33",
+      "text": "Château Grand Puch Bordeaux",
+      "description": "75 cl. Rødvin eller hvidvin. Pr. liter 66,67",
+      "chain": "netto",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Château Grand Puch",
+      "accepted": [
+        "Grand Puch"
+      ]
+    },
+    {
+      "id": "brand-34",
+      "text": "CASALFORTE VALPOLICELLA RIPASSO",
+      "description": "Italien. 75 cl. Literpris 79,93.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Casalforte"
+    },
+    {
+      "id": "brand-35",
+      "text": "COMTE DE BALLAIGNE CHABLIS",
+      "description": "Prøv en elegant vin med stor dybde og charme. Den passer perfekt til rødt kød såsom bøf, lam og vildt\nFrankrig. 75 cl. Literpris 133,27. BEGRÆNSET PARTI\nSaint-Estéphe:\nVinous 94 Pts,\nDecanter 92 Pts,\nJames Suckling 92 Pts,\nTerre de Vins 93 Pts.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Comte de Ballaigne"
+    },
+    {
+      "id": "brand-36",
+      "text": "Bagatella Zinfandel",
+      "description": "Italien, Frankrig eller Spanien. 75 cl. Literpris 78,67. 1 flaske.",
+      "chain": "365discount",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Bagatella"
+    },
+    {
+      "id": "brand-37",
+      "text": "Valpolicella Classico Rip",
+      "description": "12,5-14,5 % alc.\n75 cl.\nPr. l 100,00",
+      "chain": "lidl",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-38",
+      "text": "Barolo",
+      "description": "14-15,5 % alc. 75 cl. Pr. l 158,67",
+      "chain": "lidl",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": null
+    },
+    {
+      "id": "brand-39",
+      "text": "Chester Falls Zinfandel",
+      "description": "USA eller New Zealand. 75 cl. Literpris 66,67. 1 flaske.",
+      "chain": "365discount",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Chester Falls"
+    },
+    {
+      "id": "brand-40",
+      "text": "FERNET-BRANCA",
+      "description": "70 cl. Literpris 164,29.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Fernet-Branca",
+      "accepted": [
+        "Branca"
+      ]
+    },
+    {
+      "id": "brand-41",
+      "text": "Baileys tærter",
+      "description": "175-192.5 g Partivare. Max. 142.86 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Baileys"
+    },
+    {
+      "id": "brand-42",
+      "text": "FRESCOBALDI ALBIZZIA TOSCANA",
+      "description": "Italien. 75 cl. Literpris 106,60.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Frescobaldi"
+    },
+    {
+      "id": "brand-43",
+      "text": "CESARI PINOT GRIGIO",
+      "description": "Italien. 75 cl. Literpris 79,93.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Cesari"
+    },
+    {
+      "id": "brand-44",
+      "text": "LA MAISON DU CRÉMANT DE BOURGOGNE",
+      "description": "Frankrig. Brut, Demi-Sec eller Rosé. 75 cl. Literpris 119,93. Brut: Din Vinguide Godt Køb. Demi-Sec: Vinbladet: Anbefalet + 4 stjerner. Nyd en mousserende vin med fine perler og kompleks smag af citrus, æble, hvide blomster og brioche – skøn som aperitif",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "La Maison du Crémant"
+    },
+    {
+      "id": "brand-45",
+      "text": "THE BOTANIST ISLAY DRY GIN",
+      "description": "70 cl. Literpris 285,64.",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "The Botanist",
+      "accepted": [
+        "Botanist"
+      ]
+    },
+    {
+      "id": "brand-46",
+      "text": "LA MASSERIETTA BAROLO",
+      "description": "Frankrig, Italien. 75 cl. Literpris 119,93. BEGRÆNSET PARTI",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "La Masserietta"
+    },
+    {
+      "id": "brand-47",
+      "text": "LALANDE DE POMEROL CHÂTEAU TOUR DE BOSSUET",
+      "description": "Frankrig, Italien. 75 cl. Literpris 119,93. BEGRÆNSET PARTI",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Château Tour de Bossuet",
+      "accepted": [
+        "Tour de Bossuet"
+      ]
+    },
+    {
+      "id": "brand-48",
+      "text": "Leffe",
+      "description": "Literpris 36,36 + pant. 1 flaske/dåse.",
+      "chain": "365discount",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Leffe"
+    },
+    {
+      "id": "brand-49",
+      "text": "DIPLOMATICO MANTUANO ROM",
+      "description": "Jack Daniel’s: Old No. 7 Whiskey, Tennessee Honey Liqueur eller Tennessee Apple Liqueur. 70 cl. Literpris 257,07. BEGRÆNSET PARTI",
+      "chain": "meny",
+      "categoryId": "oel-vin-og-spiritus",
+      "brand": "Diplomatico"
+    },
+    {
+      "id": "brand-50",
+      "text": "FERSK FRITGÅENDE JULIANE ANDEBRYST MED SKIND",
+      "description": "Max. kg pris 174,75.",
+      "chain": "meny",
+      "categoryId": "koed-og-fjerkrae",
+      "brand": "Juliane"
+    },
+    {
+      "id": "brand-51",
+      "text": "STEFF HOULBERG MAXI",
+      "description": "Flere varianter. 360-450 g. Max. kg pris 105,56. Frost",
+      "chain": "meny",
+      "categoryId": "paalaeg-og-koel",
+      "brand": "Steff Houlberg"
+    },
+    {
+      "id": "brand-52",
+      "text": "Cillit Bang rengøringsmiddel",
+      "description": "500-750 ml. Literpris maks. 50,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "husholdning",
+      "brand": "Cillit Bang"
+    },
+    {
+      "id": "brand-53",
+      "text": "CRELANDO Kontorarikler",
+      "description": "Hæftemaskine, hulmaskine eller tapedispenser.",
+      "chain": "lidl",
+      "categoryId": "nonfood-og-diverse",
+      "brand": "Crelando"
+    },
+    {
+      "id": "brand-54",
+      "text": "Irma sauce",
+      "description": "Flere varianter. 245-260 g. Kg-pris maks. 48,98. 1 glas.",
+      "chain": "365discount",
+      "categoryId": "kolonial-og-konserves",
+      "brand": "Irma"
+    },
+    {
+      "id": "brand-55",
+      "text": "DANSK RØDKÅL",
+      "description": null,
+      "chain": "meny",
+      "categoryId": "frugt-og-groent",
+      "brand": null
+    },
+    {
+      "id": "brand-56",
+      "text": "Pepsi Max*",
+      "description": "150 cl. Literpris 6,67 + pant. 1 flaske.",
+      "chain": "365discount",
+      "categoryId": "drikkevarer",
+      "brand": "Pepsi",
+      "accepted": [
+        "Pepsi Max"
+      ]
+    },
+    {
+      "id": "brand-57",
+      "text": "Bakersfield morgenstykker",
+      "description": "600 g. Pr. kg 16,67",
+      "chain": "netto",
+      "categoryId": "broed-og-bagvaerk",
+      "brand": "Bakersfield"
+    },
+    {
+      "id": "brand-58",
+      "text": "Malaco LAGERMAN KONFEKT",
+      "description": "STOR POSE 520 G. Kg pris 86,54. BEGRÆNSET PARTI",
+      "chain": "meny",
+      "categoryId": "slik-og-snacks",
+      "brand": "Malaco"
+    },
+    {
+      "id": "brand-59",
+      "text": "Stuhr shampoo",
+      "description": "200 ml. Literpris 195,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "personlig-pleje",
+      "brand": "Stuhr"
+    },
+    {
+      "id": "brand-60",
+      "text": "Arla sødmælk 3.5%",
+      "description": "Ved køb af flere end 6 stk. pr. variant pr. dag er prisen op til 14.95 pr. stk.\n½-1 liter\nMax. 7.90 pr. liter",
+      "chain": "rema-1000",
+      "categoryId": "maelk-og-mejeri",
+      "brand": "Arla"
+    },
+    {
+      "id": "brand-61",
+      "text": "GALBANI",
+      "description": "L’Ovale extra creamy, Mascarpone eller Le Brie gourmet. 200-250 g. Max. kg pris 110,00.",
+      "chain": "meny",
+      "categoryId": "ost",
+      "brand": "Galbani"
+    },
+    {
+      "id": "brand-62",
+      "text": "Kærgården original let",
+      "description": "200 g.\nPr. kg 37,50\nMax. 6 stk. pr. variant pr. kunde pr. dag til denne pris",
+      "chain": "netto",
+      "categoryId": "smoer-og-blandingsprodukter",
+      "brand": "Kærgården"
+    },
+    {
+      "id": "brand-63",
+      "text": "hele kaffebønner*",
+      "description": "350-500 g. Kg-pris maks. 140,00. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "kaffe-og-te",
+      "brand": null
+    },
+    {
+      "id": "brand-64",
+      "text": "DALOON FORÅRSRULLER",
+      "description": "Til pande, Til ovn eller Kylling til ovn. 600-720 g. Max. kg pris 46,67. Frost",
+      "chain": "meny",
+      "categoryId": "frost",
+      "brand": "Daloon"
+    },
+    {
+      "id": "brand-65",
+      "text": "ØGO økologisk marmelade",
+      "description": "275 g. Jordbær, hindbær eller solbær. Pr. kg 58,18",
+      "chain": "netto",
+      "categoryId": "morgenmad",
+      "brand": "ØGO"
+    },
+    {
+      "id": "brand-66",
+      "text": "Coop sild",
+      "description": "245-490 g. Kg-pris maks. 69,39. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "fisk-og-skaldyr",
+      "brand": "Coop"
+    },
+    {
+      "id": "brand-67",
+      "text": "GESTUS DANSKE FRILANDSÆG",
+      "description": "8 stk. Stk. pris 2,75.",
+      "chain": "meny",
+      "categoryId": "skrabeaeg-og-aeg",
+      "brand": "Gestus"
+    },
+    {
+      "id": "brand-68",
+      "text": "ØGO økologisk grødris",
+      "description": "500 g.\nPr. kg 30,00",
+      "chain": "netto",
+      "categoryId": "pasta-ris-og-korn",
+      "brand": "ØGO"
+    },
+    {
+      "id": "brand-69",
+      "text": "Libero UP&GO BLEER",
+      "description": "Flere varianter. 20-43 stk. Max. stk. pris 4,00.",
+      "chain": "meny",
+      "categoryId": "baby-og-smaaboern",
+      "brand": "Libero"
+    },
+    {
+      "id": "brand-70",
+      "text": "MADVÆRKET Økologisk flæskesteg",
+      "description": "Pr. 1/2 kg\nPr. kg 98,00",
+      "chain": "lidl",
+      "categoryId": "koed-og-fjerkrae",
+      "brand": "MADVÆRKET"
+    },
+    {
+      "id": "brand-71",
+      "text": "Irma Marie postej",
+      "description": "100-200 g. Kg-pris maks. 150,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "paalaeg-og-koel",
+      "brand": "Irma"
+    },
+    {
+      "id": "brand-72",
+      "text": "RODALON",
+      "description": "Flere varianter. 440-470 g. 700-1000 ml. Max. kg pris 90,80 Max. literpris 57,07. Pris pr. vask 4,00.",
+      "chain": "meny",
+      "categoryId": "husholdning",
+      "brand": "Rodalon"
+    },
+    {
+      "id": "brand-73",
+      "text": "TREFL Stablespil",
+      "description": "42 træklodser til at stable tårn eller bygge med.",
+      "chain": "lidl",
+      "categoryId": "nonfood-og-diverse",
+      "brand": "Trefl"
+    },
+    {
+      "id": "brand-74",
+      "text": "Vendelbo Kirsebærsauce",
+      "description": "500 g\n18.00 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "kolonial-og-konserves",
+      "brand": "Vendelbo"
+    },
+    {
+      "id": "brand-75",
+      "text": "Rød peberfrugt",
+      "description": "Klasse 1.\nPr. stk. 6,00",
+      "chain": "lidl",
+      "categoryId": "frugt-og-groent",
+      "brand": null
+    },
+    {
+      "id": "brand-76",
+      "text": "Blue Keld",
+      "description": "100 cl. Literpris 5,00 + pant. 1 flaske.\n1 liter",
+      "chain": "365discount",
+      "categoryId": "drikkevarer",
+      "brand": "Blue Keld"
+    },
+    {
+      "id": "brand-77",
+      "text": "Coop mazarintærte*",
+      "description": "200-275 g. Kg-pris maks. 60,00. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "broed-og-bagvaerk",
+      "brand": "Coop"
+    },
+    {
+      "id": "brand-78",
+      "text": "KiMs FRANSKE KARTOFLER",
+      "description": "PR. POSE\n100-160 g. Max. kg pris 99,50.",
+      "chain": "meny",
+      "categoryId": "slik-og-snacks",
+      "brand": "KiMs"
+    },
+    {
+      "id": "brand-79",
+      "text": "Palmolive deodorant",
+      "description": "64-72 stk/50 ml.\nPr. liter 0,19 /pr. stk max. 240,00",
+      "chain": "netto",
+      "categoryId": "personlig-pleje",
+      "brand": "Palmolive"
+    },
+    {
+      "id": "brand-80",
+      "text": "Arla ØKOLOGISK YMER",
+      "description": "Flere varianter. 1 kg. 1 liter.",
+      "chain": "meny",
+      "categoryId": "maelk-og-mejeri",
+      "brand": "Arla"
+    },
+    {
+      "id": "brand-81",
+      "text": "Guld",
+      "description": "150-200 g. Pr. kg maks. 133,33",
+      "chain": "lidl",
+      "categoryId": "ost",
+      "brand": "Guld"
+    },
+    {
+      "id": "brand-82",
+      "text": "KÆRGÅRDEN",
+      "description": "Original eller Let. 200 g. Kg pris 44,75. Max. 4 stk. pr. kunde pr. dag. Herefter er prisen 23,95 pr. stk.",
+      "chain": "meny",
+      "categoryId": "smoer-og-blandingsprodukter",
+      "brand": "Kærgården"
+    },
+    {
+      "id": "brand-83",
+      "text": "Cirkel",
+      "description": "80-100 g. Kg-pris maks. 375,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "kaffe-og-te",
+      "brand": "Cirkel",
+      "accepted": [
+        "Cirkel Kaffe"
+      ]
+    },
+    {
+      "id": "brand-84",
+      "text": "Grøn Balance ISPINDE",
+      "description": "Flere varianter. 750 ml 4-10 stk. Literpris 46,67 Max. stk. pris 8,75. Frost",
+      "chain": "meny",
+      "categoryId": "frost",
+      "brand": "Grøn Balance"
+    },
+    {
+      "id": "brand-85",
+      "text": "DIN LIKØR CREMET HONNING",
+      "description": "Hindbær, Chokolade & Hasselnød eller Ingefær & Citron. 250 g. Kg pris 220,00.",
+      "chain": "meny",
+      "categoryId": "morgenmad",
+      "brand": "Din Likør"
+    },
+    {
+      "id": "brand-86",
+      "text": "Navito panerede fisk",
+      "description": "400 g. Pr. kg 37,50",
+      "chain": "netto",
+      "categoryId": "fisk-og-skaldyr",
+      "brand": "Navito"
+    },
+    {
+      "id": "brand-87",
+      "text": "Dava økologiske æg",
+      "description": "8 stk. Str. M/L.\nPr. stk. 2,50\nMax. 4 bakker pr. kunde pr. dag til denne pris",
+      "chain": "netto",
+      "categoryId": "skrabeaeg-og-aeg",
+      "brand": "Dava"
+    },
+    {
+      "id": "brand-88",
+      "text": "Xtra! pasta",
+      "description": "500 g. Kg-pris 10,00. 1 pose.",
+      "chain": "365discount",
+      "categoryId": "pasta-ris-og-korn",
+      "brand": "Xtra!",
+      "accepted": [
+        "X-tra"
+      ]
+    },
+    {
+      "id": "brand-89",
+      "text": "Semper to go grød",
+      "description": "90 g. Kg-pris 83,33. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "baby-og-smaaboern",
+      "brand": "Semper"
+    },
+    {
+      "id": "brand-90",
+      "text": "HIMMERLAND HEL KYLLING",
+      "description": "Brystfilet: Med eller uden skind. Max. kg pris 189,90.",
+      "chain": "meny",
+      "categoryId": "koed-og-fjerkrae",
+      "brand": "Himmerland"
+    },
+    {
+      "id": "brand-91",
+      "text": "Salatmesteren pålægssalat",
+      "description": "150 g. Pr. kg 80,00 + PRIS 10:- Pr. kg 66,67 Gælder kun med Netto+ appen",
+      "chain": "netto",
+      "categoryId": "paalaeg-og-koel",
+      "brand": "Salatmesteren"
+    },
+    {
+      "id": "brand-92",
+      "text": "NEOPHOS ADDITIVER",
+      "description": "Flere varianter. 250-400 ml 1 stk. Max. literpris v/2 stk. 110,00 Stk. pris v/2 stk. 27,50.",
+      "chain": "meny",
+      "categoryId": "husholdning",
+      "brand": "Neophos"
+    },
+    {
+      "id": "brand-93",
+      "text": "CRELANDO Notesbog",
+      "description": "[ A ] A5. 2 stk. [ B ] A6. 3 stk.",
+      "chain": "lidl",
+      "categoryId": "nonfood-og-diverse",
+      "brand": "Crelando"
+    },
+    {
+      "id": "brand-94",
+      "text": "Løgismose gløggmix",
+      "description": "100 g. Pr. kg 180,00",
+      "chain": "netto",
+      "categoryId": "kolonial-og-konserves",
+      "brand": "Løgismose"
+    },
+    {
+      "id": "brand-95",
+      "text": "Daddel-cherrytomater",
+      "description": "Klasse 1. 500 g. Pr. kg 30,00",
+      "chain": "lidl",
+      "categoryId": "frugt-og-groent",
+      "brand": null
+    },
+    {
+      "id": "brand-96",
+      "text": "Valsølille juice",
+      "description": "850 ml. Literpris 29,41 + pant. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "drikkevarer",
+      "brand": "Valsølille"
+    },
+    {
+      "id": "brand-97",
+      "text": "SPANGSBERG FLØDEBOLLER",
+      "description": "Flere varianter. 124 g. Kg pris 225,81.\nMEDLEMPRIS* Kg pris 117,42",
+      "chain": "meny",
+      "categoryId": "broed-og-bagvaerk",
+      "brand": "Spangsberg"
+    },
+    {
+      "id": "brand-98",
+      "text": "Anthon Berg Guldæske",
+      "description": "155-200 g. Kg-pris maks. 354,84 1 æske.",
+      "chain": "365discount",
+      "categoryId": "slik-og-snacks",
+      "brand": "Anthon Berg"
+    },
+    {
+      "id": "brand-99",
+      "text": "TENA",
+      "description": "Bind eller Trusseindlæg. Flere varianter. 6-60 stk. Max. stk. pris v/3 stk. 5,55.",
+      "chain": "meny",
+      "categoryId": "personlig-pleje",
+      "brand": "Tena"
+    },
+    {
+      "id": "brand-100",
+      "text": "Arla24 sødmælk",
+      "description": "1 liter. Literpris 4,95. 1 stk.\nMaks. 3 stk. pr. kunde",
+      "chain": "365discount",
+      "categoryId": "maelk-og-mejeri",
+      "brand": "Arla",
+      "accepted": [
+        "Arla24"
+      ]
+    },
+    {
+      "id": "brand-101",
+      "text": "CHEASY SKÆREOST",
+      "description": "Flere varianter. 450-550 g. Max. kg pris 88,78.",
+      "chain": "meny",
+      "categoryId": "ost",
+      "brand": "Cheasy"
+    },
+    {
+      "id": "brand-102",
+      "text": "Lurpak plantebaseret",
+      "description": "200 g\nVed køb af flere end 6 stk. pr. variant pr. dag er prisen 19.95 pr. stk.\n35.00 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "smoer-og-blandingsprodukter",
+      "brand": "Lurpak"
+    },
+    {
+      "id": "brand-103",
+      "text": "ØGO økologiske espresso helbønner",
+      "description": "400 g. Pr. kg 122,50",
+      "chain": "netto",
+      "categoryId": "kaffe-og-te",
+      "brand": "ØGO"
+    },
+    {
+      "id": "brand-104",
+      "text": "Bistronne andefedt",
+      "description": "SPOT Dyb-frost\n300 g.\nPr. kg 66,67",
+      "chain": "netto",
+      "categoryId": "frost",
+      "brand": "Bistronne"
+    },
+    {
+      "id": "brand-105",
+      "text": "Kellogg's morgenmad",
+      "description": "Flere varianter. 330-500 g. Kg-pris maks. 96,97. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "morgenmad",
+      "brand": "Kellogg's"
+    },
+    {
+      "id": "brand-106",
+      "text": "REMA 1000 Sildefileter",
+      "description": "Frost\n400 g\n62.50 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "fisk-og-skaldyr",
+      "brand": "REMA 1000"
+    },
+    {
+      "id": "brand-107",
+      "text": "DAVA Skrabeæg",
+      "description": "M/L. 8 stk. Pr. stk. 1,00 Maks. 3 bk. pr. kunde.",
+      "chain": "lidl",
+      "categoryId": "skrabeaeg-og-aeg",
+      "brand": "Dava"
+    },
+    {
+      "id": "brand-108",
+      "text": "Kitchen Joy jasminris",
+      "description": "750 g.\nPr. kg 13,33",
+      "chain": "netto",
+      "categoryId": "pasta-ris-og-korn",
+      "brand": "Kitchen Joy"
+    },
+    {
+      "id": "brand-109",
+      "text": "LIBERO TOUCH BLEER",
+      "description": "Flere varianter. 24-40 stk. Max. stk. pris 3,75.",
+      "chain": "meny",
+      "categoryId": "baby-og-smaaboern",
+      "brand": "Libero"
+    },
+    {
+      "id": "brand-110",
+      "text": "Salling Princip berberi andebryst",
+      "description": "And uden omveje Salling Princip berberi andebryst er en nem og hurtig måde at tilberede and på. Anden er klækket og opdrættet i Pays de la Loire-dalen i Frankrig og er af racen berberiand. Berberianden er kendt for et stort brystfylde og mindre fedtlag end andre ænder.",
+      "chain": "netto",
+      "categoryId": "koed-og-fjerkrae",
+      "brand": "Salling Princip",
+      "accepted": [
+        "Salling"
+      ]
+    },
+    {
+      "id": "brand-111",
+      "text": "PEKA FLØDEKARTOFLER",
+      "description": "Original eller Rød Peber. Kg pris 29,97.",
+      "chain": "meny",
+      "categoryId": "paalaeg-og-koel",
+      "brand": "Peka"
+    },
+    {
+      "id": "brand-112",
+      "text": "FIXA BAGEPAPIR I ARK",
+      "description": "24 stk. Stk. pris 0,33.\nPR. STK.\nMEDLEMSPRIS*\nPR. STK.\nStk. pris 0,16 Max. 4 Stk. pr. kunde",
+      "chain": "meny",
+      "categoryId": "husholdning",
+      "brand": "Fixa"
+    },
+    {
+      "id": "brand-113",
+      "text": "CRIVIT Løbesko",
+      "description": "Super pris\nEVA-skum i hæl (7 mm) og forfod (5 mm). Stødabsorberende. 36-46.",
+      "chain": "lidl",
+      "categoryId": "nonfood-og-diverse",
+      "brand": "Crivit"
+    },
+    {
+      "id": "brand-114",
+      "text": "MAX'S WORLD Hundepaté",
+      "description": "12 x 100 g. Pr. kg 29,17",
+      "chain": "lidl",
+      "categoryId": "kolonial-og-konserves",
+      "brand": "Max's World"
+    },
+    {
+      "id": "brand-115",
+      "text": "MUTTI TOMATER",
+      "description": "Flere varianter. 130-400 g. Max. kg pris 92,31. PR. STK.",
+      "chain": "meny",
+      "categoryId": "frugt-og-groent",
+      "brand": "Mutti"
+    },
+    {
+      "id": "brand-116",
+      "text": "Innocent SHOT",
+      "description": "Flere varianter. 400-900 ml. Max. literpris 62,50. Køl",
+      "chain": "meny",
+      "categoryId": "drikkevarer",
+      "brand": "Innocent"
+    },
+    {
+      "id": "brand-117",
+      "text": "Schulstad Signaturbrød",
+      "description": "750-850 g. Kg-pris maks. 20,00. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "broed-og-bagvaerk",
+      "brand": "Schulstad"
+    },
+    {
+      "id": "brand-118",
+      "text": "Änglamark økologisk chokolade",
+      "description": "100 g. Kg-pris 250,00. 1 plade.",
+      "chain": "365discount",
+      "categoryId": "slik-og-snacks",
+      "brand": "Änglamark"
+    },
+    {
+      "id": "brand-119",
+      "text": "Neutral krops- eller hårpleje",
+      "description": "50-500 ml. Literpris maks. 400,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "personlig-pleje",
+      "brand": "Neutral"
+    },
+    {
+      "id": "brand-120",
+      "text": "REMA 1000 kondenseret mælk",
+      "description": "Max. 54.55 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "maelk-og-mejeri",
+      "brand": "REMA 1000"
+    },
+    {
+      "id": "brand-121",
+      "text": "Mammen skæreost",
+      "description": "STORT STYKKE\n1,08-1,540 kg.\nPr. kg max. 91,67",
+      "chain": "netto",
+      "categoryId": "ost",
+      "brand": "Mammen"
+    },
+    {
+      "id": "brand-122",
+      "text": "BECEL FLYDENDE ORIGINAL",
+      "description": "250-500 g. 500 ml. Max. kg pris 60,00 Literpris 30,00.",
+      "chain": "meny",
+      "categoryId": "smoer-og-blandingsprodukter",
+      "brand": "Becel"
+    },
+    {
+      "id": "brand-123",
+      "text": "Merrild instant",
+      "description": "120-500 g\nVed køb af flere end 6 stk. pr. variant pr. dag er prisen op til 74.00 pr. stk.\nMax. 366.67 pr. kg",
+      "chain": "rema-1000",
+      "categoryId": "kaffe-og-te",
+      "brand": "Merrild"
+    },
+    {
+      "id": "brand-124",
+      "text": "DELUXE Pistacieis",
+      "description": "Deluxe pistacieis er udnævnt af Testkøkkenet som testvinder 2. september 2026.\n200 g. Pr. kg 125,00",
+      "chain": "lidl",
+      "categoryId": "frost",
+      "brand": "Deluxe"
+    },
+    {
+      "id": "brand-125",
+      "text": "Nutella*",
+      "description": "200 g. Kg-pris 125,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "morgenmad",
+      "brand": "Nutella"
+    },
+    {
+      "id": "brand-126",
+      "text": "GESTUS RØGET LAKS I SKIVER",
+      "description": "200 g. Kg pris 250,00.",
+      "chain": "meny",
+      "categoryId": "fisk-og-skaldyr",
+      "brand": "Gestus"
+    },
+    {
+      "id": "brand-127",
+      "text": "Skrabeæg M/L",
+      "description": "10 stk.\n1.50 pr. stk.\nVed køb af flere end 6 stk. pr. dag er prisen 31.95 pr. stk.",
+      "chain": "rema-1000",
+      "categoryId": "skrabeaeg-og-aeg",
+      "brand": null
+    },
+    {
+      "id": "brand-128",
+      "text": "Irma fyldt pasta",
+      "description": "200 g. Kg-pris 100,00. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "pasta-ris-og-korn",
+      "brand": "Irma"
+    },
+    {
+      "id": "brand-129",
+      "text": "LIBERO COMFORT",
+      "description": "Flere varianter. 20-43 stk. Max. stk. pris 4,00.",
+      "chain": "meny",
+      "categoryId": "baby-og-smaaboern",
+      "brand": "Libero"
+    },
+    {
+      "id": "brand-130",
+      "text": "GESTUS DANSK KYLLINGE-BRYSTFILET",
+      "description": "STOR PAKKE\nSKARP PRIS\nKg pris 79,98.",
+      "chain": "meny",
+      "categoryId": "koed-og-fjerkrae",
+      "brand": "Gestus"
+    },
+    {
+      "id": "brand-131",
+      "text": "HEINZ TOMATKETCHUP",
+      "description": "Tomatketchup: Classic eller Økologisk. 395-1000 g. Max. kg pris 75,95. PR. STK.",
+      "chain": "meny",
+      "categoryId": "paalaeg-og-koel",
+      "brand": "Heinz"
+    },
+    {
+      "id": "brand-132",
+      "text": "Xtra! skraldeposer",
+      "description": "20 stk. Stk.-pris 0,30. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "husholdning",
+      "brand": "Xtra!",
+      "accepted": [
+        "X-tra"
+      ]
+    },
+    {
+      "id": "brand-133",
+      "text": "Konfettikanon",
+      "description": "30 cm. 20:- 60 cm. 30:-",
+      "chain": "netto",
+      "categoryId": "nonfood-og-diverse",
+      "brand": null
+    },
+    {
+      "id": "brand-134",
+      "text": "ULTIMATE SPEED Bagagerums-taske eller -måtte",
+      "description": null,
+      "chain": "lidl",
+      "categoryId": "kolonial-og-konserves",
+      "brand": "Ultimate Speed"
+    },
+    {
+      "id": "brand-135",
+      "text": "ØGO økologiske appelsiner",
+      "description": "1 kg. Udenlandske.",
+      "chain": "netto",
+      "categoryId": "frugt-og-groent",
+      "brand": "ØGO"
+    },
+    {
+      "id": "brand-136",
+      "text": "Monster Energy",
+      "description": "50 cl. Literpris 28,00 + pant. 1 dåse.\nIkke egnet til børn",
+      "chain": "365discount",
+      "categoryId": "drikkevarer",
+      "brand": "Monster Energy",
+      "accepted": [
+        "Monster"
+      ]
+    },
+    {
+      "id": "brand-137",
+      "text": "Valsemøllen BRØDBLANDING",
+      "description": "Flere varianter. 350-2000 g. Max. kg pris 57,14. Max. kg pris 42,86 Max. 4 Stk. pr. kunde",
+      "chain": "meny",
+      "categoryId": "broed-og-bagvaerk",
+      "brand": "Valsemøllen"
+    },
+    {
+      "id": "brand-138",
+      "text": "nødder",
+      "description": "100-300 g. Kg-pris maks. 350,00. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "slik-og-snacks",
+      "brand": null
+    },
+    {
+      "id": "brand-139",
+      "text": "Kleenex",
+      "description": "64-72 stk/50 ml.\nPr. liter 0,19 /pr. stk max. 240,00",
+      "chain": "netto",
+      "categoryId": "personlig-pleje",
+      "brand": "Kleenex"
+    },
+    {
+      "id": "brand-140",
+      "text": "Oatly havredrik",
+      "description": "1 liter.",
+      "chain": "netto",
+      "categoryId": "maelk-og-mejeri",
+      "brand": "Oatly"
+    },
+    {
+      "id": "brand-141",
+      "text": "ØGO økologisk skæreost",
+      "description": "468-572 g. Danbo mellemlagret 45+. Pr. kg max. 106,84",
+      "chain": "netto",
+      "categoryId": "ost",
+      "brand": "ØGO"
+    },
+    {
+      "id": "brand-142",
+      "text": "Coop smør",
+      "description": "200 g. Kg-pris 24,75. 1 pakke.\nMaks. 3 pakker pr. kunde",
+      "chain": "365discount",
+      "categoryId": "smoer-og-blandingsprodukter",
+      "brand": "Coop"
+    },
+    {
+      "id": "brand-143",
+      "text": "STARBUCKS KAPSLER",
+      "description": "Flere varianter. 10 stk. Stk. pris 2,80.",
+      "chain": "meny",
+      "categoryId": "kaffe-og-te",
+      "brand": "Starbucks"
+    },
+    {
+      "id": "brand-144",
+      "text": "Gustav landand",
+      "description": "Dybfrost.\n3000 g.\nKg-pris 26,33.\n1 stk.",
+      "chain": "365discount",
+      "categoryId": "frost",
+      "brand": "Gustav"
+    },
+    {
+      "id": "brand-145",
+      "text": "Irma økologisk marmelade",
+      "description": "Flere varianter. 375 g. Kg-pris 104,00. 1 stk.",
+      "chain": "365discount",
+      "categoryId": "morgenmad",
+      "brand": "Irma"
+    },
+    {
+      "id": "brand-146",
+      "text": "Gravad laks",
+      "description": "100 g.\nPr. kg 180,00",
+      "chain": "netto",
+      "categoryId": "fisk-og-skaldyr",
+      "brand": null
+    },
+    {
+      "id": "brand-147",
+      "text": "Skrabeæg",
+      "description": "Str. M/L. 10 stk.Stk.-pris 2,50. 1 bakke.",
+      "chain": "365discount",
+      "categoryId": "skrabeaeg-og-aeg",
+      "brand": null
+    },
+    {
+      "id": "brand-148",
+      "text": "PAMA Grødris",
+      "description": "Fast lav pris\n450 g. Pr. kg 44,33",
+      "chain": "lidl",
+      "categoryId": "pasta-ris-og-korn",
+      "brand": "Pama"
+    },
+    {
+      "id": "brand-149",
+      "text": "Xtra! frikadeller",
+      "description": "200-250 g. Kg-pris maks. 75,00. 1 pakke.",
+      "chain": "365discount",
+      "categoryId": "koed-og-fjerkrae",
+      "brand": "Xtra!",
+      "accepted": [
+        "X-tra"
+      ]
+    }
+  ]
+}
