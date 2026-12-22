@@ -3,6 +3,7 @@ import { INITIAL_CATEGORIES } from "../../src/server/db/seed.js";
 import {
   computeOfferNormalizedKey,
   DeterministicOfferClassifier,
+  extractBrand,
   slugifyDanish,
   type OfferClassificationInput,
 } from "../../src/server/matching/offer-classifier.js";
@@ -358,5 +359,58 @@ describe("slugifyDanish folds accented letters to their base letter (#138)", () 
     const accented = classifyTitle("Château X 2024");
     const plain = classifyTitle("Chateau X 2024");
     expect(accented.normalizedKey).toBe(plain.normalizedKey);
+  });
+});
+
+describe("Brands found in several Offers (#165)", () => {
+  // prettier-ignore
+  const brands = [
+    "Irma", "ØGO", "DELUXE", "ESMARA", "TRONIC", "ULTIMATE SPEED", "BELBAKE",
+    "BUTCHER'S", "CRELANDO", "PÅLÆKKER", "Omhu", "Bistronne", "Premieur", "CIEN",
+    "DENTALUX", "FIN CARRÉ", "SAVOURY", "CULINEA", "ALESTO", "GELATELLI", "J. D. GROSS",
+    "MAX'S WORLD", "MILA'S WORLD", "Harvest Best", "Navito", "Super Kræs",
+    "Salatmesteren", "Rose", "Aarstiderne", "Den Gamle Fabrik", "Glyngøre", "Mou",
+    "Royal Greenland", "Odense", "Spangsberg", "Ama", "Bornholmergrisen", "Gustav",
+    "Julius", "Højer", "Katjes", "Matilde", "Nordthy", "Nutella", "Peka", "Them",
+    "Becel", "Canard Martín", "Dan Cake", "Dansukker", "Dava", "Dolmio", "Fazer",
+    "Frijsenborg", "Fynbo", "Galle & Jessen", "Himmerland", "Häagen-Dazs", "LU",
+    "Mammen", "Nørmark", "Paradiso", "Sæby", "Søndergaard", "Urtekram", "Yoggi",
+    "Café Noir", "L'Or", "Cocio", "Cirkel Kaffe", "Starbucks", "Ribena", "Valsølille",
+    "God Morgen", "Leffe", "Grimbergen", "Hoegaarden", "Jacobsen", "Svaneke", "To Øl",
+    "1664", "Corona", "Aalborg", "Linie", "Gammel Dansk", "Fernet-Branca", "Baileys",
+    "Malfy", "Talisker", "De Luze", "Faustino", "Le Preare", "Pasqua",
+    "Olivier & Lafont", "Barão de Vilar", "Casalforte", "Collosorbo", "Frescobaldi",
+    "Penfolds", "Cockburn's", "Guigal", "Le Arche", "M. Chapoutier", "Røsnæs",
+    "Vignobles Lacheteau", "3 Generazioni", "Cà dei Nani", "Gran Appasso", "In Me",
+    "Le Ragose", "Cesari", "Terre di Verona", "Vileda", "Asp-Holmblad", "Neophos",
+    "Vanish", "Kleenex", "Palmolive", "Elvital", "Sheba", "Perfect Fit",
+  ];
+
+  it("recognises every approved Brand, also in capitals", () => {
+    expect(new Set(brands).size).toBe(121);
+    for (const brand of brands) {
+      expect(classifyTitle(`${brand} vare`).brand).toBe(brand);
+      expect(classifyTitle(`${brand.toUpperCase()} VARE`).brand).toBe(brand);
+    }
+  });
+
+  it.each([
+    ["Rose kyllingebrystfilet", "Rose"],
+    ["Rose rosévin", null],
+    ["Rose med glimmer", null],
+    ["Julius Fersk andebryst", "Julius"],
+    ["De 5 Gaarde Julius julebryg", null],
+    ["Cirkel", "Cirkel Kaffe"],
+    ["Cirkel Kaffe hele bønner", "Cirkel Kaffe"],
+    ["FERSK FRITGÅENDE JULIANE AND", null],
+  ])("gives %s the Brand %s", (title, brand) => {
+    expect(classifyTitle(title).brand).toBe(brand);
+  });
+
+  it("reads a curly apostrophe as a straight one", () => {
+    expect(extractBrand("STRYHN’S Julesylte")).toEqual({
+      brand: "Stryhns",
+      remainder: "Julesylte",
+    });
   });
 });

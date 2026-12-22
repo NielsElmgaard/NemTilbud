@@ -116,6 +116,13 @@ interface BrandEntry {
   canonical: string;
   aliases: readonly string[];
   excludePatterns?: readonly RegExp[];
+  /**
+   * Set for a Brand that Circulars list next to Brands we do not know, such
+   * as a wine producer. In an Alternative Offer it never shares its item type
+   * with the other alternatives, nor its name in an all-capitals title, where
+   * nothing marks an unknown Brand (ADR-0010, #165).
+   */
+  standsAlone?: true;
 }
 
 const KNOWN_BRANDS: readonly BrandEntry[] = [
@@ -281,6 +288,144 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "CRIVIT", aliases: ["crivit"] },
   { canonical: "LIVARNO HOME", aliases: ["livarno home", "livarno"] },
   { canonical: "LUPILU", aliases: ["lupilu"] },
+  // Brands found in several Offers (#165)
+  // Chain private labels and house brands
+  { canonical: "Irma", aliases: ["irma"] },
+  { canonical: "ØGO", aliases: ["øgo"] },
+  { canonical: "DELUXE", aliases: ["deluxe"] },
+  { canonical: "ESMARA", aliases: ["esmara"] },
+  { canonical: "TRONIC", aliases: ["tronic"] },
+  { canonical: "ULTIMATE SPEED", aliases: ["ultimate speed"] },
+  { canonical: "BELBAKE", aliases: ["belbake"] },
+  { canonical: "BUTCHER'S", aliases: ["butcher's"] },
+  { canonical: "CRELANDO", aliases: ["crelando"] },
+  { canonical: "PÅLÆKKER", aliases: ["pålækker"] },
+  { canonical: "Omhu", aliases: ["omhu"] },
+  { canonical: "Bistronne", aliases: ["bistronne"] },
+  { canonical: "Premieur", aliases: ["premieur"] },
+  { canonical: "CIEN", aliases: ["cien"] },
+  { canonical: "DENTALUX", aliases: ["dentalux"] },
+  { canonical: "FIN CARRÉ", aliases: ["fin carré"] },
+  { canonical: "SAVOURY", aliases: ["savoury"] },
+  { canonical: "CULINEA", aliases: ["culinea"] },
+  { canonical: "ALESTO", aliases: ["alesto"] },
+  { canonical: "GELATELLI", aliases: ["gelatelli"] },
+  { canonical: "J. D. GROSS", aliases: ["j. d. gross"] },
+  { canonical: "MAX'S WORLD", aliases: ["max's world"] },
+  { canonical: "MILA'S WORLD", aliases: ["mila's world"] },
+  { canonical: "Harvest Best", aliases: ["harvest best"] },
+  { canonical: "Navito", aliases: ["navito"] },
+  { canonical: "Super Kræs", aliases: ["super kræs"] },
+  { canonical: "Salatmesteren", aliases: ["salatmesteren"] },
+  // Food
+  {
+    // The poultry Brand, not a rosé wine or the flower
+    canonical: "Rose",
+    aliases: ["rose"],
+    excludePatterns: [/vin\b/i, /\bglimmer\b/i],
+  },
+  { canonical: "Aarstiderne", aliases: ["aarstiderne"] },
+  { canonical: "Den Gamle Fabrik", aliases: ["den gamle fabrik"] },
+  { canonical: "Glyngøre", aliases: ["glyngøre"] },
+  { canonical: "Mou", aliases: ["mou"] },
+  { canonical: "Royal Greenland", aliases: ["royal greenland"], standsAlone: true },
+  { canonical: "Odense", aliases: ["odense"] },
+  { canonical: "Spangsberg", aliases: ["spangsberg"] },
+  { canonical: "Ama", aliases: ["ama"] },
+  { canonical: "Bornholmergrisen", aliases: ["bornholmergrisen"] },
+  { canonical: "Gustav", aliases: ["gustav"] },
+  {
+    // "De 5 Gaarde Julius julebryg" is a beer
+    canonical: "Julius",
+    aliases: ["julius"],
+    excludePatterns: [/\bde 5 gaarde\b/i],
+  },
+  { canonical: "Højer", aliases: ["højer"] },
+  { canonical: "Katjes", aliases: ["katjes"] },
+  { canonical: "Matilde", aliases: ["matilde"] },
+  { canonical: "Nordthy", aliases: ["nordthy"] },
+  { canonical: "Nutella", aliases: ["nutella"] },
+  { canonical: "Peka", aliases: ["peka"] },
+  { canonical: "Them", aliases: ["them"] },
+  { canonical: "Becel", aliases: ["becel"], standsAlone: true },
+  { canonical: "Canard Martín", aliases: ["canard martín"] },
+  { canonical: "Dan Cake", aliases: ["dan cake"] },
+  { canonical: "Dansukker", aliases: ["dansukker"] },
+  { canonical: "Dava", aliases: ["dava"] },
+  { canonical: "Dolmio", aliases: ["dolmio"] },
+  { canonical: "Fazer", aliases: ["fazer"] },
+  { canonical: "Frijsenborg", aliases: ["frijsenborg"] },
+  { canonical: "Fynbo", aliases: ["fynbo"] },
+  { canonical: "Galle & Jessen", aliases: ["galle & jessen"] },
+  { canonical: "Himmerland", aliases: ["himmerland"] },
+  { canonical: "Häagen-Dazs", aliases: ["häagen-dazs"] },
+  { canonical: "LU", aliases: ["lu"] },
+  { canonical: "Mammen", aliases: ["mammen"] },
+  { canonical: "Nørmark", aliases: ["nørmark"] },
+  { canonical: "Paradiso", aliases: ["paradiso"] },
+  { canonical: "Sæby", aliases: ["sæby"] },
+  { canonical: "Søndergaard", aliases: ["søndergaard"] },
+  { canonical: "Urtekram", aliases: ["urtekram"] },
+  { canonical: "Yoggi", aliases: ["yoggi"] },
+  // Drinks without alcohol
+  { canonical: "Café Noir", aliases: ["café noir"] },
+  { canonical: "L'Or", aliases: ["l'or"] },
+  { canonical: "Cocio", aliases: ["cocio"] },
+  { canonical: "Cirkel Kaffe", aliases: ["cirkel kaffe", "cirkel"], standsAlone: true },
+  { canonical: "Starbucks", aliases: ["starbucks"] },
+  { canonical: "Ribena", aliases: ["ribena"] },
+  { canonical: "Valsølille", aliases: ["valsølille"] },
+  { canonical: "God Morgen", aliases: ["god morgen"] },
+  // Beer
+  { canonical: "Leffe", aliases: ["leffe"] },
+  { canonical: "Grimbergen", aliases: ["grimbergen"] },
+  { canonical: "Hoegaarden", aliases: ["hoegaarden"] },
+  { canonical: "Jacobsen", aliases: ["jacobsen"] },
+  { canonical: "Svaneke", aliases: ["svaneke"] },
+  { canonical: "To Øl", aliases: ["to øl"] },
+  { canonical: "1664", aliases: ["1664"], standsAlone: true },
+  { canonical: "Corona", aliases: ["corona"] },
+  // Wine and spirits
+  { canonical: "Aalborg", aliases: ["aalborg"], standsAlone: true },
+  { canonical: "Linie", aliases: ["linie"], standsAlone: true },
+  { canonical: "Gammel Dansk", aliases: ["gammel dansk"], standsAlone: true },
+  { canonical: "Fernet-Branca", aliases: ["fernet-branca"], standsAlone: true },
+  { canonical: "Baileys", aliases: ["baileys"], standsAlone: true },
+  { canonical: "Malfy", aliases: ["malfy"], standsAlone: true },
+  { canonical: "Talisker", aliases: ["talisker"], standsAlone: true },
+  { canonical: "De Luze", aliases: ["de luze"], standsAlone: true },
+  { canonical: "Faustino", aliases: ["faustino"], standsAlone: true },
+  { canonical: "Le Preare", aliases: ["le preare"], standsAlone: true },
+  { canonical: "Pasqua", aliases: ["pasqua"], standsAlone: true },
+  { canonical: "Olivier & Lafont", aliases: ["olivier & lafont"], standsAlone: true },
+  { canonical: "Barão de Vilar", aliases: ["barão de vilar"], standsAlone: true },
+  { canonical: "Casalforte", aliases: ["casalforte"], standsAlone: true },
+  { canonical: "Collosorbo", aliases: ["collosorbo"], standsAlone: true },
+  { canonical: "Frescobaldi", aliases: ["frescobaldi"], standsAlone: true },
+  { canonical: "Penfolds", aliases: ["penfolds"], standsAlone: true },
+  { canonical: "Cockburn's", aliases: ["cockburn's"], standsAlone: true },
+  { canonical: "Guigal", aliases: ["guigal"], standsAlone: true },
+  { canonical: "Le Arche", aliases: ["le arche"], standsAlone: true },
+  { canonical: "M. Chapoutier", aliases: ["m. chapoutier"], standsAlone: true },
+  { canonical: "Røsnæs", aliases: ["røsnæs"], standsAlone: true },
+  { canonical: "Vignobles Lacheteau", aliases: ["vignobles lacheteau"], standsAlone: true },
+  { canonical: "3 Generazioni", aliases: ["3 generazioni"], standsAlone: true },
+  { canonical: "Cà dei Nani", aliases: ["cà dei nani"], standsAlone: true },
+  { canonical: "Gran Appasso", aliases: ["gran appasso"], standsAlone: true },
+  { canonical: "In Me", aliases: ["in me"], standsAlone: true },
+  { canonical: "Le Ragose", aliases: ["le ragose"], standsAlone: true },
+  { canonical: "Cesari", aliases: ["cesari"], standsAlone: true },
+  { canonical: "Terre di Verona", aliases: ["terre di verona"], standsAlone: true },
+  // Household, care and pets
+  { canonical: "Vileda", aliases: ["vileda"] },
+  { canonical: "Asp-Holmblad", aliases: ["asp-holmblad"] },
+  { canonical: "Neophos", aliases: ["neophos"] },
+  { canonical: "Vanish", aliases: ["vanish"] },
+  { canonical: "Kleenex", aliases: ["kleenex"] },
+  { canonical: "Palmolive", aliases: ["palmolive"], standsAlone: true },
+  { canonical: "Elvital", aliases: ["elvital"] },
+  { canonical: "Sheba", aliases: ["sheba"], standsAlone: true },
+  { canonical: "Perfect Fit", aliases: ["perfect fit"], standsAlone: true },
 ];
 
 interface CategoryRule {
@@ -1874,7 +2019,7 @@ function cleanTitleText(rawTitle: string): string {
 }
 
 export function extractBrand(title: string): { brand: string | null; remainder: string } {
-  const lowerTitle = title.toLowerCase();
+  const lowerTitle = normalizeApostrophes(title.toLowerCase());
   for (const entry of KNOWN_BRANDS) {
     if (entry.excludePatterns?.some((pattern) => pattern.test(lowerTitle))) {
       continue;
@@ -1893,6 +2038,13 @@ export function extractBrand(title: string): { brand: string | null; remainder: 
     }
   }
   return { brand: null, remainder: title };
+}
+
+/** Whether a known Brand keeps to its own alternative; see {@link BrandEntry}. */
+export function standsAlone(brand: string): boolean {
+  return KNOWN_BRANDS.some(
+    (entry) => entry.canonical === brand && entry.standsAlone === true,
+  );
 }
 
 export function tokenizeNormalized(text: string): string[] {

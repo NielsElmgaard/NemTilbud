@@ -347,7 +347,7 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
     );
 
     expect(byExtId.get("meny-akvavit")).toMatchObject({
-      brand: null,
+      brand: "Aalborg",
       categoryId: "oel-vin-og-spiritus",
     });
     expect(byExtId.get("netto-taffel-chips")).toMatchObject({
@@ -355,7 +355,7 @@ describe("Canonical Product matching, Brand guards, and over-merge protection (#
       categoryId: "slik-og-snacks",
     });
     expect(byExtId.get("rema-royal-greenland")).toMatchObject({
-      brand: null,
+      brand: "Royal Greenland",
       categoryId: "fisk-og-skaldyr",
     });
     expect(byExtId.get("lidl-royal-export")).toMatchObject({
