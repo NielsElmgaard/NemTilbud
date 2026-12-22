@@ -15,8 +15,9 @@ import goldenSetJson from "../fixtures/golden-offer-pairs.json" with { type: "js
  * Golden set of judged Offer pairs (#87). Scores Product matching through the
  * OfferClassifier seam (ADR-0001) and counts Wrong Merges and Missed Merges
  * (see GLOSSARY.md). Seed pairs `seed-<n>` keep the pair number from the prod
- * review on 2026-12-16. Hand-written pairs: `known-*` were Wrong Merges until
- * one-character tokens were kept in the key (#85); `digit-*` are same-Brand
+ * review on 2026-12-16; `seed-43` was re-judged `same` in #168.
+ * Hand-written pairs: `known-*` were Wrong Merges until one-character
+ * tokens were kept in the key (#85); `digit-*` are same-Brand
  * Offers that differ only by a number and must not be fuzzy-matched (#85).
  * An Alternative Offer links to one Product per alternative (ADR-0010), so a
  * pair is merged when both Offers link to the same set of Products.
@@ -46,12 +47,9 @@ const KNOWN_WRONG_MERGES: readonly string[] = [];
 
 /** Ratchet: `same` pairs that are not merged today. Only remove entries. */
 const KNOWN_MISSED_MERGES: readonly string[] = [
-  "seed-16",
   "seed-22",
   "seed-34",
-  "seed-40",
   "seed-44",
-  "seed-52",
   "seed-79",
   "seed-84",
   "seed-85",

@@ -123,6 +123,14 @@ interface BrandEntry {
    * nothing marks an unknown Brand (ADR-0010, #165).
    */
   standsAlone?: true;
+  /**
+   * What the Brand sells, for a Brand whose name alone means the same: when
+   * this word is the only item text after the Brand, it is left out of the
+   * Product key and name, so "Tuborg øl" is the Product "Tuborg" (#168). It is
+   * listed per Brand because another Brand may sell several such items
+   * ("Harboe øl" and "Harboe sodavand").
+   */
+  genericWord?: string;
 }
 
 const KNOWN_BRANDS: readonly BrandEntry[] = [
@@ -181,14 +189,14 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Pickwick", aliases: ["pickwick"] },
   { canonical: "Lipton", aliases: ["lipton"] },
   { canonical: "Twinings", aliases: ["twinings"] },
-  { canonical: "Coca-Cola", aliases: ["coca-cola", "coca cola"] },
-  { canonical: "Pepsi Max", aliases: ["pepsi max"] },
+  { canonical: "Coca-Cola", aliases: ["coca-cola", "coca cola"], genericWord: "sodavand" },
+  { canonical: "Pepsi Max", aliases: ["pepsi max"], genericWord: "sodavand" },
   { canonical: "Pepsi", aliases: ["pepsi"] },
-  { canonical: "Faxe Kondi", aliases: ["faxe kondi"] },
-  { canonical: "Fanta", aliases: ["fanta"] },
+  { canonical: "Faxe Kondi", aliases: ["faxe kondi"], genericWord: "sodavand" },
+  { canonical: "Fanta", aliases: ["fanta"], genericWord: "sodavand" },
   { canonical: "Sprite", aliases: ["sprite"] },
-  { canonical: "Tuborg", aliases: ["tuborg"] },
-  { canonical: "Carlsberg", aliases: ["carlsberg"] },
+  { canonical: "Tuborg", aliases: ["tuborg"], genericWord: "øl" },
+  { canonical: "Carlsberg", aliases: ["carlsberg"], genericWord: "øl" },
   {
     canonical: "Royal",
     aliases: ["royal export", "royal classic", "royal pilsner", "royal"],
@@ -203,7 +211,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Innocent", aliases: ["innocent"] },
   { canonical: "Sun Lolly", aliases: ["sun lolly"] },
   { canonical: "Monster", aliases: ["monster energy", "monster"] },
-  { canonical: "Red Bull", aliases: ["red bull"] },
+  { canonical: "Red Bull", aliases: ["red bull"], genericWord: "energy" },
   { canonical: "Ramlösa", aliases: ["ramlösa", "ramløsa"] },
   { canonical: "Egekilde", aliases: ["egekilde"] },
   { canonical: "Aqua d'Or", aliases: ["aqua d'or", "aqua dor"] },
@@ -358,7 +366,7 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Fynbo", aliases: ["fynbo"] },
   { canonical: "Galle & Jessen", aliases: ["galle & jessen"] },
   { canonical: "Himmerland", aliases: ["himmerland"] },
-  { canonical: "Häagen-Dazs", aliases: ["häagen-dazs"] },
+  { canonical: "Häagen-Dazs", aliases: ["häagen-dazs"], genericWord: "is" },
   { canonical: "LU", aliases: ["lu"] },
   { canonical: "Mammen", aliases: ["mammen"] },
   { canonical: "Nørmark", aliases: ["nørmark"] },
@@ -377,10 +385,10 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   { canonical: "Valsølille", aliases: ["valsølille"] },
   { canonical: "God Morgen", aliases: ["god morgen"] },
   // Beer
-  { canonical: "Leffe", aliases: ["leffe"] },
-  { canonical: "Grimbergen", aliases: ["grimbergen"] },
-  { canonical: "Hoegaarden", aliases: ["hoegaarden"] },
-  { canonical: "Jacobsen", aliases: ["jacobsen"] },
+  { canonical: "Leffe", aliases: ["leffe"], genericWord: "øl" },
+  { canonical: "Grimbergen", aliases: ["grimbergen"], genericWord: "øl" },
+  { canonical: "Hoegaarden", aliases: ["hoegaarden"], genericWord: "øl" },
+  { canonical: "Jacobsen", aliases: ["jacobsen"], genericWord: "øl" },
   { canonical: "Svaneke", aliases: ["svaneke"] },
   { canonical: "To Øl", aliases: ["to øl"] },
   { canonical: "1664", aliases: ["1664"], standsAlone: true },
@@ -388,8 +396,8 @@ const KNOWN_BRANDS: readonly BrandEntry[] = [
   // Wine and spirits
   { canonical: "Aalborg", aliases: ["aalborg"], standsAlone: true },
   { canonical: "Linie", aliases: ["linie"], standsAlone: true },
-  { canonical: "Gammel Dansk", aliases: ["gammel dansk"], standsAlone: true },
-  { canonical: "Fernet-Branca", aliases: ["fernet-branca"], standsAlone: true },
+  { canonical: "Gammel Dansk", aliases: ["gammel dansk"], standsAlone: true, genericWord: "bitter" },
+  { canonical: "Fernet-Branca", aliases: ["fernet-branca"], standsAlone: true, genericWord: "bitter" },
   { canonical: "Baileys", aliases: ["baileys"], standsAlone: true },
   { canonical: "Malfy", aliases: ["malfy"], standsAlone: true },
   { canonical: "Talisker", aliases: ["talisker"], standsAlone: true },
@@ -2047,6 +2055,19 @@ export function standsAlone(brand: string): boolean {
   );
 }
 
+/** Whether `itemTokens` is only the Brand's generic word; see {@link BrandEntry}. */
+function isOnlyGenericWord(
+  brand: string,
+  itemTokens: readonly string[],
+): boolean {
+  return (
+    itemTokens.length === 1 &&
+    KNOWN_BRANDS.some(
+      (entry) => entry.canonical === brand && entry.genericWord === itemTokens[0],
+    )
+  );
+}
+
 export function tokenizeNormalized(text: string): string[] {
   const preserveFreshForPasta = /\bfrisk\s+pasta\b/i.test(text);
   // Every letter stays in its word, so "Château" reaches slugifyDanish whole
@@ -2758,7 +2779,8 @@ function stripVintages(text: string, categoryId: string): string {
 /**
  * The Product key of an Offer. `categoryId` is the Category the Offer's text
  * classifies it into (see {@link classifyOfferCategory}); in the Category of
- * beer, wine and spirits a vintage is left out (#92).
+ * beer, wine and spirits a vintage is left out (#92). A Brand's generic word
+ * is left out of the key and `remainder` when it is the only item text (#168).
  */
 export function computeOfferNormalizedKey(
   title: string,
@@ -2767,11 +2789,15 @@ export function computeOfferNormalizedKey(
 ): ComputedOfferKey {
   const keyText = offerIdentityText(title, description);
   const cleanedTitle = stripVintages(cleanTitleText(keyText), categoryId);
-  const { brand, remainder } = extractBrand(cleanedTitle);
+  const { brand, remainder: fullRemainder } = extractBrand(cleanedTitle);
   const expandedRemainder = stripRedundantOriginClauses(
-    expandEllipticalCompounds(remainder),
+    expandEllipticalCompounds(fullRemainder),
   );
-  const itemTokens = tokenizeNormalized(expandedRemainder);
+  const allItemTokens = tokenizeNormalized(expandedRemainder);
+  const onlyGenericWord =
+    brand !== null && isOnlyGenericWord(brand, allItemTokens);
+  const remainder = onlyGenericWord ? "" : fullRemainder;
+  const itemTokens = onlyGenericWord ? [] : allItemTokens;
   const sluggedItemTokens = itemTokens.map(slugifyDanish).filter(Boolean);
   if (hasAlternativeConjunction(remainder, keyText)) {
     sluggedItemTokens.sort();

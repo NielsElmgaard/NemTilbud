@@ -321,6 +321,40 @@ describe("Backfill splits stored Alternative Offers (#107)", () => {
     );
   });
 
+  it("merges the Products of a Brand with and without its generic word (#168)", async () => {
+    const db = createDatabase(":memory:");
+    closables.push(db);
+    for (const [chainId, title, normalizedKey] of [
+      ["netto", "Tuborg", "tuborg"],
+      ["rema-1000", "Tuborg øl", "tuborg-oel"],
+    ] as const) {
+      seedCombinedOffer(db, {
+        chainId,
+        offerKey: "beer",
+        productId: `prod:${normalizedKey}`,
+        normalizedKey,
+        title,
+        brand: "Tuborg",
+        categoryId: "oel-vin-og-spiritus",
+      });
+    }
+    const service = new BackfillService({ db, clock: () => NOW });
+
+    await service.run({ dryRun: false });
+
+    const after = await readThroughApi(db);
+    expect(after.productIds).toEqual(["prod:tuborg"]);
+    expect(after.productNamesByOfferTitle).toEqual(
+      new Map([
+        ["Tuborg", ["Tuborg"]],
+        ["Tuborg øl", ["Tuborg"]],
+      ]),
+    );
+    const second = await service.run({ dryRun: false });
+    expect(second.summary.hasChanges).toBe(false);
+    expect(await readThroughApi(db)).toEqual(after);
+  });
+
   it("the local CLI and the D1 CLI report the same split", async () => {
     const local = createDatabase(":memory:");
     const remote = createDatabase(":memory:");

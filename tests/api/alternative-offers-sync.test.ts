@@ -182,8 +182,8 @@ describe("Sync splits Alternative Offers (#105)", () => {
       ),
     ).toEqual(["Anthon Berg chokoladeæske", "Spangsberg New Originals"]);
     expect(await productNamesOf("Tuborg eller Carlsberg øl")).toEqual([
-      "Carlsberg øl",
-      "Tuborg øl",
+      "Carlsberg",
+      "Tuborg",
     ]);
     expect(
       await productNamesOf("Grimbergen, Jacobsen eller 1664 Blanc"),
