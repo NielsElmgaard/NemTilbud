@@ -1,7 +1,6 @@
 import { deduplicateSameChainOffers } from "./offer-deduplication.js";
 import {
   evaluateOfferSearchCandidates,
-  matchesOfferSearchTokens,
   type OfferSearchMatchTier,
   tokenizeSearchQuery,
 } from "./offer-search.js";
@@ -79,16 +78,6 @@ function compareNullableAsc(a: number | null, b: number | null): number {
   return a - b;
 }
 
-export { tokenizeSearchQuery };
-
-/** Return true when all search tokens match an Offer's searchable fields. */
-export function matchesOfferSearch(
-  offer: OfferDto,
-  tokens: readonly string[],
-): boolean {
-  return matchesOfferSearchTokens(offer, tokens);
-}
-
 /** Return true when a Price Verdict indicates a "great" or "good" historical Offer. */
 export function isGoodPriceVerdict(
   verdict: PriceVerdictDto | null | undefined,
@@ -128,6 +117,22 @@ const RELEVANCE_TIER_WEIGHT: Record<OfferSearchMatchTier, number> = {
 /** Effective default Offer sort mode: "relevance" while searching, "category" otherwise. */
 export function defaultOfferSortForQuery(q?: string | null): OfferSortMode {
   return (q?.trim().length ?? 0) > 0 ? "relevance" : "category";
+}
+
+/**
+ * Resolve the effective Offer sort mode for a query: defaults to
+ * `defaultOfferSortForQuery(q)` when omitted, and falls back `"relevance"`
+ * to `"category"` when `q` is empty.
+ */
+export function resolveOfferSortMode(
+  sort: OfferSortMode | undefined,
+  q?: string | null,
+): OfferSortMode {
+  const defaultSort = defaultOfferSortForQuery(q);
+  const requested = sort ?? defaultSort;
+  return requested === "relevance" && defaultSort !== "relevance"
+    ? "category"
+    : requested;
 }
 
 function scoreOfferSearch(
@@ -172,23 +177,20 @@ function compareGroupsBySortMode(
     return a.productName.localeCompare(b.productName, "da-DK");
   };
 
-  switch (sortMode) {
-    case "relevance": {
-      if (!relevanceScores) {
-        const catDiff = a.categorySortOrder - b.categorySortOrder;
-        if (catDiff !== 0) {
-          return catDiff;
-        }
-        return tieBreaker();
-      }
-      const scoreDiff =
-        (relevanceScores.get(b.productId) ?? 0) -
-        (relevanceScores.get(a.productId) ?? 0);
-      if (scoreDiff !== 0) {
-        return scoreDiff;
-      }
-      return tieBreaker();
+  if (sortMode === "relevance" && relevanceScores) {
+    const scoreDiff =
+      (relevanceScores.get(b.productId) ?? 0) -
+      (relevanceScores.get(a.productId) ?? 0);
+    if (scoreDiff !== 0) {
+      return scoreDiff;
     }
+    return tieBreaker();
+  }
+
+  const effectiveSortMode: Exclude<OfferSortMode, "relevance"> =
+    sortMode === "relevance" ? "category" : sortMode;
+
+  switch (effectiveSortMode) {
     case "price_verdict": {
       const pctDiff = compareNullableAsc(
         a.priceVerdict?.deltaPercent ?? null,
@@ -354,15 +356,12 @@ export function filterAndSortProductGroups(
   const searchTokens = tokenizeSearchQuery(rawQuery);
   const categoryId = filters.categoryId?.trim() ?? "";
   const goodOffersOnly = filters.goodOffersOnly ?? false;
-  const requestedSort = filters.sort ?? defaultOfferSortForQuery(rawQuery);
-  const sortMode: OfferSortMode =
-    requestedSort === "relevance" && searchTokens.length === 0
-      ? "category"
-      : requestedSort;
 
   if (rawQuery.length > 0 && searchTokens.length === 0) {
     return [];
   }
+
+  const sortMode = resolveOfferSortMode(filters.sort, rawQuery);
 
   if (
     searchTokens.length === 0 &&

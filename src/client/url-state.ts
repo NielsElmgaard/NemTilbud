@@ -1,5 +1,8 @@
-import { defaultOfferSortForQuery } from "../shared/offer-filtering.js";
-import type { OfferSortMode } from "../shared/types.js";
+import {
+  defaultOfferSortForQuery,
+  resolveOfferSortMode,
+} from "../shared/offer-filtering.js";
+import { OFFER_SORT_MODES, type OfferSortMode } from "../shared/types.js";
 import type { ViewWindow } from "./components/FilterToolbar.js";
 
 export type AppViewTab =
@@ -35,13 +38,7 @@ const VALID_TABS = new Set<string>([
 
 const VALID_WINDOWS = new Set<string>(["current", "upcoming"]);
 
-const VALID_SORTS = new Set<string>([
-  "relevance",
-  "category",
-  "price_verdict",
-  "unit_price",
-  "total_price",
-]);
+const VALID_SORTS = new Set<string>(OFFER_SORT_MODES);
 
 function parseEnumParam<T extends string>(
   value: string | null,
@@ -61,16 +58,12 @@ export function readOfferUrlState(): OfferUrlState {
   }
   const params = new URLSearchParams(window.location.search);
   const q = params.get("q") ?? DEFAULT_URL_STATE.q;
-  const defaultSort = defaultOfferSortForQuery(q);
-  const parsedSort = parseEnumParam<OfferSortMode>(
-    params.get("sort"),
-    VALID_SORTS,
-    defaultSort,
-  );
-  const sort: OfferSortMode =
-    parsedSort === "relevance" && q.trim().length === 0
-      ? "category"
-      : parsedSort;
+  const rawSort = params.get("sort");
+  const parsedSort =
+    rawSort !== null && VALID_SORTS.has(rawSort)
+      ? (rawSort as OfferSortMode)
+      : undefined;
+  const sort = resolveOfferSortMode(parsedSort, q);
 
   return {
     tab: parseEnumParam<AppViewTab>(
@@ -124,10 +117,7 @@ export function syncOfferUrlState(state: OfferUrlState): void {
     params.delete("goodOffersOnly");
   }
   const effectiveDefaultSort = defaultOfferSortForQuery(state.q);
-  const effectiveSort: OfferSortMode =
-    state.q.trim().length === 0 && state.sort === "relevance"
-      ? "category"
-      : state.sort;
+  const effectiveSort = resolveOfferSortMode(state.sort, state.q);
   setOrDeleteParam(params, "sort", effectiveSort, effectiveDefaultSort);
 
   const serialized = params.toString();

@@ -43,6 +43,7 @@ export interface OfferSecondaryFilterControlsProps {
 
 export interface BuildActiveFilterChipsInput
   extends OfferSecondaryFilterControlsProps {
+  defaultSortMode: OfferSortMode;
   chains: readonly ChainDto[];
   activeChainIds: readonly string[];
   defaultChainIds: readonly string[];
@@ -62,7 +63,7 @@ export function buildActiveFilterChips({
   onGoodOffersOnlyChange,
   sortMode,
   onSortChange,
-  hasSearchQuery,
+  defaultSortMode,
   chains,
   activeChainIds,
   defaultChainIds,
@@ -92,17 +93,14 @@ export function buildActiveFilterChips({
     });
   }
 
-  const effectiveDefaultSort: OfferSortMode = hasSearchQuery
-    ? "relevance"
-    : "category";
-  if (sortMode !== effectiveDefaultSort) {
+  if (sortMode !== defaultSortMode) {
     const sortLabel =
       OFFER_SORT_OPTIONS.find((option) => option.value === sortMode)?.label ??
       sortMode;
     chips.push({
       id: "sort",
       label: `Sortér: ${sortLabel}`,
-      onRemove: () => onSortChange(effectiveDefaultSort),
+      onRemove: () => onSortChange(defaultSortMode),
     });
   }
 

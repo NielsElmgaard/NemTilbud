@@ -339,6 +339,93 @@ describe("Danish-aware token matching on GET /api/offers (#181)", () => {
     expect(await searchOfferTitles(app, "appelsiner skrabeæg")).toEqual([]);
   });
 
+  it("does not leak primary linked Product Brand across Alternative Offer siblings when offers.brand is null", async () => {
+    const { app } = await createSyncedApp({
+      netto: [
+        makeOffer("netto", "arla-skyr", "Arla skyr", {
+          description: "450 g",
+        }),
+        makeOffer("netto", "alt-skyr-yoghurt", "Skyr eller yoghurt", {
+          description: "500 g",
+        }),
+      ],
+    });
+
+    const initialRes = await app.request("/api/offers?window=current");
+    expect(initialRes.status).toBe(200);
+    const initialBody = (await initialRes.json()) as OffersResponse;
+    const allOffers = initialBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const arlaSkyrProduct = allOffers.find((o) => o.title === "Arla skyr")
+      ?.products[0];
+    const altOffer = allOffers.find((o) => o.title === "Skyr eller yoghurt");
+    expect(arlaSkyrProduct?.brand).toBe("Arla");
+    expect(altOffer?.products).toHaveLength(2);
+
+    const skyrProduct = altOffer!.products.find((p) =>
+      p.name.toLowerCase().includes("skyr"),
+    );
+    const yoghurtProduct = altOffer!.products.find((p) =>
+      p.name.toLowerCase().includes("yoghurt"),
+    );
+    expect(skyrProduct).toBeDefined();
+    expect(yoghurtProduct).toBeDefined();
+
+    // Merge the unbranded "Skyr" linked Product into "Arla skyr": the
+    // Alternative Offer keeps offers.brand = null while its first linked
+    // Product now carries brand = "Arla" (not present in the Offer title).
+    const mergeRes = await app.request("/api/alias-rules/merge-products", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceProductId: skyrProduct!.id,
+        targetProductId: arlaSkyrProduct!.id,
+      }),
+    });
+    expect(mergeRes.status).toBe(201);
+
+    // Give the sibling Product an Item Type not present in the Offer title.
+    const itemTypeRes = await app.request("/api/alias-rules/item-type", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        productId: yoghurtProduct!.id,
+        itemTypeId: "skrabeaeg",
+      }),
+    });
+    expect(itemTypeRes.status).toBe(201);
+
+    const updatedRes = await app.request("/api/offers?window=current");
+    expect(updatedRes.status).toBe(200);
+    const updatedBody = (await updatedRes.json()) as OffersResponse;
+    const updatedAltOffer = updatedBody.groups
+      .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+      .find((o) => o.title === "Skyr eller yoghurt");
+    expect(updatedAltOffer?.products[0]?.brand).toBe("Arla");
+    expect(updatedAltOffer?.products[1]?.itemTypeName).toBe("Skrabeæg");
+    expect(updatedAltOffer?.brand).toBeNull();
+
+    // Single-Product Offer preserves its Brand fallback
+    const arlaGroup = updatedBody.groups.find(
+      (g) => g.bestOffer.title === "Arla skyr",
+    );
+    expect(arlaGroup?.brand).toBe("Arla");
+
+    // Individual Product tokens still match the Alternative Offer
+    expect(await searchOfferTitles(app, "arla")).toEqual([
+      "Arla skyr",
+      "Skyr eller yoghurt",
+    ]);
+    expect(await searchOfferTitles(app, "skrabeæg")).toEqual([
+      "Skyr eller yoghurt",
+    ]);
+
+    // Combining Product A's Brand with Product B's Item Type must NOT match
+    expect(await searchOfferTitles(app, "arla skrabeæg")).toEqual([]);
+  });
+
   it("normalizes foreign diacritics while keeping Danish æ, ø, and å distinct, and handles punctuation-only queries", async () => {
     const { app } = await createSyncedApp({
       netto: [
