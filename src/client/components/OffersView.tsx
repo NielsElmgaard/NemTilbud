@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import {
+  defaultOfferSortForQuery,
   filterAndSortProductGroups,
   isProductGroupKey,
 } from "../../shared/offer-filtering.js";
@@ -45,6 +46,7 @@ export interface OffersViewFilterState {
   searchQuery: string;
   sortMode: OfferSortMode;
   goodOffersOnly: boolean;
+  restoreCategoryOnSearchClear?: boolean;
 }
 
 interface CategorySection {
@@ -250,6 +252,12 @@ export const OffersView = memo(function OffersView({
   const [sortMode, setSortMode] = useState<OfferSortMode>(
     () => persistedStateRef?.current.sortMode ?? "category",
   );
+  const [restoreCategoryOnSearchClear, setRestoreCategoryOnSearchClear] =
+    useState<boolean>(
+      () =>
+        persistedStateRef?.current.restoreCategoryOnSearchClear ??
+        (searchQuery.trim().length > 0 && sortMode === "relevance"),
+    );
   const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(
     () => persistedStateRef?.current.goodOffersOnly ?? false,
   );
@@ -275,6 +283,7 @@ export const OffersView = memo(function OffersView({
         searchQuery,
         sortMode,
         goodOffersOnly,
+        restoreCategoryOnSearchClear,
       };
     }
     syncOfferUrlState({
@@ -292,6 +301,7 @@ export const OffersView = memo(function OffersView({
     searchQuery,
     sortMode,
     goodOffersOnly,
+    restoreCategoryOnSearchClear,
   ]);
 
   const mergeSourceProductRef = useRef(mergeSourceProduct);
@@ -392,6 +402,31 @@ export const OffersView = memo(function OffersView({
     setDetailProductId(null);
   }, []);
 
+  const defaultSortMode = defaultOfferSortForQuery(searchQuery);
+  const hasSearchQuery = defaultSortMode === "relevance";
+
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string) => {
+      const wasActive = searchQuery.trim().length > 0;
+      const isActive = nextQuery.trim().length > 0;
+      setSearchQuery(nextQuery);
+      if (!wasActive && isActive) {
+        if (sortMode === "category") {
+          setRestoreCategoryOnSearchClear(true);
+          setSortMode("relevance");
+        } else {
+          setRestoreCategoryOnSearchClear(false);
+        }
+      } else if (wasActive && !isActive) {
+        if (restoreCategoryOnSearchClear || sortMode === "relevance") {
+          setSortMode("category");
+        }
+        setRestoreCategoryOnSearchClear(false);
+      }
+    },
+    [searchQuery, sortMode, restoreCategoryOnSearchClear],
+  );
+
   const secondaryFilters: OfferSecondaryFilterControlsProps = useMemo(
     () => ({
       categories,
@@ -399,6 +434,7 @@ export const OffersView = memo(function OffersView({
       onCategoryChange: setSelectedCategoryId,
       sortMode,
       onSortChange: setSortMode,
+      hasSearchQuery,
       goodOffersOnly,
       onGoodOffersOnlyChange: setGoodOffersOnly,
       includeNonFood,
@@ -408,6 +444,7 @@ export const OffersView = memo(function OffersView({
       categories,
       selectedCategoryId,
       sortMode,
+      hasSearchQuery,
       goodOffersOnly,
       includeNonFood,
       onIncludeNonFoodChange,
@@ -418,6 +455,7 @@ export const OffersView = memo(function OffersView({
     () =>
       buildActiveFilterChips({
         ...secondaryFilters,
+        defaultSortMode,
         chains,
         activeChainIds: resolvedActiveChainIds,
         defaultChainIds,
@@ -426,6 +464,7 @@ export const OffersView = memo(function OffersView({
       }),
     [
       secondaryFilters,
+      defaultSortMode,
       chains,
       resolvedActiveChainIds,
       defaultChainIds,
@@ -439,10 +478,10 @@ export const OffersView = memo(function OffersView({
   const handleResetAllFilters = useCallback(() => {
     setSelectedCategoryId("");
     setGoodOffersOnly(false);
-    setSortMode("category");
+    setSortMode(defaultSortMode);
     onResetChains();
     onIncludeNonFoodChange(defaultIncludeNonFood);
-  }, [onResetChains, onIncludeNonFoodChange, defaultIncludeNonFood]);
+  }, [defaultSortMode, onResetChains, onIncludeNonFoodChange, defaultIncludeNonFood]);
 
   const handleStartMerge = useCallback(
     (source: { productId: string; productName: string }) => {
@@ -530,7 +569,7 @@ export const OffersView = memo(function OffersView({
             window={activeWindow}
             onWindowChange={setActiveWindow}
             searchQuery={searchQuery}
-            onSearchQueryChange={setSearchQuery}
+            onSearchQueryChange={handleSearchQueryChange}
             secondaryFilters={secondaryFilters}
           />
         </>
@@ -544,7 +583,9 @@ export const OffersView = memo(function OffersView({
                 aria-label="Søg i tilbud"
                 placeholder="Søg produkt, mærke, kategori..."
                 value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
+                onChange={(event) =>
+                  handleSearchQueryChange(event.target.value)
+                }
               />
             </div>
             <button

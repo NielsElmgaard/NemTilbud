@@ -2,6 +2,7 @@ import { and, asc, eq, gt, gte, inArray, lte } from "drizzle-orm";
 import {
   buildProductOfferGroups,
   filterAndSortProductGroups,
+  resolveOfferSortMode,
 } from "../../shared/offer-filtering.js";
 import { productUnitPrice } from "../../shared/product-unit-price.js";
 import type {
@@ -16,6 +17,7 @@ import {
   linkedProductsColumn,
   parseLinkedProducts,
   primaryLinkedProduct,
+  soleLinkedProduct,
 } from "../db/offer-product-links.js";
 import { categories, chains, circulars, offers } from "../db/schema.js";
 import { PriceHistoryService } from "../history/price-history-service.js";
@@ -63,7 +65,7 @@ export class OffersService {
     const now = this.clock();
     const nowIso = now.toISOString();
     const offerWindow: OfferWindow = params.window ?? "current";
-    const sortMode: OfferSortMode = params.sort ?? "category";
+    const sortMode = resolveOfferSortMode(params.sort, params.q);
     const includeNonFood = params.includeNonFood ?? true;
     const goodOffersOnly = params.goodOffersOnly ?? false;
     const activeChainIds = params.chainIds;
@@ -163,6 +165,7 @@ export class OffersService {
     for (const row of rows) {
       const linkedProducts = parseLinkedProducts(row.linkedProductsJson);
       const primaryProduct = primaryLinkedProduct(linkedProducts);
+      const soleProduct = soleLinkedProduct(linkedProducts);
       const resolvedCategoryId =
         row.offer.categoryId ?? primaryProduct?.categoryId ?? null;
       const resolvedCategory = resolvedCategoryId
@@ -198,7 +201,7 @@ export class OffersService {
             ...productUnitPrice(row.offer, link),
           }),
         ),
-        brand: row.offer.brand ?? primaryProduct?.brand ?? null,
+        brand: row.offer.brand ?? soleProduct?.brand ?? null,
         categoryId: resolvedCategoryId,
         categoryName: resolvedCategory?.name ?? null,
         unitPriceMin: row.offer.unitPriceMin,

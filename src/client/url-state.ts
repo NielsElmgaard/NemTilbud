@@ -1,4 +1,8 @@
-import type { OfferSortMode } from "../shared/types.js";
+import {
+  defaultOfferSortForQuery,
+  resolveOfferSortMode,
+} from "../shared/offer-filtering.js";
+import { OFFER_SORT_MODES, type OfferSortMode } from "../shared/types.js";
 import type { ViewWindow } from "./components/FilterToolbar.js";
 
 export type AppViewTab =
@@ -34,12 +38,7 @@ const VALID_TABS = new Set<string>([
 
 const VALID_WINDOWS = new Set<string>(["current", "upcoming"]);
 
-const VALID_SORTS = new Set<string>([
-  "category",
-  "price_verdict",
-  "unit_price",
-  "total_price",
-]);
+const VALID_SORTS = new Set<string>(OFFER_SORT_MODES);
 
 function parseEnumParam<T extends string>(
   value: string | null,
@@ -58,6 +57,14 @@ export function readOfferUrlState(): OfferUrlState {
     return { ...DEFAULT_URL_STATE };
   }
   const params = new URLSearchParams(window.location.search);
+  const q = params.get("q") ?? DEFAULT_URL_STATE.q;
+  const rawSort = params.get("sort");
+  const parsedSort =
+    rawSort !== null && VALID_SORTS.has(rawSort)
+      ? (rawSort as OfferSortMode)
+      : undefined;
+  const sort = resolveOfferSortMode(parsedSort, q);
+
   return {
     tab: parseEnumParam<AppViewTab>(
       params.get("tab"),
@@ -69,14 +76,10 @@ export function readOfferUrlState(): OfferUrlState {
       VALID_WINDOWS,
       DEFAULT_URL_STATE.window,
     ),
-    q: params.get("q") ?? DEFAULT_URL_STATE.q,
+    q,
     categoryId: params.get("categoryId")?.trim() ?? DEFAULT_URL_STATE.categoryId,
     goodOffersOnly: params.get("goodOffersOnly") === "true",
-    sort: parseEnumParam<OfferSortMode>(
-      params.get("sort"),
-      VALID_SORTS,
-      DEFAULT_URL_STATE.sort,
-    ),
+    sort,
   };
 }
 
@@ -113,7 +116,9 @@ export function syncOfferUrlState(state: OfferUrlState): void {
   } else {
     params.delete("goodOffersOnly");
   }
-  setOrDeleteParam(params, "sort", state.sort, DEFAULT_URL_STATE.sort);
+  const effectiveDefaultSort = defaultOfferSortForQuery(state.q);
+  const effectiveSort = resolveOfferSortMode(state.sort, state.q);
+  setOrDeleteParam(params, "sort", effectiveSort, effectiveDefaultSort);
 
   const serialized = params.toString();
   const nextSearch = serialized ? `?${serialized}` : "";

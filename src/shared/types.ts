@@ -1,10 +1,14 @@
 export type StandardUnit = "kg" | "l" | "stk";
 
-export type OfferSortMode =
-  | "category"
-  | "price_verdict"
-  | "unit_price"
-  | "total_price";
+export const OFFER_SORT_MODES = [
+  "relevance",
+  "category",
+  "price_verdict",
+  "unit_price",
+  "total_price",
+] as const;
+
+export type OfferSortMode = (typeof OFFER_SORT_MODES)[number];
 
 export type OfferWindow = "current" | "upcoming" | "all";
 

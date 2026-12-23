@@ -1186,13 +1186,13 @@ describe("NemTilbud unified view Danish UI seam (Ticket #3)", () => {
     const chipStrip2 = screen.getByRole("list", { name: "Aktive filtre" });
     expect(within(chipStrip2).getByRole("button", { name: /nonfood/i })).toBeInTheDocument();
 
-    // Open Filtre and click Nulstil -> restores includeNonFood=true and sort=category, while keeping window=upcoming & q="kær"
+    // Open Filtre and click Nulstil -> restores includeNonFood=true and effective default sort=relevance (since q="kær"), while keeping window=upcoming & q="kær"
     await user.click(screen.getByRole("button", { name: /Filtre.*2/i }));
     dialog = await screen.findByRole("dialog", { name: "Filtre" });
     await user.click(within(dialog).getByRole("button", { name: "Nulstil" }));
 
     expect(within(dialog).getByLabelText("Vis nonfood-tilbud")).toBeChecked();
-    expect(within(dialog).getByLabelText("Sortér efter")).toHaveValue("category");
+    expect(within(dialog).getByLabelText("Sortér efter")).toHaveValue("relevance");
     expect(within(dialog).queryByRole("button", { name: "Nulstil" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: /Vis \d+ tilbud/i }));
 
