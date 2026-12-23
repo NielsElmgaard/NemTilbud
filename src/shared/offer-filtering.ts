@@ -1,4 +1,8 @@
 import { deduplicateSameChainOffers } from "./offer-deduplication.js";
+import {
+  matchesOfferSearchTokens,
+  tokenizeSearchQuery,
+} from "./offer-search.js";
 import type {
   OfferDto,
   OfferSortMode,
@@ -73,35 +77,14 @@ function compareNullableAsc(a: number | null, b: number | null): number {
   return a - b;
 }
 
-/** Tokenize a free-text Offer search query into lowercased whitespace-delimited terms. */
-export function tokenizeSearchQuery(q?: string): string[] {
-  return (q ?? "")
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
-}
+export { tokenizeSearchQuery };
 
-/** Return true when all search tokens appear across an Offer's searchable fields. */
+/** Return true when all search tokens match an Offer's searchable fields. */
 export function matchesOfferSearch(
   offer: OfferDto,
   tokens: readonly string[],
 ): boolean {
-  if (tokens.length === 0) {
-    return true;
-  }
-  const haystack = [
-    ...offer.products.map((p) => p.name),
-    offer.brand ?? "",
-    offer.categoryName ?? "",
-    offer.title,
-    offer.description ?? "",
-    offer.chainName,
-  ]
-    .join(" ")
-    .toLowerCase();
-
-  return tokens.every((token) => haystack.includes(token));
+  return matchesOfferSearchTokens(offer, tokens);
 }
 
 /** Return true when a Price Verdict indicates a "great" or "good" historical Offer. */
@@ -311,10 +294,15 @@ export function filterAndSortProductGroups(
   groups: readonly ProductOfferGroupDto[],
   filters: ClientOfferFilters = {},
 ): ProductOfferGroupDto[] {
-  const searchTokens = tokenizeSearchQuery(filters.q);
+  const rawQuery = filters.q?.trim() ?? "";
+  const searchTokens = tokenizeSearchQuery(rawQuery);
   const categoryId = filters.categoryId?.trim() ?? "";
   const goodOffersOnly = filters.goodOffersOnly ?? false;
   const sortMode = filters.sort ?? "category";
+
+  if (rawQuery.length > 0 && searchTokens.length === 0) {
+    return [];
+  }
 
   if (
     searchTokens.length === 0 &&
