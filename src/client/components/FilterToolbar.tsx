@@ -13,6 +13,7 @@ export const OFFER_SORT_OPTIONS: ReadonlyArray<{
   value: OfferSortMode;
   label: string;
 }> = [
+  { value: "relevance", label: "Relevans" },
   { value: "category", label: "Kategori" },
   { value: "price_verdict", label: "Bedste prisvurdering" },
   { value: "unit_price", label: "Laveste enhedspris" },
@@ -33,6 +34,7 @@ export interface OfferSecondaryFilterControlsProps {
   onCategoryChange: (categoryId: string) => void;
   sortMode: OfferSortMode;
   onSortChange: (sortMode: OfferSortMode) => void;
+  hasSearchQuery: boolean;
   goodOffersOnly: boolean;
   onGoodOffersOnlyChange: (goodOnly: boolean) => void;
   includeNonFood: boolean;
@@ -60,6 +62,7 @@ export function buildActiveFilterChips({
   onGoodOffersOnlyChange,
   sortMode,
   onSortChange,
+  hasSearchQuery,
   chains,
   activeChainIds,
   defaultChainIds,
@@ -89,14 +92,17 @@ export function buildActiveFilterChips({
     });
   }
 
-  if (sortMode !== "category") {
+  const effectiveDefaultSort: OfferSortMode = hasSearchQuery
+    ? "relevance"
+    : "category";
+  if (sortMode !== effectiveDefaultSort) {
     const sortLabel =
       OFFER_SORT_OPTIONS.find((option) => option.value === sortMode)?.label ??
       sortMode;
     chips.push({
       id: "sort",
       label: `Sortér: ${sortLabel}`,
-      onRemove: () => onSortChange("category"),
+      onRemove: () => onSortChange(effectiveDefaultSort),
     });
   }
 
@@ -218,6 +224,7 @@ export const SecondaryFilterControls = memo(function SecondaryFilterControls({
   onCategoryChange,
   sortMode,
   onSortChange,
+  hasSearchQuery,
   goodOffersOnly,
   onGoodOffersOnlyChange,
   includeNonFood,
@@ -293,7 +300,9 @@ export const SecondaryFilterControls = memo(function SecondaryFilterControls({
             onSortChange(event.target.value as OfferSortMode)
           }
         >
-          {OFFER_SORT_OPTIONS.map((option) => (
+          {OFFER_SORT_OPTIONS.filter(
+            (option) => hasSearchQuery || option.value !== "relevance",
+          ).map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>

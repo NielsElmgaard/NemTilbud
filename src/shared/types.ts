@@ -1,6 +1,7 @@
 export type StandardUnit = "kg" | "l" | "stk";
 
 export type OfferSortMode =
+  | "relevance"
   | "category"
   | "price_verdict"
   | "unit_price"

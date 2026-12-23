@@ -45,6 +45,7 @@ export interface OffersViewFilterState {
   searchQuery: string;
   sortMode: OfferSortMode;
   goodOffersOnly: boolean;
+  preSearchSort?: OfferSortMode | null;
 }
 
 interface CategorySection {
@@ -250,6 +251,9 @@ export const OffersView = memo(function OffersView({
   const [sortMode, setSortMode] = useState<OfferSortMode>(
     () => persistedStateRef?.current.sortMode ?? "category",
   );
+  const [preSearchSort, setPreSearchSort] = useState<OfferSortMode | null>(
+    () => persistedStateRef?.current.preSearchSort ?? null,
+  );
   const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(
     () => persistedStateRef?.current.goodOffersOnly ?? false,
   );
@@ -275,6 +279,7 @@ export const OffersView = memo(function OffersView({
         searchQuery,
         sortMode,
         goodOffersOnly,
+        preSearchSort,
       };
     }
     syncOfferUrlState({
@@ -292,6 +297,7 @@ export const OffersView = memo(function OffersView({
     searchQuery,
     sortMode,
     goodOffersOnly,
+    preSearchSort,
   ]);
 
   const mergeSourceProductRef = useRef(mergeSourceProduct);
@@ -392,6 +398,32 @@ export const OffersView = memo(function OffersView({
     setDetailProductId(null);
   }, []);
 
+  const hasSearchQuery = searchQuery.trim().length > 0;
+
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string) => {
+      const wasActive = searchQuery.trim().length > 0;
+      const isActive = nextQuery.trim().length > 0;
+      setSearchQuery(nextQuery);
+      if (!wasActive && isActive) {
+        if (sortMode === "category") {
+          setPreSearchSort("category");
+          setSortMode("relevance");
+        } else {
+          setPreSearchSort(null);
+        }
+      } else if (wasActive && !isActive) {
+        if (preSearchSort !== null) {
+          setSortMode(preSearchSort);
+          setPreSearchSort(null);
+        } else if (sortMode === "relevance") {
+          setSortMode("category");
+        }
+      }
+    },
+    [searchQuery, sortMode, preSearchSort],
+  );
+
   const secondaryFilters: OfferSecondaryFilterControlsProps = useMemo(
     () => ({
       categories,
@@ -399,6 +431,7 @@ export const OffersView = memo(function OffersView({
       onCategoryChange: setSelectedCategoryId,
       sortMode,
       onSortChange: setSortMode,
+      hasSearchQuery,
       goodOffersOnly,
       onGoodOffersOnlyChange: setGoodOffersOnly,
       includeNonFood,
@@ -408,6 +441,7 @@ export const OffersView = memo(function OffersView({
       categories,
       selectedCategoryId,
       sortMode,
+      hasSearchQuery,
       goodOffersOnly,
       includeNonFood,
       onIncludeNonFoodChange,
@@ -439,10 +473,10 @@ export const OffersView = memo(function OffersView({
   const handleResetAllFilters = useCallback(() => {
     setSelectedCategoryId("");
     setGoodOffersOnly(false);
-    setSortMode("category");
+    setSortMode(hasSearchQuery ? "relevance" : "category");
     onResetChains();
     onIncludeNonFoodChange(defaultIncludeNonFood);
-  }, [onResetChains, onIncludeNonFoodChange, defaultIncludeNonFood]);
+  }, [hasSearchQuery, onResetChains, onIncludeNonFoodChange, defaultIncludeNonFood]);
 
   const handleStartMerge = useCallback(
     (source: { productId: string; productName: string }) => {
@@ -530,7 +564,7 @@ export const OffersView = memo(function OffersView({
             window={activeWindow}
             onWindowChange={setActiveWindow}
             searchQuery={searchQuery}
-            onSearchQueryChange={setSearchQuery}
+            onSearchQueryChange={handleSearchQueryChange}
             secondaryFilters={secondaryFilters}
           />
         </>
@@ -544,7 +578,9 @@ export const OffersView = memo(function OffersView({
                 aria-label="Søg i tilbud"
                 placeholder="Søg produkt, mærke, kategori..."
                 value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
+                onChange={(event) =>
+                  handleSearchQueryChange(event.target.value)
+                }
               />
             </div>
             <button

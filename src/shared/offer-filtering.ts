@@ -1,6 +1,8 @@
 import { deduplicateSameChainOffers } from "./offer-deduplication.js";
 import {
+  evaluateOfferSearchCandidates,
   matchesOfferSearchTokens,
+  type OfferSearchMatchTier,
   tokenizeSearchQuery,
 } from "./offer-search.js";
 import type {
@@ -115,10 +117,45 @@ export function compareOffersForBest(a: OfferDto, b: OfferDto): number {
   return a.chainName.localeCompare(b.chainName, "da-DK");
 }
 
+const RELEVANCE_TIER_WEIGHT: Record<OfferSearchMatchTier, number> = {
+  primary_exact: 100,
+  primary_prefix: 85,
+  primary_compound_suffix: 70,
+  context: 15,
+  description: 5,
+};
+
+/** Effective default Offer sort mode: "relevance" while searching, "category" otherwise. */
+export function defaultOfferSortForQuery(q?: string | null): OfferSortMode {
+  return (q?.trim().length ?? 0) > 0 ? "relevance" : "category";
+}
+
+function scoreOfferSearch(
+  offer: OfferDto,
+  tokens: readonly string[],
+): number | null {
+  const candidates = evaluateOfferSearchCandidates(offer, tokens);
+  if (candidates.length === 0) {
+    return null;
+  }
+  let bestScore = 0;
+  for (const tiers of candidates) {
+    let candidateScore = 0;
+    for (const tier of tiers) {
+      candidateScore += RELEVANCE_TIER_WEIGHT[tier];
+    }
+    if (candidateScore > bestScore) {
+      bestScore = candidateScore;
+    }
+  }
+  return bestScore;
+}
+
 function compareGroupsBySortMode(
   a: ProductOfferGroupDto,
   b: ProductOfferGroupDto,
   sortMode: OfferSortMode,
+  relevanceScores?: ReadonlyMap<string, number>,
 ): number {
   const tieBreaker = () => {
     const unitDiff = compareNullableAsc(
@@ -136,6 +173,22 @@ function compareGroupsBySortMode(
   };
 
   switch (sortMode) {
+    case "relevance": {
+      if (!relevanceScores) {
+        const catDiff = a.categorySortOrder - b.categorySortOrder;
+        if (catDiff !== 0) {
+          return catDiff;
+        }
+        return tieBreaker();
+      }
+      const scoreDiff =
+        (relevanceScores.get(b.productId) ?? 0) -
+        (relevanceScores.get(a.productId) ?? 0);
+      if (scoreDiff !== 0) {
+        return scoreDiff;
+      }
+      return tieBreaker();
+    }
     case "price_verdict": {
       const pctDiff = compareNullableAsc(
         a.priceVerdict?.deltaPercent ?? null,
@@ -281,8 +334,11 @@ export function buildProductOfferGroups(
 export function sortProductOfferGroups(
   groups: readonly ProductOfferGroupDto[],
   sortMode: OfferSortMode = "category",
+  relevanceScores?: ReadonlyMap<string, number>,
 ): ProductOfferGroupDto[] {
-  return [...groups].sort((a, b) => compareGroupsBySortMode(a, b, sortMode));
+  return [...groups].sort((a, b) =>
+    compareGroupsBySortMode(a, b, sortMode, relevanceScores),
+  );
 }
 
 /**
@@ -298,7 +354,11 @@ export function filterAndSortProductGroups(
   const searchTokens = tokenizeSearchQuery(rawQuery);
   const categoryId = filters.categoryId?.trim() ?? "";
   const goodOffersOnly = filters.goodOffersOnly ?? false;
-  const sortMode = filters.sort ?? "category";
+  const requestedSort = filters.sort ?? defaultOfferSortForQuery(rawQuery);
+  const sortMode: OfferSortMode =
+    requestedSort === "relevance" && searchTokens.length === 0
+      ? "category"
+      : requestedSort;
 
   if (rawQuery.length > 0 && searchTokens.length === 0) {
     return [];
@@ -313,6 +373,8 @@ export function filterAndSortProductGroups(
   }
 
   const survivingEntries: GroupableOfferInput[] = [];
+  const relevanceScores =
+    searchTokens.length > 0 ? new Map<string, number>() : undefined;
 
   for (const group of groups) {
     const groupOffers: OfferDto[] = [
@@ -343,11 +405,21 @@ export function filterAndSortProductGroups(
           continue;
         }
       }
-      if (!matchesOfferSearch(offer, searchTokens)) {
-        continue;
+      let offerScore: number | null = null;
+      if (searchTokens.length > 0) {
+        offerScore = scoreOfferSearch(offer, searchTokens);
+        if (offerScore === null) {
+          continue;
+        }
       }
       if (goodOffersOnly && !isGoodPriceVerdict(offer.priceVerdict)) {
         continue;
+      }
+      if (relevanceScores && offerScore !== null) {
+        const prev = relevanceScores.get(group.productId);
+        if (prev === undefined || offerScore > prev) {
+          relevanceScores.set(group.productId, offerScore);
+        }
       }
       survivingEntries.push({
         offer,
@@ -364,5 +436,6 @@ export function filterAndSortProductGroups(
   return sortProductOfferGroups(
     buildProductOfferGroups(survivingEntries),
     sortMode,
+    relevanceScores,
   );
 }

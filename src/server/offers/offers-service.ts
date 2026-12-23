@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, lte } from "drizzle-orm";
 import {
   buildProductOfferGroups,
+  defaultOfferSortForQuery,
   filterAndSortProductGroups,
 } from "../../shared/offer-filtering.js";
 import { productUnitPrice } from "../../shared/product-unit-price.js";
@@ -63,7 +64,10 @@ export class OffersService {
     const now = this.clock();
     const nowIso = now.toISOString();
     const offerWindow: OfferWindow = params.window ?? "current";
-    const sortMode: OfferSortMode = params.sort ?? "category";
+    const hasQuery = (params.q?.trim().length ?? 0) > 0;
+    const requestedSort = params.sort ?? defaultOfferSortForQuery(params.q);
+    const sortMode: OfferSortMode =
+      requestedSort === "relevance" && !hasQuery ? "category" : requestedSort;
     const includeNonFood = params.includeNonFood ?? true;
     const goodOffersOnly = params.goodOffersOnly ?? false;
     const activeChainIds = params.chainIds;
