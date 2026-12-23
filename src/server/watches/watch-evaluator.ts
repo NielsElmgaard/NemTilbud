@@ -4,6 +4,7 @@ import type {
   WatchConditionType,
   WatchTargetType,
 } from "../../shared/types.js";
+import { matchesSearchQuery } from "../../shared/offer-search.js";
 import { productUnitPrice } from "../../shared/product-unit-price.js";
 import { type AppDatabase, queryInChunks } from "../db/database.js";
 import {
@@ -73,25 +74,6 @@ function matchesBrandQuery(
   }
 
   return false;
-}
-
-function matchesKeywordQuery(
-  query: string,
-  fields: ReadonlyArray<string | null | undefined>,
-): boolean {
-  const tokens = normalizeText(query)
-    .split(" ")
-    .filter((token) => token.length > 0);
-  if (tokens.length === 0) {
-    return false;
-  }
-
-  const haystack = fields
-    .filter((field): field is string => typeof field === "string" && field.length > 0)
-    .join(" ")
-    .toLowerCase();
-
-  return tokens.every((token) => haystack.includes(token));
 }
 
 export interface WatchEvaluationSummary {
@@ -188,6 +170,12 @@ export class WatchEvaluator {
       };
     }
 
+    const categoryRows = await this.db.db
+      .select({ id: categories.id, name: categories.name })
+      .from(categories)
+      .all();
+    const categoryNamesById = new Map(categoryRows.map((c) => [c.id, c.name]));
+
     const productsByOfferId = new Map(
       candidateRows.map((row) => [
         row.offer.id,
@@ -226,6 +214,11 @@ export class WatchEvaluator {
           offer.categoryId ??
           primaryLinkedProduct(linkedProducts)?.categoryId ??
           null;
+        const resolvedCategoryName =
+          row.categoryName ??
+          (resolvedCategoryId
+            ? (categoryNamesById.get(resolvedCategoryId) ?? null)
+            : null);
 
         if (
           !this.matchesTarget({
@@ -237,7 +230,7 @@ export class WatchEvaluator {
             offer,
             linkedProducts,
             resolvedCategoryId,
-            categoryName: row.categoryName,
+            categoryName: resolvedCategoryName,
           })
         ) {
           continue;
@@ -359,14 +352,16 @@ export class WatchEvaluator {
       case "keyword":
         return (
           params.targetQuery !== null &&
-          matchesKeywordQuery(params.targetQuery, [
-            params.offer.title,
-            params.offer.description,
-            ...params.linkedProducts.map((p) => p.name),
-            params.offer.brand,
-            ...params.linkedProducts.map((p) => p.brand),
-            params.categoryName,
-          ])
+          matchesSearchQuery(
+            {
+              title: params.offer.title,
+              description: params.offer.description,
+              brand: params.offer.brand,
+              categoryName: params.categoryName,
+              products: params.linkedProducts,
+            },
+            params.targetQuery,
+          )
         );
     }
   }
