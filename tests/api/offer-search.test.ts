@@ -400,3 +400,261 @@ describe("Danish-aware token matching on GET /api/offers (#181)", () => {
     expect(await searchOfferTitles(app, "   ")).toHaveLength(6);
   });
 });
+
+describe("Flat relevance sorting on GET /api/offers (#183)", () => {
+  it("ranks all 5 relevance tiers in order, prefers all-primary multi-token matches, scores Alternative Offers and Product groups by best match, and tie-breaks by unit price -> total price -> product name", async () => {
+    const { app } = await createSyncedApp({
+      netto: [
+        // Tier 5 (description only) in earliest Category (Frugt & grønt) with lowest price
+        makeOffer("netto", "kaffe-desc", "Danske æbler", {
+          description: "1 kg, perfekt til kaffe og kage",
+          totalPrice: 5,
+        }),
+        // Tier 4 (context: Category "Kaffe & te")
+        makeOffer("netto", "kaffe-cat", "Pickwick Earl Grey te", {
+          description: "100 g, 20 breve",
+          totalPrice: 10,
+        }),
+        // Tier 3 (compound word-end >= 4 chars in primary)
+        makeOffer("netto", "kaffe-compound", "Starbucks Iskaffe", {
+          description: "220 ml",
+          totalPrice: 15,
+        }),
+        // Tier 2 (word-start prefix in primary)
+        makeOffer("netto", "kaffe-prefix", "Kaffebønner hele", {
+          description: "400 g",
+          totalPrice: 40,
+        }),
+        // Tier 1 (whole word in primary) with higher price than all lower tiers
+        makeOffer("netto", "kaffe-exact", "Merrild kaffe", {
+          description: "400 g",
+          totalPrice: 55,
+        }),
+        // Multi-token test: both tokens in primary (higher price) vs one in primary + one in description (lower price)
+        makeOffer("netto", "arla-primary-desc", "Arla Letmælk", {
+          description: "Laktosefri 1 liter",
+          totalPrice: 10,
+        }),
+        makeOffer("netto", "arla-both-primary", "Arla Laktosefri mælk", {
+          description: "1 liter",
+          totalPrice: 18,
+        }),
+        // Tie-breaker within exact primary tier ("and")
+        makeOffer("netto", "duck-expensive-unit", "Fransk and", {
+          description: "2 kg",
+          totalPrice: 80, // 40 kr/kg
+        }),
+        makeOffer("netto", "duck-cheap-unit-higher-total", "Økologisk and", {
+          description: "3 kg",
+          totalPrice: 90, // 30 kr/kg, total 90
+        }),
+        makeOffer("netto", "duck-cheap-unit-lower-total-b", "Bonde and", {
+          description: "2 kg",
+          totalPrice: 60, // 30 kr/kg, total 60
+        }),
+        makeOffer("netto", "duck-cheap-unit-lower-total-a", "Aften and", {
+          description: "2 kg",
+          totalPrice: 60, // 30 kr/kg, total 60
+        }),
+        // Prefix-only duck for comparing against Alternative Offer & Product group max score
+        makeOffer("netto", "duck-prefix-only", "Andebryst", {
+          description: "500 g",
+          totalPrice: 35,
+        }),
+        // Alternative Offer linking two Products where one is exact primary ("Hel and") and one is prefix ("Andelår")
+        makeOffer("netto", "duck-alt", "Andelår eller hel and", {
+          description: "1 kg",
+          totalPrice: 95,
+        }),
+      ],
+      "rema-1000": [
+        // Second Chain Offer for the same Product as a prefix-only Offer, reassigned below to test group max score
+        makeOffer("rema-1000", "duck-group-exact-title", "Dansk and fersk", {
+          description: "500 g",
+          totalPrice: 45,
+        }),
+        makeOffer("rema-1000", "duck-group-prefix-title", "Andestykker fersk", {
+          description: "500 g",
+          totalPrice: 25,
+        }),
+      ],
+    });
+
+    // 1. 5-tier hierarchy on "kaffe" with omitted sort -> defaults to "relevance"
+    const kaffeRes = await app.request(
+      "/api/offers?window=current&includeNonFood=true&q=kaffe",
+    );
+    expect(kaffeRes.status).toBe(200);
+    const kaffeBody = (await kaffeRes.json()) as OffersResponse;
+    expect(kaffeBody.meta.sort).toBe("relevance");
+    expect(kaffeBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Merrild kaffe", // Tier 1: whole word in primary
+      "Kaffebønner hele", // Tier 2: word-start prefix in primary
+      "Starbucks Iskaffe", // Tier 3: compound word-end (>= 4 chars) in primary
+      "Pickwick Earl Grey te", // Tier 4: context (Category "Kaffe & te")
+      "Danske æbler", // Tier 5: description only
+    ]);
+
+    // 2. Multi-token query ranks all-primary above primary + description even when pricier
+    const arlaRes = await app.request(
+      "/api/offers?window=current&includeNonFood=true&q=arla%20laktosefri",
+    );
+    expect(arlaRes.status).toBe(200);
+    const arlaBody = (await arlaRes.json()) as OffersResponse;
+    expect(arlaBody.meta.sort).toBe("relevance");
+    expect(arlaBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Arla Laktosefri mælk",
+      "Arla Letmælk",
+    ]);
+
+    // 3. Reassign "Dansk and fersk" (exact primary) into the same Product group as "Andestykker fersk" (prefix primary)
+    const allRes = await app.request("/api/offers?window=current");
+    const allBody = (await allRes.json()) as OffersResponse;
+    const prefixGroupOffer = allBody.groups
+      .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+      .find((o) => o.title === "Andestykker fersk");
+    const exactTitleOffer = allBody.groups
+      .flatMap((g) => [g.bestOffer, ...g.alternativeOffers])
+      .find((o) => o.title === "Dansk and fersk");
+    expect(prefixGroupOffer?.products[0]?.id).toBeTruthy();
+    expect(exactTitleOffer?.id).toBeTruthy();
+
+    const reassignRes = await app.request("/api/alias-rules/reassign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        offerId: exactTitleOffer!.id,
+        targetProductId: prefixGroupOffer!.products[0]!.id,
+      }),
+    });
+    expect(reassignRes.status).toBe(201);
+
+    // 4. Tie-breaking (unit price -> total price -> Danish alphabetical productName),
+    //    Alternative Offer best-Product scoring, and Product group max surviving Offer score
+    const duckRes = await app.request(
+      "/api/offers?window=current&includeNonFood=true&q=and",
+    );
+    expect(duckRes.status).toBe(200);
+    const duckBody = (await duckRes.json()) as OffersResponse;
+    expect(duckBody.meta.sort).toBe("relevance");
+    expect(duckBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Aften and", // exact, 30 kr/kg, 60 kr, "Aften and"
+      "Bonde and", // exact, 30 kr/kg, 60 kr, "Bonde and"
+      "Økologisk and", // exact, 30 kr/kg, 90 kr
+      "Fransk and", // exact, 40 kr/kg
+      "Andestykker fersk", // group inherits exact score from its surviving REMA Offer "Dansk and fersk", bestOffer is 50 kr/kg
+      "Andelår eller hel and", // Alternative Offer gets exact score from "Hel and", 95 kr/kg
+      "Andebryst", // prefix only (70 kr/kg) -> ranks below all exact-tier groups including pricier ones!
+    ]);
+  });
+
+  it("applies default sort (relevance with q, category without q), falls back sort=relevance without q to category, and respects explicit sort overrides", async () => {
+    const { app } = await createSyncedApp({
+      netto: [
+        // Frugt & grønt (sortOrder 1), cheap, matches "and" only via description
+        makeOffer("netto", "apples-duck-desc", "Danske æbler", {
+          description: "1 kg, god til and ved jul",
+          totalPrice: 12, // 12 kr/kg
+        }),
+        // Kød & fjerkræ (sortOrder 3), pricier, matches "and" as exact primary
+        makeOffer("netto", "whole-duck", "Hel and", {
+          description: "Frost 3 kg",
+          totalPrice: 120, // 40 kr/kg
+        }),
+        // Kød & fjerkræ (sortOrder 3), mid price, matches "and" as prefix primary
+        makeOffer("netto", "duck-breast", "Andebryst", {
+          description: "500 g",
+          totalPrice: 35, // 70 kr/kg
+        }),
+      ],
+    });
+
+    // Without q -> defaults to category
+    const browseRes = await app.request("/api/offers?window=current");
+    expect(browseRes.status).toBe(200);
+    const browseBody = (await browseRes.json()) as OffersResponse;
+    expect(browseBody.meta.sort).toBe("category");
+    expect(browseBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Danske æbler",
+      "Hel and",
+      "Andebryst",
+    ]);
+
+    // Explicit sort=relevance without q (or whitespace-only q) -> falls back to category
+    for (const url of [
+      "/api/offers?window=current&sort=relevance",
+      "/api/offers?window=current&q=%20%20&sort=relevance",
+    ]) {
+      const res = await app.request(url);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as OffersResponse;
+      expect(body.meta.sort).toBe("category");
+      expect(body.groups.map((g) => g.bestOffer.title)).toEqual([
+        "Danske æbler",
+        "Hel and",
+        "Andebryst",
+      ]);
+    }
+
+    // With q and omitted sort -> defaults to relevance
+    const defaultSearchRes = await app.request(
+      "/api/offers?window=current&q=and",
+    );
+    expect(defaultSearchRes.status).toBe(200);
+    const defaultSearchBody = (await defaultSearchRes.json()) as OffersResponse;
+    expect(defaultSearchBody.meta.sort).toBe("relevance");
+    expect(defaultSearchBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Hel and",
+      "Andebryst",
+      "Danske æbler",
+    ]);
+
+    // Explicit sort=category override with q
+    const catOverrideRes = await app.request(
+      "/api/offers?window=current&q=and&sort=category",
+    );
+    expect(catOverrideRes.status).toBe(200);
+    const catOverrideBody = (await catOverrideRes.json()) as OffersResponse;
+    expect(catOverrideBody.meta.sort).toBe("category");
+    expect(catOverrideBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Danske æbler",
+      "Hel and",
+      "Andebryst",
+    ]);
+
+    // Explicit sort=unit_price override with q
+    const unitOverrideRes = await app.request(
+      "/api/offers?window=current&q=and&sort=unit_price",
+    );
+    expect(unitOverrideRes.status).toBe(200);
+    const unitOverrideBody = (await unitOverrideRes.json()) as OffersResponse;
+    expect(unitOverrideBody.meta.sort).toBe("unit_price");
+    expect(unitOverrideBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Danske æbler", // 12 kr/kg
+      "Hel and", // 40 kr/kg
+      "Andebryst", // 70 kr/kg
+    ]);
+
+    // Explicit sort=total_price override with q
+    const totalOverrideRes = await app.request(
+      "/api/offers?window=current&q=and&sort=total_price",
+    );
+    expect(totalOverrideRes.status).toBe(200);
+    const totalOverrideBody = (await totalOverrideRes.json()) as OffersResponse;
+    expect(totalOverrideBody.meta.sort).toBe("total_price");
+    expect(totalOverrideBody.groups.map((g) => g.bestOffer.title)).toEqual([
+      "Danske æbler", // 12 kr
+      "Andebryst", // 35 kr
+      "Hel and", // 120 kr
+    ]);
+
+    // Explicit empty chainIds=[] with q still reports resolved meta.sort="relevance"
+    const emptyChainsRes = await app.request(
+      "/api/offers?window=current&q=and&chainIds=",
+    );
+    expect(emptyChainsRes.status).toBe(200);
+    const emptyChainsBody = (await emptyChainsRes.json()) as OffersResponse;
+    expect(emptyChainsBody.meta.sort).toBe("relevance");
+    expect(emptyChainsBody.groups).toEqual([]);
+  });
+});

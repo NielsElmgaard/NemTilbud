@@ -106,8 +106,9 @@ function parseOfferWindow(raw: string | undefined): OfferWindow {
   return "current";
 }
 
-function parseOfferSort(raw: string | undefined): OfferSortMode {
+function parseOfferSort(raw: string | undefined): OfferSortMode | undefined {
   if (
+    raw === "relevance" ||
     raw === "category" ||
     raw === "price_verdict" ||
     raw === "unit_price" ||
@@ -115,7 +116,7 @@ function parseOfferSort(raw: string | undefined): OfferSortMode {
   ) {
     return raw;
   }
-  return "category";
+  return undefined;
 }
 
 function parseOffersQuery(query: (name: string) => string | undefined): QueryOffersParams {

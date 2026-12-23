@@ -1,3 +1,4 @@
+import { defaultOfferSortForQuery } from "../shared/offer-filtering.js";
 import type { OfferSortMode } from "../shared/types.js";
 import type { ViewWindow } from "./components/FilterToolbar.js";
 
@@ -35,6 +36,7 @@ const VALID_TABS = new Set<string>([
 const VALID_WINDOWS = new Set<string>(["current", "upcoming"]);
 
 const VALID_SORTS = new Set<string>([
+  "relevance",
   "category",
   "price_verdict",
   "unit_price",
@@ -58,6 +60,18 @@ export function readOfferUrlState(): OfferUrlState {
     return { ...DEFAULT_URL_STATE };
   }
   const params = new URLSearchParams(window.location.search);
+  const q = params.get("q") ?? DEFAULT_URL_STATE.q;
+  const defaultSort = defaultOfferSortForQuery(q);
+  const parsedSort = parseEnumParam<OfferSortMode>(
+    params.get("sort"),
+    VALID_SORTS,
+    defaultSort,
+  );
+  const sort: OfferSortMode =
+    parsedSort === "relevance" && q.trim().length === 0
+      ? "category"
+      : parsedSort;
+
   return {
     tab: parseEnumParam<AppViewTab>(
       params.get("tab"),
@@ -69,14 +83,10 @@ export function readOfferUrlState(): OfferUrlState {
       VALID_WINDOWS,
       DEFAULT_URL_STATE.window,
     ),
-    q: params.get("q") ?? DEFAULT_URL_STATE.q,
+    q,
     categoryId: params.get("categoryId")?.trim() ?? DEFAULT_URL_STATE.categoryId,
     goodOffersOnly: params.get("goodOffersOnly") === "true",
-    sort: parseEnumParam<OfferSortMode>(
-      params.get("sort"),
-      VALID_SORTS,
-      DEFAULT_URL_STATE.sort,
-    ),
+    sort,
   };
 }
 
@@ -113,7 +123,12 @@ export function syncOfferUrlState(state: OfferUrlState): void {
   } else {
     params.delete("goodOffersOnly");
   }
-  setOrDeleteParam(params, "sort", state.sort, DEFAULT_URL_STATE.sort);
+  const effectiveDefaultSort = defaultOfferSortForQuery(state.q);
+  const effectiveSort: OfferSortMode =
+    state.q.trim().length === 0 && state.sort === "relevance"
+      ? "category"
+      : state.sort;
+  setOrDeleteParam(params, "sort", effectiveSort, effectiveDefaultSort);
 
   const serialized = params.toString();
   const nextSearch = serialized ? `?${serialized}` : "";
