@@ -1,20 +1,21 @@
 import { asc, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
-import type {
-  AssignItemTypeRequest,
-  CreateShoppingListEntryRequest,
-  CreateWatchRequest,
-  ItemTypesResponse,
-  MergeProductsRequest,
-  OfferSortMode,
-  OfferWindow,
-  OptimizeTripPlanRequest,
-  ProductSummaryDto,
-  ReassignAliasRuleRequest,
-  StandardUnit,
-  UpdateAppSettingsRequest,
-  UpdateShoppingListEntryRequest,
-  UpdateWatchRequest,
+import {
+  type AssignItemTypeRequest,
+  type CreateShoppingListEntryRequest,
+  type CreateWatchRequest,
+  type ItemTypesResponse,
+  type MergeProductsRequest,
+  OFFER_SORT_MODES,
+  type OfferSortMode,
+  type OfferWindow,
+  type OptimizeTripPlanRequest,
+  type ProductSummaryDto,
+  type ReassignAliasRuleRequest,
+  type StandardUnit,
+  type UpdateAppSettingsRequest,
+  type UpdateShoppingListEntryRequest,
+  type UpdateWatchRequest,
 } from "../shared/types.js";
 import {
   AliasRuleNotFoundError,
@@ -106,15 +107,11 @@ function parseOfferWindow(raw: string | undefined): OfferWindow {
   return "current";
 }
 
+const VALID_OFFER_SORTS = new Set<string>(OFFER_SORT_MODES);
+
 function parseOfferSort(raw: string | undefined): OfferSortMode | undefined {
-  if (
-    raw === "relevance" ||
-    raw === "category" ||
-    raw === "price_verdict" ||
-    raw === "unit_price" ||
-    raw === "total_price"
-  ) {
-    return raw;
+  if (raw !== undefined && VALID_OFFER_SORTS.has(raw)) {
+    return raw as OfferSortMode;
   }
   return undefined;
 }

@@ -176,11 +176,6 @@ function AppContent({
     searchQuery: initialUrlState.q,
     sortMode: initialUrlState.sort,
     goodOffersOnly: initialUrlState.goodOffersOnly,
-    preSearchSort:
-      initialUrlState.q.trim().length > 0 &&
-      initialUrlState.sort === "relevance"
-        ? "category"
-        : null,
   });
 
   useEffect(() => {

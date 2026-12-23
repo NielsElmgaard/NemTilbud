@@ -31,7 +31,7 @@ const DANISH_AA_SENTINEL = "\uE000";
  * distinct. NFC runs first so decomposed a + ring stays å, and å is shielded
  * across NFD stripping because U+00E5 decomposes while æ and ø do not.
  */
-export function normalizeDanishSearchText(value: string): string {
+function normalizeDanishSearchText(value: string): string {
   return value
     .normalize("NFC")
     .toLowerCase()
@@ -180,20 +180,6 @@ export function evaluateOfferSearchCandidates(
   }
 
   return matchingCandidates;
-}
-
-/**
- * Return true when every token in `tokens` matches an Offer (returns true when
- * `tokens` is empty, matching Offer-list semantics for an empty query).
- */
-export function matchesOfferSearchTokens(
-  offer: SearchableOfferFields,
-  tokens: readonly string[],
-): boolean {
-  if (tokens.length === 0) {
-    return true;
-  }
-  return evaluateOfferSearchCandidates(offer, tokens).length > 0;
 }
 
 /**

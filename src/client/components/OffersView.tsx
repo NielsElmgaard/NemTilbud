@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import {
+  defaultOfferSortForQuery,
   filterAndSortProductGroups,
   isProductGroupKey,
 } from "../../shared/offer-filtering.js";
@@ -45,7 +46,7 @@ export interface OffersViewFilterState {
   searchQuery: string;
   sortMode: OfferSortMode;
   goodOffersOnly: boolean;
-  preSearchSort?: OfferSortMode | null;
+  restoreCategoryOnSearchClear?: boolean;
 }
 
 interface CategorySection {
@@ -251,9 +252,12 @@ export const OffersView = memo(function OffersView({
   const [sortMode, setSortMode] = useState<OfferSortMode>(
     () => persistedStateRef?.current.sortMode ?? "category",
   );
-  const [preSearchSort, setPreSearchSort] = useState<OfferSortMode | null>(
-    () => persistedStateRef?.current.preSearchSort ?? null,
-  );
+  const [restoreCategoryOnSearchClear, setRestoreCategoryOnSearchClear] =
+    useState<boolean>(
+      () =>
+        persistedStateRef?.current.restoreCategoryOnSearchClear ??
+        (searchQuery.trim().length > 0 && sortMode === "relevance"),
+    );
   const [goodOffersOnly, setGoodOffersOnly] = useState<boolean>(
     () => persistedStateRef?.current.goodOffersOnly ?? false,
   );
@@ -279,7 +283,7 @@ export const OffersView = memo(function OffersView({
         searchQuery,
         sortMode,
         goodOffersOnly,
-        preSearchSort,
+        restoreCategoryOnSearchClear,
       };
     }
     syncOfferUrlState({
@@ -297,7 +301,7 @@ export const OffersView = memo(function OffersView({
     searchQuery,
     sortMode,
     goodOffersOnly,
-    preSearchSort,
+    restoreCategoryOnSearchClear,
   ]);
 
   const mergeSourceProductRef = useRef(mergeSourceProduct);
@@ -398,7 +402,8 @@ export const OffersView = memo(function OffersView({
     setDetailProductId(null);
   }, []);
 
-  const hasSearchQuery = searchQuery.trim().length > 0;
+  const defaultSortMode = defaultOfferSortForQuery(searchQuery);
+  const hasSearchQuery = defaultSortMode === "relevance";
 
   const handleSearchQueryChange = useCallback(
     (nextQuery: string) => {
@@ -407,21 +412,19 @@ export const OffersView = memo(function OffersView({
       setSearchQuery(nextQuery);
       if (!wasActive && isActive) {
         if (sortMode === "category") {
-          setPreSearchSort("category");
+          setRestoreCategoryOnSearchClear(true);
           setSortMode("relevance");
         } else {
-          setPreSearchSort(null);
+          setRestoreCategoryOnSearchClear(false);
         }
       } else if (wasActive && !isActive) {
-        if (preSearchSort !== null) {
-          setSortMode(preSearchSort);
-          setPreSearchSort(null);
-        } else if (sortMode === "relevance") {
+        if (restoreCategoryOnSearchClear || sortMode === "relevance") {
           setSortMode("category");
         }
+        setRestoreCategoryOnSearchClear(false);
       }
     },
-    [searchQuery, sortMode, preSearchSort],
+    [searchQuery, sortMode, restoreCategoryOnSearchClear],
   );
 
   const secondaryFilters: OfferSecondaryFilterControlsProps = useMemo(
@@ -452,6 +455,7 @@ export const OffersView = memo(function OffersView({
     () =>
       buildActiveFilterChips({
         ...secondaryFilters,
+        defaultSortMode,
         chains,
         activeChainIds: resolvedActiveChainIds,
         defaultChainIds,
@@ -460,6 +464,7 @@ export const OffersView = memo(function OffersView({
       }),
     [
       secondaryFilters,
+      defaultSortMode,
       chains,
       resolvedActiveChainIds,
       defaultChainIds,
@@ -473,10 +478,10 @@ export const OffersView = memo(function OffersView({
   const handleResetAllFilters = useCallback(() => {
     setSelectedCategoryId("");
     setGoodOffersOnly(false);
-    setSortMode(hasSearchQuery ? "relevance" : "category");
+    setSortMode(defaultSortMode);
     onResetChains();
     onIncludeNonFoodChange(defaultIncludeNonFood);
-  }, [hasSearchQuery, onResetChains, onIncludeNonFoodChange, defaultIncludeNonFood]);
+  }, [defaultSortMode, onResetChains, onIncludeNonFoodChange, defaultIncludeNonFood]);
 
   const handleStartMerge = useCallback(
     (source: { productId: string; productName: string }) => {
