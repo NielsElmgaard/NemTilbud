@@ -90,8 +90,44 @@ describe("EtilbudsavisVariantSource (adapter seam)", () => {
     expect(answers.get("uDG80yLmL")).toEqual({
       status: "read",
       variants: [
-        { name: "PISKEFLØDE 36%", size: 0.5, unit: "liter" },
-        { name: "SØDMÆLK 3,5%", size: null, unit: null },
+        {
+          name: "PISKEFLØDE 36%",
+          size: 0.5,
+          unit: "liter",
+          imageUrl: "https://example.test/product-abc.webp",
+        },
+        { name: "SØDMÆLK 3,5%", size: null, unit: null, imageUrl: null },
+      ],
+    });
+  });
+
+  it("trims valid https image URLs and stores missing, empty, non-https or non-string images as null", async () => {
+    const { fetchImpl } = fakeApi((keys) =>
+      ndjson([
+        success(keys[0]!, [
+          { name: "Trimmet", unitSize: 1, unitSymbol: "liter", image: "  https://cdn.example.test/a.webp  " },
+          { name: "HTTP", unitSize: 1, unitSymbol: "liter", image: "http://cdn.example.test/b.webp" },
+          { name: "Tom", unitSize: 1, unitSymbol: "liter", image: "   " },
+          { name: "Null", unitSize: 1, unitSymbol: "liter", image: null },
+          { name: "Tal", unitSize: 1, unitSymbol: "liter", image: 42 },
+          { name: "Ugyldig", unitSize: 1, unitSymbol: "liter", image: "javascript:alert(1)" },
+          { name: "Uden", unitSize: 1, unitSymbol: "liter" },
+        ]),
+      ]),
+    );
+
+    const answers = await createSource(fetchImpl).fetchVariants(["offer-1"]);
+
+    expect(answers.get("offer-1")).toEqual({
+      status: "read",
+      variants: [
+        { name: "Trimmet", size: 1, unit: "liter", imageUrl: "https://cdn.example.test/a.webp" },
+        { name: "HTTP", size: 1, unit: "liter", imageUrl: null },
+        { name: "Tom", size: 1, unit: "liter", imageUrl: null },
+        { name: "Null", size: 1, unit: "liter", imageUrl: null },
+        { name: "Tal", size: 1, unit: "liter", imageUrl: null },
+        { name: "Ugyldig", size: 1, unit: "liter", imageUrl: null },
+        { name: "Uden", size: 1, unit: "liter", imageUrl: null },
       ],
     });
   });
@@ -138,7 +174,7 @@ describe("EtilbudsavisVariantSource (adapter seam)", () => {
     for (const id of offerIds(3)) {
       expect(answers.get(id)).toEqual({
         status: "read",
-        variants: [{ name: `Vare ${id}`, size: 200, unit: "gram" }],
+        variants: [{ name: `Vare ${id}`, size: 200, unit: "gram", imageUrl: null }],
       });
     }
   });
@@ -160,7 +196,7 @@ describe("EtilbudsavisVariantSource (adapter seam)", () => {
     expect(answers.get("offer-1")).toEqual({
       status: "read",
       variants: ["Vitamin D", "Uden enhed", "Uden størrelse", "Nul"].map(
-        (name) => ({ name, size: null, unit: null }),
+        (name) => ({ name, size: null, unit: null, imageUrl: null }),
       ),
     });
   });

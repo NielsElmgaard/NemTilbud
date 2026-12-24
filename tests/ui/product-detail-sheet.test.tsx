@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -1805,17 +1805,32 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
     // 7 raw rows minus 1 exact duplicate = 6 unique variants
     const heading = within(dialog).getByRole("heading", { name: "Varianter (6)" });
     const section = heading.closest("section")!;
-    const items = within(section).getAllByRole("listitem");
-    expect(items).toHaveLength(6);
+    const strip = section.querySelector(".detail-variants-strip");
+    expect(strip).not.toBeNull();
+    const cards = Array.from(strip!.querySelectorAll(".detail-variant-card"));
+    expect(cards).toHaveLength(6);
 
-    expect(items[0]).toHaveTextContent("Sødmælk 3,5%1 l");
-    expect(items[1]).toHaveTextContent("Sødmælk 3,5%0,5 l");
-    expect(items[2]).toHaveTextContent("Arla Letmælk420 g");
-    expect(items[3]).toHaveTextContent("Magnum6 stk.");
-    expect(items[4]).toHaveTextContent("Magnum6 stk.");
-    expect(items[5]).toHaveTextContent("Kaffe uden størrelse");
-    // No empty image boxes or img elements in #185
-    expect(section.querySelectorAll("img")).toHaveLength(0);
+    // Variants with images come first (preserving relative order), followed by imageless ones
+    expect(cards[0]).toHaveTextContent("Magnum6 stk.");
+    expect(cards[0]?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://example.test/a.webp",
+    );
+    expect(cards[1]).toHaveTextContent("Magnum6 stk.");
+    expect(cards[1]?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://example.test/b.webp",
+    );
+    expect(cards[2]).toHaveTextContent("Sødmælk 3,5%1 l");
+    expect(cards[2]?.querySelector("img")).toBeNull();
+    expect(cards[2]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[3]).toHaveTextContent("Sødmælk 3,5%0,5 l");
+    expect(cards[3]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[4]).toHaveTextContent("Arla Letmælk420 g");
+    expect(cards[4]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[5]).toHaveTextContent("Kaffe uden størrelse");
+    expect(cards[5]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(section.querySelector(".detail-variants-text-list")).toBeNull();
   });
 
   it("places Varianter (N) above Gælder for on an Alternative Offer", async () => {
@@ -1979,5 +1994,197 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
     expect(
       within(dialog).queryByRole("heading", { name: /^Varianter/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("falls back to neutral placeholder on individual image error, collapses to text list when all images fail, and resets when switching Offer (#186)", async () => {
+    const user = userEvent.setup();
+    const offerWithImages = makeOffer({
+      id: "rema-bologna",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Bologna Italiensk is",
+      totalPrice: 25,
+      products: [{ id: "prod:bologna", name: "Bologna Italiensk is", brand: null }],
+      variants: [
+        { name: "Limone", size: null, unit: null, imageUrl: null },
+        { name: "CARAMELLO", size: 750, unit: "milliliter", imageUrl: "https://example.test/caramello.webp" },
+        { name: "CIOCCOLATO", size: 750, unit: "milliliter", imageUrl: "https://example.test/cioccolato.webp" },
+      ],
+    });
+    const offerOther = makeOffer({
+      id: "netto-bologna",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Bologna Italiensk is",
+      totalPrice: 29,
+      products: [{ id: "prod:bologna", name: "Bologna Italiensk is", brand: null }],
+      variants: [
+        { name: "VANILJE", size: 750, unit: "milliliter", imageUrl: "https://example.test/vanilje.webp" },
+        { name: "PISTACCHIO", size: 750, unit: "milliliter", imageUrl: "https://example.test/pistacchio.webp" },
+      ],
+    });
+
+    renderOffers([
+      {
+        productId: "prod:bologna",
+        productName: "Bologna Italiensk is",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: offerWithImages,
+        alternativeOffers: [offerOther],
+        offerCount: 2,
+        chainCount: 2,
+      },
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: "Bologna Italiensk is" }));
+    const dialog = await screen.findByRole("dialog");
+
+    // Initially: images first (Caramello, Cioccolato), missing last (Limone)
+    let section = within(dialog).getByRole("heading", { name: "Varianter (3)" }).closest("section")!;
+    const firstCards = section.querySelectorAll(".detail-variant-card");
+    expect(firstCards).toHaveLength(3);
+    expect(firstCards[0]).toHaveTextContent("Caramello750 ml");
+    expect(firstCards[1]).toHaveTextContent("Cioccolato750 ml");
+    expect(firstCards[2]).toHaveTextContent("Limone");
+
+    // First image fails -> strip stays, failed card shows neutral placeholder
+    const caramelloImg = section.querySelector('img[alt="Caramello"]')!;
+    fireEvent.error(caramelloImg);
+    expect(section.querySelector(".detail-variants-strip")).not.toBeNull();
+    expect(section.querySelector('img[alt="Caramello"]')).toBeNull();
+    expect(section.querySelectorAll(".detail-variant-placeholder")).toHaveLength(2);
+    expect(section.querySelector('img[alt="Cioccolato"]')).not.toBeNull();
+
+    // Remaining image fails -> falls back to compact text list without empty image boxes
+    const cioccolatoImg = section.querySelector('img[alt="Cioccolato"]')!;
+    fireEvent.error(cioccolatoImg);
+    expect(section.querySelector(".detail-variants-strip")).toBeNull();
+    expect(section.querySelectorAll(".detail-variant-placeholder")).toHaveLength(0);
+    expect(section.querySelectorAll("img")).toHaveLength(0);
+    expect(within(section).getAllByRole("listitem")).toHaveLength(3);
+
+    // Switch to offerOther -> fresh strip shown with its images
+    await user.click(within(dialog).getByRole("button", { name: /Netto.*29 kr\./ }));
+    section = within(dialog).getByRole("heading", { name: "Varianter (2)" }).closest("section")!;
+    expect(section.querySelector(".detail-variants-strip")).not.toBeNull();
+    expect(section.querySelectorAll("img")).toHaveLength(2);
+
+    // Switch back to offerWithImages -> failed image state is reset!
+    await user.click(within(dialog).getByRole("button", { name: /REMA 1000.*25 kr\./ }));
+    section = within(dialog).getByRole("heading", { name: "Varianter (3)" }).closest("section")!;
+    expect(section.querySelector(".detail-variants-strip")).not.toBeNull();
+    expect(section.querySelectorAll("img")).toHaveLength(2);
+    expect(section.querySelectorAll(".detail-variant-placeholder")).toHaveLength(1);
+  });
+
+  it("shows desktop scroll arrow buttons when the variant strip overflows and scrolls without opening modals or mutating shopping list (#186)", async () => {
+    const user = userEvent.setup();
+    const shoppingListRequests: string[] = [];
+    const scrollByMock = vi.fn();
+
+    // Mock layout dimensions so the strip reports horizontal overflow in jsdom.
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("detail-variants-strip") ? 320 : 0;
+      });
+    const scrollWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("detail-variants-strip") ? 800 : 0;
+      });
+
+    try {
+      const offer = makeOffer({
+        id: "rema-pizza",
+        title: "Modena Pizza",
+        products: [{ id: "prod:pizza", name: "Modena Pizza", brand: null }],
+        variants: [
+          { name: "Bolognese", size: 440, unit: "gram", imageUrl: "https://example.test/1.webp" },
+          { name: "Diavola", size: 430, unit: "gram", imageUrl: "https://example.test/2.webp" },
+          { name: "Margherita", size: 420, unit: "gram", imageUrl: "https://example.test/3.webp" },
+          { name: "Pepperoni", size: 400, unit: "gram", imageUrl: "https://example.test/4.webp" },
+        ],
+      });
+
+      const responses: Record<string, unknown> = {
+        "/api/sync/status": syncStatusFixture,
+        "/api/chains": { chains: chainsFixture },
+        "/api/categories": { categories: categoriesFixture },
+        "/api/settings": settingsFixture,
+        "/api/offers": {
+          groups: [
+            {
+              productId: "prod:pizza",
+              productName: "Modena Pizza",
+              brand: null,
+              categoryId: "ost",
+              categoryName: "Ost",
+              categorySortOrder: 8,
+              bestOffer: offer,
+              alternativeOffers: [],
+              offerCount: 1,
+              chainCount: 1,
+            },
+          ],
+          meta: { window: "current", sort: "category", totalGroups: 1, totalOffers: 1 },
+        } satisfies OffersResponse,
+      };
+
+      render(
+        <App
+          fetchImpl={async (input, init) => {
+            const { pathname } = new URL(String(input), "http://localhost");
+            if (pathname === "/api/shopping-list" && init?.method === "POST") {
+              shoppingListRequests.push(pathname);
+              return jsonResponse({}, 201);
+            }
+            return pathname in responses
+              ? jsonResponse(responses[pathname])
+              : jsonResponse({ error: "Not found" }, 404);
+          }}
+        />,
+      );
+
+      await user.click(await screen.findByRole("button", { name: "Modena Pizza" }));
+      const dialog = await screen.findByRole("dialog");
+      const section = within(dialog).getByRole("heading", { name: "Varianter (4)" }).closest("section")!;
+      const strip = section.querySelector(".detail-variants-strip") as HTMLElement;
+      strip.scrollBy = scrollByMock;
+
+      const prevBtn = await within(section).findByRole("button", { name: "Forrige varianter" });
+      const nextBtn = within(section).getByRole("button", { name: "Næste varianter" });
+      expect(prevBtn).toBeDisabled();
+      expect(nextBtn).toBeEnabled();
+
+      // Clicking a variant card stays non-interactive
+      await user.click(within(section).getByText("Bolognese"));
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(shoppingListRequests).toHaveLength(0);
+
+      // Clicking next arrow scrolls right without side effects
+      await user.click(nextBtn);
+      expect(scrollByMock).toHaveBeenCalledTimes(1);
+      expect(scrollByMock.mock.calls[0]?.[0]).toMatchObject({
+        left: expect.any(Number),
+        behavior: "smooth",
+      });
+      expect(scrollByMock.mock.calls[0]?.[0].left).toBeGreaterThan(0);
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(shoppingListRequests).toHaveLength(0);
+
+      // Simulate scroll to end -> prev enabled, next disabled
+      Object.defineProperty(strip, "scrollLeft", { value: 480, configurable: true });
+      fireEvent.scroll(strip);
+      expect(prevBtn).toBeEnabled();
+      expect(nextBtn).toBeDisabled();
+    } finally {
+      clientWidthSpy.mockRestore();
+      scrollWidthSpy.mockRestore();
+    }
   });
 });
