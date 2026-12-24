@@ -28,3 +28,7 @@ Uses the five default triage labels (`needs-triage`, `needs-info`, `ready-for-ag
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily). See `docs/agents/domain.md`.
 
+### Idea list
+
+Read `docs/ideas.md` when adding an app idea or picking one to design; move promoted ideas to GitHub Issues.
+
