@@ -33,6 +33,14 @@ import {
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu.js";
 import { PriceHistoryChart } from "./PriceHistoryChart.js";
 import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
+import {
+  PrototypeVariantsStrip,
+  useVariantsPrototype,
+  VariantA,
+  VariantB,
+  VariantC,
+  type DetailSheetSlots,
+} from "./ProductDetailSheet.prototype.js";
 import { SheetModal } from "./SheetModal.js";
 
 const EMPTY_CATEGORIES: readonly CategoryDto[] = [];
@@ -467,6 +475,7 @@ export function ProductDetailSheet({
   const [focusedOfferId, setFocusedOfferId] = useState<string>(
     group.bestOffer.id,
   );
+  const variantsPrototype = useVariantsPrototype();
   const safeIdSuffix = group.productId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const offersTabId = `detail-tab-offers-${safeIdSuffix}`;
   const historyTabId = `detail-tab-history-${safeIdSuffix}`;
@@ -663,249 +672,315 @@ export function ProductDetailSheet({
               productId={group.productId}
               fetcher={resolvedFetcher}
             />
-          ) : (
-            <div
-              id={hasCanonicalProduct ? offersPanelId : undefined}
-              role={hasCanonicalProduct ? "tabpanel" : undefined}
-              aria-labelledby={hasCanonicalProduct ? offersTabId : undefined}
-              className="detail-sheet-content"
-            >
-          {focusedOffer.imageUrl ? (
-            <div className="detail-sheet-image-wrap">
-              <img
-                className="detail-sheet-image"
-                src={focusedOffer.imageUrl}
-                alt={focusedOffer.title}
-              />
-            </div>
-          ) : null}
-
-          {showRawTitle || focusedOffer.description ? (
-            <div className="detail-sheet-copy">
-              {showRawTitle ? (
-                <p className="detail-sheet-raw-title">{focusedOffer.title}</p>
-              ) : null}
-              {focusedOffer.description ? (
-                <p className="detail-sheet-description">
-                  {focusedOffer.description}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-
-          <section className="detail-sheet-best-offer">
-            <div className="detail-sheet-offer-top">
-              <div className="detail-sheet-badges">
-                <span
-                  className="chain-badge"
-                  style={getChainBadgeStyle(focusedOffer.chainColor)}
-                >
-                  {focusedOffer.chainName}
-                </span>
-                {focusedOffer.packSizeDisplay ? (
-                  <span className="pack-size">{focusedOffer.packSizeDisplay}</span>
-                ) : null}
-                {focusedOffer.minBuyQuantity > 1 ? (
-                  <span className="multibuy-badge">
-                    Min. {focusedOffer.minBuyQuantity} stk.
-                  </span>
-                ) : null}
-              </div>
-              <span className="offer-validity">
-                {formatValidityWindow(focusedOffer.validFrom, focusedOffer.validTo)}
-              </span>
-            </div>
-
-            <div className="detail-sheet-pricing">
-              <span className="detail-sheet-price">
-                {formatDanishPrice(focusedOffer.totalPrice)}
-              </span>
-              {formattedUnitPrice ? (
-                <span className="unit-price-pill">{formattedUnitPrice}</span>
-              ) : null}
-            </div>
-            {memberPricingDetail ? (
-              <p className="detail-sheet-member-pricing">{memberPricingDetail}</p>
-            ) : null}
-            {memberPriceUnparsedNote ? (
-              <p className="detail-sheet-member-note">{memberPriceUnparsedNote}</p>
-            ) : null}
-
-            {priceVerdict ? <PriceVerdictBadge verdict={priceVerdict} /> : null}
-
-            <div className="detail-sheet-primary-actions">
-              {onAddOfferToShoppingList ? (
-                <button
-                  type="button"
-                  className={`add-to-list-button${
-                    focusedOfferQty > 0 ? " is-on-list" : ""
-                  }`}
-                  disabled={isAddingFocusedOffer}
-                  onClick={() => void onAddOfferToShoppingList(focusedOffer)}
-                >
-                  {isAddingFocusedOffer
-                    ? "Tilføjer..."
-                    : focusedOfferQty > 0
-                      ? `På indkøbslisten (${focusedOfferQty}) · +1`
-                      : "Tilføj til indkøbsliste"}
-                </button>
-              ) : null}
-            </div>
-          </section>
-
-          {offerProducts.length > 0 ? (
-            <section className="detail-sheet-offer-products">
-              <h3 className="detail-sheet-section-title">
-                Gælder for ({offerProducts.length})
-              </h3>
-              {offerProducts.map((product) => (
-                <OfferProductSection
-                  key={`${focusedOffer.id}:${product.id}`}
-                  offer={focusedOffer}
-                  product={product}
-                  fetcher={resolvedFetcher}
-                  currentOffers={currentOffers}
-                  quantity={getOfferProductShoppingListQuantity(
-                    focusedOffer,
-                    product.id,
-                    shoppingListQuantitiesByOfferProduct,
-                  )}
-                  isAdding={isAddingFocusedOffer}
-                  onAdd={onAddOfferToShoppingList}
+          ) : (() => {
+            const heroImageNode = focusedOffer.imageUrl ? (
+              <div className="detail-sheet-image-wrap">
+                <img
+                  className="detail-sheet-image"
+                  src={focusedOffer.imageUrl}
+                  alt={focusedOffer.title}
                 />
-              ))}
-            </section>
-          ) : null}
+              </div>
+            ) : null;
 
-          {nextWeekWarning ? (
-            <NextWeekWarningBadge warning={nextWeekWarning} defaultExpanded />
-          ) : null}
+            const copyNode =
+              showRawTitle || focusedOffer.description ? (
+                <div className="detail-sheet-copy">
+                  {showRawTitle ? (
+                    <p className="detail-sheet-raw-title">
+                      {focusedOffer.title}
+                    </p>
+                  ) : null}
+                  {focusedOffer.description ? (
+                    <p className="detail-sheet-description">
+                      {focusedOffer.description}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null;
 
-          {allOffers.length > 1 ? (
-            <section className="detail-sheet-alternatives">
-              <h3 className="detail-sheet-section-title">
-                Alle tilbud ({allOffers.length})
-              </h3>
-              <ul className="alternatives-list">
-                {allOffers.map((offer) => {
-                  const offerUnitPrice = formatUnitPrice(
-                    offer.unitPriceMin,
-                    offer.unitPriceMax,
-                    offer.standardUnit,
-                  );
-                  const existingQty = getOfferEntryShoppingListQuantity(
-                    offer,
-                    shoppingListQuantitiesByOfferId,
-                    shoppingListQuantitiesByOfferProduct,
-                  );
-                  const isAdding = addingOfferId === offer.id;
-                  const isFocused = offer.id === focusedOffer.id;
-                  const isCheapest = offer.id === group.bestOffer.id;
-                  return (
-                    <li
-                      key={offer.id}
-                      className={`alternative-item${isFocused ? " is-focused" : ""}`}
+            const bestOfferNode = (
+              <section className="detail-sheet-best-offer">
+                <div className="detail-sheet-offer-top">
+                  <div className="detail-sheet-badges">
+                    <span
+                      className="chain-badge"
+                      style={getChainBadgeStyle(focusedOffer.chainColor)}
                     >
-                      <button
-                        type="button"
-                        className="alternative-inspect-button"
-                        aria-pressed={isFocused}
-                        onClick={() => setFocusedOfferId(offer.id)}
-                      >
-                        <div className="alternative-top">
-                          <div className="alternative-chain-group">
-                            <span
-                              className="chain-badge chain-badge-sm"
-                              style={getChainBadgeStyle(offer.chainColor)}
-                            >
-                              {offer.chainName}
-                            </span>
-                            {isCheapest ? (
-                              <span className="offer-best-badge">Billigst</span>
-                            ) : null}
-                          </div>
-                          <span className="alternative-price">
-                            {formatDanishPrice(offer.totalPrice)}
-                          </span>
-                        </div>
-                        <div className="alternative-details">
-                          {offerUnitPrice ? (
-                            <span className="alternative-unit-price">
-                              {offerUnitPrice}
-                            </span>
-                          ) : null}
-                          {offer.packSizeDisplay ? (
-                            <span className="alternative-pack">
-                              {offer.packSizeDisplay}
-                            </span>
-                          ) : null}
-                          {offer.minBuyQuantity > 1 ? (
-                            <span className="multibuy-badge multibuy-badge-sm">
-                              Min. {offer.minBuyQuantity} stk.
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="alternative-validity">
-                          {formatValidityWindow(offer.validFrom, offer.validTo)}
-                        </div>
-                      </button>
-                      {onAddOfferToShoppingList ? (
-                        <div className="alternative-row-actions">
+                      {focusedOffer.chainName}
+                    </span>
+                    {focusedOffer.packSizeDisplay ? (
+                      <span className="pack-size">
+                        {focusedOffer.packSizeDisplay}
+                      </span>
+                    ) : null}
+                    {focusedOffer.minBuyQuantity > 1 ? (
+                      <span className="multibuy-badge">
+                        Min. {focusedOffer.minBuyQuantity} stk.
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="offer-validity">
+                    {formatValidityWindow(
+                      focusedOffer.validFrom,
+                      focusedOffer.validTo,
+                    )}
+                  </span>
+                </div>
+
+                <div className="detail-sheet-pricing">
+                  <span className="detail-sheet-price">
+                    {formatDanishPrice(focusedOffer.totalPrice)}
+                  </span>
+                  {formattedUnitPrice ? (
+                    <span className="unit-price-pill">
+                      {formattedUnitPrice}
+                    </span>
+                  ) : null}
+                </div>
+                {memberPricingDetail ? (
+                  <p className="detail-sheet-member-pricing">
+                    {memberPricingDetail}
+                  </p>
+                ) : null}
+                {memberPriceUnparsedNote ? (
+                  <p className="detail-sheet-member-note">
+                    {memberPriceUnparsedNote}
+                  </p>
+                ) : null}
+
+                {priceVerdict ? (
+                  <PriceVerdictBadge verdict={priceVerdict} />
+                ) : null}
+
+                <div className="detail-sheet-primary-actions">
+                  {onAddOfferToShoppingList ? (
+                    <button
+                      type="button"
+                      className={`add-to-list-button${
+                        focusedOfferQty > 0 ? " is-on-list" : ""
+                      }`}
+                      disabled={isAddingFocusedOffer}
+                      onClick={() =>
+                        void onAddOfferToShoppingList(focusedOffer)
+                      }
+                    >
+                      {isAddingFocusedOffer
+                        ? "Tilføjer..."
+                        : focusedOfferQty > 0
+                          ? `På indkøbslisten (${focusedOfferQty}) · +1`
+                          : "Tilføj til indkøbsliste"}
+                    </button>
+                  ) : null}
+                </div>
+              </section>
+            );
+
+            const offerProductsNode =
+              offerProducts.length > 0 ? (
+                <section className="detail-sheet-offer-products">
+                  <h3 className="detail-sheet-section-title">
+                    Gælder for ({offerProducts.length})
+                  </h3>
+                  {offerProducts.map((product) => (
+                    <OfferProductSection
+                      key={`${focusedOffer.id}:${product.id}`}
+                      offer={focusedOffer}
+                      product={product}
+                      fetcher={resolvedFetcher}
+                      currentOffers={currentOffers}
+                      quantity={getOfferProductShoppingListQuantity(
+                        focusedOffer,
+                        product.id,
+                        shoppingListQuantitiesByOfferProduct,
+                      )}
+                      isAdding={isAddingFocusedOffer}
+                      onAdd={onAddOfferToShoppingList}
+                    />
+                  ))}
+                </section>
+              ) : null;
+
+            const nextWeekWarningNode = nextWeekWarning ? (
+              <NextWeekWarningBadge warning={nextWeekWarning} defaultExpanded />
+            ) : null;
+
+            const allOffersNode =
+              allOffers.length > 1 ? (
+                <section className="detail-sheet-alternatives">
+                  <h3 className="detail-sheet-section-title">
+                    Alle tilbud ({allOffers.length})
+                  </h3>
+                  <ul className="alternatives-list">
+                    {allOffers.map((offer) => {
+                      const offerUnitPrice = formatUnitPrice(
+                        offer.unitPriceMin,
+                        offer.unitPriceMax,
+                        offer.standardUnit,
+                      );
+                      const existingQty = getOfferEntryShoppingListQuantity(
+                        offer,
+                        shoppingListQuantitiesByOfferId,
+                        shoppingListQuantitiesByOfferProduct,
+                      );
+                      const isAdding = addingOfferId === offer.id;
+                      const isFocused = offer.id === focusedOffer.id;
+                      const isCheapest = offer.id === group.bestOffer.id;
+                      return (
+                        <li
+                          key={offer.id}
+                          className={`alternative-item${isFocused ? " is-focused" : ""}`}
+                        >
                           <button
                             type="button"
-                            className={`add-to-list-button add-to-list-button-sm${
-                              existingQty > 0 ? " is-on-list" : ""
-                            }`}
-                            disabled={isAdding}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void onAddOfferToShoppingList(offer);
-                            }}
+                            className="alternative-inspect-button"
+                            aria-pressed={isFocused}
+                            onClick={() => setFocusedOfferId(offer.id)}
                           >
-                            {isAdding
-                              ? "Tilføjer..."
-                              : existingQty > 0
-                                ? `På liste (${existingQty}) · +1`
-                                : "Tilføj"}
+                            <div className="alternative-top">
+                              <div className="alternative-chain-group">
+                                <span
+                                  className="chain-badge chain-badge-sm"
+                                  style={getChainBadgeStyle(offer.chainColor)}
+                                >
+                                  {offer.chainName}
+                                </span>
+                                {isCheapest ? (
+                                  <span className="offer-best-badge">
+                                    Billigst
+                                  </span>
+                                ) : null}
+                              </div>
+                              <span className="alternative-price">
+                                {formatDanishPrice(offer.totalPrice)}
+                              </span>
+                            </div>
+                            <div className="alternative-details">
+                              {offerUnitPrice ? (
+                                <span className="alternative-unit-price">
+                                  {offerUnitPrice}
+                                </span>
+                              ) : null}
+                              {offer.packSizeDisplay ? (
+                                <span className="alternative-pack">
+                                  {offer.packSizeDisplay}
+                                </span>
+                              ) : null}
+                              {offer.minBuyQuantity > 1 ? (
+                                <span className="multibuy-badge multibuy-badge-sm">
+                                  Min. {offer.minBuyQuantity} stk.
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="alternative-validity">
+                              {formatValidityWindow(
+                                offer.validFrom,
+                                offer.validTo,
+                              )}
+                            </div>
                           </button>
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ) : null}
+                          {onAddOfferToShoppingList ? (
+                            <div className="alternative-row-actions">
+                              <button
+                                type="button"
+                                className={`add-to-list-button add-to-list-button-sm${
+                                  existingQty > 0 ? " is-on-list" : ""
+                                }`}
+                                disabled={isAdding}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void onAddOfferToShoppingList(offer);
+                                }}
+                              >
+                                {isAdding
+                                  ? "Tilføjer..."
+                                  : existingQty > 0
+                                    ? `På liste (${existingQty}) · +1`
+                                    : "Tilføj"}
+                              </button>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ) : null;
 
-          {itemTypeComparison ? (
-            <section
-              className="detail-sheet-item-type-comparison"
-              aria-labelledby={itemTypeHeadingId}
-            >
-              <h3 id={itemTypeHeadingId} className="detail-sheet-section-title">
-                {itemTypeComparison.itemTypeName} på tilbud (
-                {itemTypeComparisonCount(itemTypeComparison.comparison)})
-              </h3>
-              <ItemTypeComparisonList
-                itemTypeName={itemTypeComparison.itemTypeName}
-                unit={focusedOffer.standardUnit}
-                comparison={itemTypeComparison.comparison}
+            const itemTypeComparisonNode = itemTypeComparison ? (
+              <section
+                className="detail-sheet-item-type-comparison"
+                aria-labelledby={itemTypeHeadingId}
+              >
+                <h3
+                  id={itemTypeHeadingId}
+                  className="detail-sheet-section-title"
+                >
+                  {itemTypeComparison.itemTypeName} på tilbud (
+                  {itemTypeComparisonCount(itemTypeComparison.comparison)})
+                </h3>
+                <ItemTypeComparisonList
+                  itemTypeName={itemTypeComparison.itemTypeName}
+                  unit={focusedOffer.standardUnit}
+                  comparison={itemTypeComparison.comparison}
+                />
+              </section>
+            ) : null;
+
+            const sharedAlternativeOffersNode =
+              hasCanonicalProduct && sharedAlternativeOffers.length > 0 ? (
+                <SharedAlternativeOffersSection
+                  productId={group.productId}
+                  productName={group.productName}
+                  offers={sharedAlternativeOffers}
+                  quantitiesByOfferProduct={
+                    shoppingListQuantitiesByOfferProduct
+                  }
+                  addingOfferId={addingOfferId}
+                  onAdd={onAddOfferToShoppingList}
+                />
+              ) : null;
+
+            const protoVariants = variantsPrototype?.variantsByOfferId.get(
+              focusedOffer.id,
+            );
+            const variantsNode = protoVariants ? (
+              <PrototypeVariantsStrip
+                key={focusedOffer.id}
+                variants={protoVariants}
+                compactHeading={variantsPrototype?.variant === "B"}
               />
-            </section>
-          ) : null}
+            ) : null;
 
-          {hasCanonicalProduct && sharedAlternativeOffers.length > 0 ? (
-            <SharedAlternativeOffersSection
-              productId={group.productId}
-              productName={group.productName}
-              offers={sharedAlternativeOffers}
-              quantitiesByOfferProduct={shoppingListQuantitiesByOfferProduct}
-              addingOfferId={addingOfferId}
-              onAdd={onAddOfferToShoppingList}
-            />
-          ) : null}
-            </div>
-          )}
+            const slots: DetailSheetSlots = {
+              heroImage: heroImageNode,
+              copy: copyNode,
+              bestOffer: bestOfferNode,
+              variants: variantsNode,
+              offerProducts: offerProductsNode,
+              nextWeekWarning: nextWeekWarningNode,
+              allOffers: allOffersNode,
+              itemTypeComparison: itemTypeComparisonNode,
+              sharedAlternativeOffers: sharedAlternativeOffersNode,
+            };
+
+            return (
+              <div
+                id={hasCanonicalProduct ? offersPanelId : undefined}
+                role={hasCanonicalProduct ? "tabpanel" : undefined}
+                aria-labelledby={hasCanonicalProduct ? offersTabId : undefined}
+                className="detail-sheet-content"
+              >
+                {variantsPrototype?.variant === "B" ? (
+                  <VariantB {...slots} />
+                ) : variantsPrototype?.variant === "C" ? (
+                  <VariantC {...slots} />
+                ) : (
+                  <VariantA {...slots} />
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
     </SheetModal>

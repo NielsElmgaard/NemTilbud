@@ -36,6 +36,7 @@ import {
 import { OfferFilterSheet } from "./OfferFilterSheet.js";
 import type { TargetProductOption } from "./OfferCorrectionControls.js";
 import { ProductDetailSheet } from "./ProductDetailSheet.js";
+import { useVariantsPrototype } from "./ProductDetailSheet.prototype.js";
 import { ProductOfferCard } from "./ProductOfferCard.js";
 
 const EMPTY_GROUPS: ProductOfferGroupDto[] = [];
@@ -267,7 +268,10 @@ export const OffersView = memo(function OffersView({
     productId: string;
     productName: string;
   } | null>(null);
-  const [detailProductId, setDetailProductId] = useState<string | null>(null);
+  const variantsPrototype = useVariantsPrototype();
+  const [detailProductId, setDetailProductId] = useState<string | null>(
+    () => variantsPrototype?.initialOpenProductId ?? null,
+  );
 
   useEffect(() => {
     if (isDesktopFilters && isFilterSheetOpen) {
