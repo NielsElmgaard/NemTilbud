@@ -30,7 +30,7 @@ An alternative whose own text names no **Category** takes the **Offer**'s **Cate
 _Avoid_: Eller-tilbud, combined offer, variant offer
 
 **Variant**:
-An item in eTilbudsavis' catalogue that an **Offer** covers, with a name and often a pack size (e.g. `SØDMÆLK 3,5%`, 1 l). It is not an alternative, which comes from the **Circular** title of an **Alternative Offer**: one alternative can have several variants or none. It is not a **Product** either, and never creates one.
+An item in eTilbudsavis' catalogue that an **Offer** covers, with a name and often a pack size and image (e.g. `SØDMÆLK 3,5%`, 1 l). It is not an alternative, which comes from the **Circular** title of an **Alternative Offer**: one alternative can have several variants or none. It is not a **Product** either, and never creates one.
 _Avoid_: Alternative, flavour, SKU
 
 **Member Requirement**:
