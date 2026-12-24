@@ -24,8 +24,26 @@ const WEEKEND = {
   validFrom: "2026-12-04T00:00:00.000Z",
   validTo: "2026-12-06T23:59:59.000Z",
 };
-const CREAM: OfferVariant = { name: "PISKEFLØDE 36%", size: 0.5, unit: "liter" };
-const MILK: OfferVariant = { name: "SØDMÆLK 3,5%", size: 1, unit: "liter" };
+const CREAM: OfferVariant = {
+  name: "PISKEFLØDE 36%",
+  size: 0.5,
+  unit: "liter",
+  imageUrl: null,
+};
+const MILK: OfferVariant = {
+  name: "SØDMÆLK 3,5%",
+  size: 1,
+  unit: "liter",
+  imageUrl: null,
+};
+const CREAM_WITH_IMAGE: OfferVariant = {
+  ...CREAM,
+  imageUrl: "https://example.test/piskefloede.webp",
+};
+const MILK_WITH_IMAGE: OfferVariant = {
+  ...MILK,
+  imageUrl: "https://example.test/soedmaelk.webp",
+};
 
 function circular(
   externalId: string,
@@ -171,13 +189,17 @@ describe("Offer variants from the variant source (#146)", () => {
         offer("smoer", "uge"),
         offer("kaffe", "uge", { title: "Merrild Kaffe 400 g", description: "400 g" }),
       ],
-      answers: { mejeri: read(CREAM, MILK, MILK), smoer: read(), kaffe: UNAVAILABLE },
+      answers: {
+        mejeri: read(CREAM_WITH_IMAGE, MILK, MILK),
+        smoer: read(),
+        kaffe: UNAVAILABLE,
+      },
     });
 
     await sync();
 
     expect(stored()).toEqual({
-      mejeri: [CREAM, MILK, MILK],
+      mejeri: [CREAM_WITH_IMAGE, MILK, MILK],
       smoer: [],
       kaffe: null,
     });
@@ -207,6 +229,38 @@ describe("Offer variants from the variant source (#146)", () => {
     upstream.answers = { smoer: read(MILK) };
     await sync();
     expect(stored()).toEqual({ smoer: [MILK] });
+  });
+
+  it("upgrades imageless stored variants when a new read carries imageUrl, and never downgrades on empty, unavailable or imageless re-reads", async () => {
+    const upstream: Upstream = {
+      circulars: [circular("uge")],
+      offers: [offer("smoer", "uge")],
+      answers: { smoer: read(CREAM) },
+    };
+    const { db, app, sync, stored } = setUp(upstream);
+    await sync();
+
+    // Simulate a legacy row stored before #186 (no imageUrl property at all).
+    db.sqlite
+      .prepare("UPDATE offers SET variants_json = ? WHERE external_id = ?")
+      .run(
+        JSON.stringify([{ name: "PISKEFLØDE 36%", size: 0.5, unit: "liter" }]),
+        "smoer",
+      );
+
+    upstream.answers = { smoer: read(CREAM_WITH_IMAGE) };
+    await sync();
+    expect(stored()).toEqual({ smoer: [CREAM_WITH_IMAGE] });
+
+    for (const answer of [UNAVAILABLE, read(), read(MILK)]) {
+      upstream.answers = { smoer: answer };
+      await sync();
+      expect(stored()).toEqual({ smoer: [CREAM_WITH_IMAGE] });
+    }
+
+    const res = await app.request("/api/offers?window=current");
+    const body = (await res.json()) as OffersResponse;
+    expect(body.groups[0]?.bestOffer.variants).toEqual([CREAM_WITH_IMAGE]);
   });
 
   it("remembers that an Offer was read without variants when the next answer is unavailable", async () => {
@@ -250,11 +304,23 @@ describe("Offer variants from the variant source (#146)", () => {
     it.each([
       ["keeps its own variants", read(CREAM), [CREAM]],
       ["takes the duplicate's when it has none", read(), [MILK]],
-    ])("a stored Offer %s when only a duplicate is fetched later", async (_, survivor, expected) => {
+      [
+        "upgrades from the duplicate when its stored variants lack imageUrl",
+        read(CREAM),
+        [MILK_WITH_IMAGE],
+        read(MILK_WITH_IMAGE),
+      ],
+      [
+        "keeps its own variants when both have imageUrl",
+        read(CREAM_WITH_IMAGE),
+        [CREAM_WITH_IMAGE],
+        read(MILK_WITH_IMAGE),
+      ],
+    ])("a stored Offer %s when only a duplicate is fetched later", async (_, survivor, expected, duplicateAnswer = read(MILK)) => {
       const upstream: Upstream = {
         circulars: [duplicates.circulars[0]!],
         offers: [duplicates.offers[0]!],
-        answers: { survivor, duplicate: read(MILK) },
+        answers: { survivor, duplicate: duplicateAnswer },
       };
       const { sync, stored } = setUp(upstream);
       await sync();
@@ -266,24 +332,31 @@ describe("Offer variants from the variant source (#146)", () => {
     });
 
     it.each([
-      ["keeps its own variants", read(CREAM), [CREAM]],
-      ["takes the duplicate's when it has none", read(), [MILK]],
-    ].flatMap(([outcome, survivor, expected]) => [
-      { outcome, survivor, expected, via: "sync" },
-      { outcome, survivor, expected, via: "backfill" },
+      ["keeps its own variants", read(CREAM), read(MILK), [CREAM]],
+      ["takes the duplicate's when it has none", read(), read(MILK), [MILK]],
+      [
+        "upgrades from the duplicate when its stored variants lack imageUrl",
+        read(CREAM),
+        read(MILK_WITH_IMAGE),
+        [MILK_WITH_IMAGE],
+      ],
+    ].flatMap(([outcome, survivor, duplicate, expected]) => [
+      { outcome, survivor, duplicate, expected, via: "sync" },
+      { outcome, survivor, duplicate, expected, via: "backfill" },
     ] as Array<{
       outcome: string;
       survivor: OfferVariantsAnswer;
+      duplicate: OfferVariantsAnswer;
       expected: OfferVariant[];
       via: string;
-    }>))("among stored rows merged by $via, the survivor $outcome", async ({ survivor, expected, via }) => {
+    }>))("among stored rows merged by $via, the survivor $outcome", async ({ survivor, duplicate, expected, via }) => {
       const upstream: Upstream = {
         circulars: duplicates.circulars,
         offers: [
           duplicates.offers[0]!,
           { ...duplicates.offers[1]!, totalPrice: 20 },
         ],
-        answers: { survivor, duplicate: read(MILK) },
+        answers: { survivor, duplicate },
       };
       const { db, sync, stored } = setUp(upstream);
       await sync();
@@ -445,7 +518,9 @@ describe("Offer variants from the variant source (#146)", () => {
       expect(requestedKeys).toEqual(["test-key-not-real", "test-key-not-real"]);
       expect(
         db.sqlite.prepare("SELECT DISTINCT variants_json AS v FROM offers").all(),
-      ).toEqual([{ v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram"}]' }]);
+      ).toEqual([
+        { v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram","imageUrl":null}]' },
+      ]);
       expect(logged).toEqual([]);
     });
 

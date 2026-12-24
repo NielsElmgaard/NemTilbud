@@ -44,15 +44,31 @@ function isVariantUnit(value: unknown): value is VariantUnit {
   return (VARIANT_UNITS as readonly unknown[]).includes(value);
 }
 
+function toVariantImageUrl(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    return new URL(trimmed).protocol === "https:" ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Returns null for a catalogue product in an unknown format. */
 function toVariant(product: unknown): OfferVariant | null {
   if (!isRecord(product) || typeof product.name !== "string") {
     return null;
   }
-  const { name, unitSize, unitSymbol } = product;
+  const { name, unitSize, unitSymbol, image } = product;
+  const imageUrl = toVariantImageUrl(image);
   return typeof unitSize === "number" && unitSize > 0 && isVariantUnit(unitSymbol)
-    ? { name, size: unitSize, unit: unitSymbol }
-    : { name, size: null, unit: null };
+    ? { name, size: unitSize, unit: unitSymbol, imageUrl }
+    : { name, size: null, unit: null, imageUrl };
 }
 
 function toAnswer(record: Record<string, unknown>): OfferVariantsAnswer {

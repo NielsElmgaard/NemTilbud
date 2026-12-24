@@ -13,10 +13,11 @@ export function toStoredVariants(
 ): StoredVariantsJson {
   return answer?.status === "read"
     ? JSON.stringify(
-        answer.variants.map(({ name, size, unit }): OfferVariant => ({
+        answer.variants.map(({ name, size, unit, imageUrl }): OfferVariant => ({
           name,
           size,
           unit,
+          imageUrl: imageUrl ?? null,
         })),
       )
     : null;
@@ -31,15 +32,39 @@ export function hasStoredVariants(stored: StoredVariantsJson): boolean {
   return stored !== null && stored !== NO_VARIANTS_JSON;
 }
 
+function hasStoredVariantImages(stored: StoredVariantsJson): boolean {
+  if (!hasStoredVariants(stored)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(stored!);
+    return (
+      Array.isArray(parsed) &&
+      parsed.some(
+        (variant) =>
+          typeof variant === "object" &&
+          variant !== null &&
+          typeof variant.imageUrl === "string" &&
+          variant.imageUrl.trim().length > 0,
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The variants to keep out of several sources, best first: the first that has
- * any, since neither an empty nor a missing answer may replace variants that
- * cannot be read again. Otherwise it only matters whether any was read.
+ * The variants to keep out of several sources, best first: the first with
+ * image URLs (so existing imageless rows can be upgraded without downgrading),
+ * otherwise the first that has any variants, since neither an empty nor a
+ * missing answer may replace variants that cannot be read again. Otherwise it
+ * only matters whether any was read.
  */
 export function preferStoredVariants(
   ...bestFirst: readonly StoredVariantsJson[]
 ): StoredVariantsJson {
   return (
+    bestFirst.find(hasStoredVariantImages) ??
     bestFirst.find(hasStoredVariants) ??
     bestFirst.find((stored) => stored !== null) ??
     null

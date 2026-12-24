@@ -754,7 +754,10 @@ export function ProductDetailSheet({
             </div>
           </section>
 
-          <OfferVariantsSection variants={focusedOffer.variants} />
+          <OfferVariantsSection
+            key={focusedOffer.id}
+            variants={focusedOffer.variants}
+          />
 
           {offerProducts.length > 0 ? (
             <section className="detail-sheet-offer-products">

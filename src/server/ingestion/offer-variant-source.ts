@@ -11,6 +11,8 @@ export interface OfferVariant {
   name: string;
   size: number | null;
   unit: VariantUnit | null;
+  /** Optional HTTPS product image URL; omitted in rows stored before #186. */
+  imageUrl?: string | null;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OfferVariantDto, VariantUnit } from "../../shared/types.js";
 
 const UNIT_SYMBOLS: Record<VariantUnit, string> = {
@@ -33,25 +33,55 @@ function formatVariantSize(
   return `${sizeFormatter.format(size)} ${UNIT_SYMBOLS[unit]}`;
 }
 
-function deduplicateVariants(
+interface DisplayVariantItem {
+  key: string;
+  variant: OfferVariantDto;
+}
+
+function prepareDisplayVariants(
   variants: readonly OfferVariantDto[],
-): OfferVariantDto[] {
+): DisplayVariantItem[] {
   const seen = new Set<string>();
-  const unique: OfferVariantDto[] = [];
+  const unique: DisplayVariantItem[] = [];
   for (const variant of variants) {
-    const key = `${variant.name.trim().toLocaleLowerCase("da-DK")}|${variant.size ?? ""}|${variant.unit ?? ""}|${variant.imageUrl ?? ""}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      unique.push(variant);
+    const dedupKey = `${variant.name.trim().toLocaleLowerCase("da-DK")}|${variant.size ?? ""}|${variant.unit ?? ""}|${variant.imageUrl ?? ""}`;
+    if (!seen.has(dedupKey)) {
+      seen.add(dedupKey);
+      unique.push({ key: dedupKey, variant });
     }
   }
-  return unique;
+  const withImage = unique.filter((item) => Boolean(item.variant.imageUrl));
+  const withoutImage = unique.filter((item) => !item.variant.imageUrl);
+  return [...withImage, ...withoutImage];
+}
+
+function VariantImagePlaceholder() {
+  return (
+    <div className="detail-variant-placeholder" aria-hidden="true">
+      <svg
+        width="24"
+        height="24"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="9" cy="9" r="1.5" />
+        <path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" />
+      </svg>
+    </div>
+  );
 }
 
 /**
- * Compact, view-only list of an Offer's stored Variants (ADR-0012).
+ * View-only display of an Offer's stored Variants (ADR-0012).
  * Shown directly below the primary Offer summary/action box when at least
- * two unique Variants exist.
+ * two unique Variants exist: as a single-row horizontal scroll strip when at
+ * least one Variant has a loadable image, or as a compact wrapping text list
+ * otherwise.
  */
 export function OfferVariantsSection({
   variants,
@@ -59,35 +89,148 @@ export function OfferVariantsSection({
   variants?: readonly OfferVariantDto[];
 }) {
   const displayVariants = useMemo(
-    () => (variants && variants.length > 0 ? deduplicateVariants(variants) : []),
+    () => (variants && variants.length > 0 ? prepareDisplayVariants(variants) : []),
     [variants],
   );
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  useEffect(() => {
+    setFailedKeys(new Set());
+  }, [variants]);
+
+  const anyHasImage = displayVariants.some(
+    (item) => Boolean(item.variant.imageUrl) && !failedKeys.has(item.key),
+  );
+
+  const updateScrollState = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollState();
+    const el = scrollerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(updateScrollState);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [anyHasImage, displayVariants.length, updateScrollState]);
 
   if (displayVariants.length < 2) {
     return null;
   }
 
+  const scrollByCards = (direction: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) {
+      return;
+    }
+    const amount = Math.max(220, Math.round(el.clientWidth * 0.72));
+    if (typeof el.scrollBy === "function") {
+      el.scrollBy({ left: direction * amount, behavior: "smooth" });
+    } else {
+      el.scrollLeft += direction * amount;
+    }
+  };
+
   return (
-    <section className="detail-sheet-variants">
-      <h3 className="detail-sheet-section-title detail-variants-title">
-        Varianter ({displayVariants.length})
-      </h3>
-      <ul className="detail-variants-text-list">
-        {displayVariants.map((variant, index) => {
-          const formattedSize = formatVariantSize(variant.size, variant.unit);
-          return (
-            <li
-              key={`${variant.name}-${variant.size ?? ""}-${variant.unit ?? ""}-${variant.imageUrl ?? ""}-${index}`}
-              className="detail-variants-text-chip"
+    <section
+      className="detail-sheet-variants"
+      aria-label={`Varianter (${displayVariants.length})`}
+    >
+      <div className="detail-variants-header">
+        <h3 className="detail-sheet-section-title detail-variants-title">
+          Varianter ({displayVariants.length})
+        </h3>
+        {anyHasImage && (canScrollLeft || canScrollRight) ? (
+          <div className="detail-variants-desktop-arrows">
+            <button
+              type="button"
+              className="detail-variants-arrow-btn"
+              aria-label="Forrige varianter"
+              disabled={!canScrollLeft}
+              onClick={() => scrollByCards(-1)}
             >
-              <span>{formatVariantName(variant.name)}</span>
-              {formattedSize ? (
-                <span className="detail-variant-size">{formattedSize}</span>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+              ‹
+            </button>
+            <button
+              type="button"
+              className="detail-variants-arrow-btn"
+              aria-label="Næste varianter"
+              disabled={!canScrollRight}
+              onClick={() => scrollByCards(1)}
+            >
+              ›
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {anyHasImage ? (
+        <div
+          ref={scrollerRef}
+          className="detail-variants-strip"
+          onScroll={updateScrollState}
+        >
+          {displayVariants.map(({ key, variant }) => {
+            const formattedName = formatVariantName(variant.name);
+            const formattedSize = formatVariantSize(variant.size, variant.unit);
+            const showImage =
+              Boolean(variant.imageUrl) && !failedKeys.has(key);
+            return (
+              <article key={key} className="detail-variant-card">
+                <div className="detail-variant-thumb">
+                  {showImage ? (
+                    <img
+                      src={variant.imageUrl!}
+                      alt={formattedName}
+                      loading="lazy"
+                      onError={() =>
+                        setFailedKeys((prev) => new Set([...prev, key]))
+                      }
+                    />
+                  ) : (
+                    <VariantImagePlaceholder />
+                  )}
+                </div>
+                <div className="detail-variant-body">
+                  <p className="detail-variant-name">{formattedName}</p>
+                  {formattedSize ? (
+                    <span className="detail-variant-size">{formattedSize}</span>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <ul className="detail-variants-text-list">
+          {displayVariants.map(({ key, variant }) => {
+            const formattedSize = formatVariantSize(variant.size, variant.unit);
+            return (
+              <li key={key} className="detail-variants-text-chip">
+                <span>{formatVariantName(variant.name)}</span>
+                {formattedSize ? (
+                  <span className="detail-variant-size">{formattedSize}</span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

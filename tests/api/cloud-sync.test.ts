@@ -721,7 +721,7 @@ describe("Cloudflare D1 HTTP adapter and sync:d1 CLI seam", () => {
 
     expect(appApiUrls).toEqual(["https://etilbudsavis.tjek.com/"]);
     expect(sqlite.prepare("SELECT variants_json AS v FROM offers").all()).toEqual([
-      { v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram"}]' },
+      { v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram","imageUrl":null}]' },
     ]);
   });
 });
