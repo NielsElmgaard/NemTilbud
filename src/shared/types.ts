@@ -1,5 +1,25 @@
 export type StandardUnit = "kg" | "l" | "stk";
 
+/** The size units a Variant can have; a Variant in any other unit has no size. */
+export const VARIANT_UNITS = [
+  "gram",
+  "kilogram",
+  "milliliter",
+  "centiliter",
+  "liter",
+  "piece",
+] as const;
+
+export type VariantUnit = (typeof VARIANT_UNITS)[number];
+
+/** Display-only Variant metadata returned inline on an Offer (ADR-0012). */
+export interface OfferVariantDto {
+  name: string;
+  size: number | null;
+  unit: VariantUnit | null;
+  imageUrl: string | null;
+}
+
 export const OFFER_SORT_MODES = [
   "relevance",
   "category",
@@ -219,6 +239,8 @@ export interface OfferDto extends MemberPricingFields {
   standardUnit: StandardUnit | null;
   minBuyQuantity: number;
   packSizeDisplay: string | null;
+  /** Stored display-only Variants for this Offer (ADR-0012). */
+  variants?: OfferVariantDto[];
   mergedOfferIds?: string[];
   priceVerdict?: PriceVerdictDto | null;
   nextWeekWarning?: NextWeekWarningDto | null;

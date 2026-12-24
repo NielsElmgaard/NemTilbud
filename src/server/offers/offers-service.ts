@@ -12,6 +12,7 @@ import type {
   OfferWindow,
   StandardUnit,
 } from "../../shared/types.js";
+import { parseStoredVariantDtos } from "../../shared/variant-utils.js";
 import type { AppDatabase } from "../db/database.js";
 import {
   linkedProductsColumn,
@@ -132,6 +133,7 @@ export class OffersService {
           standardUnit: offers.standardUnit,
           minBuyQuantity: offers.minBuyQuantity,
           packSizeDisplay: offers.packSizeDisplay,
+          variantsJson: offers.variantsJson,
           ...memberPricingSelection,
         },
         linkedProductsJson: linkedProductsColumn,
@@ -209,6 +211,7 @@ export class OffersService {
         standardUnit: (row.offer.standardUnit as StandardUnit | null) ?? null,
         minBuyQuantity: row.offer.minBuyQuantity,
         packSizeDisplay: row.offer.packSizeDisplay,
+        variants: parseStoredVariantDtos(row.offer.variantsJson),
         ...toMemberPricingDto(row.offer),
       };
 

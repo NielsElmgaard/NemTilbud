@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
@@ -1575,5 +1575,590 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
     });
     expect(within(shared).getByText("10,00 kr/l")).toBeInTheDocument();
     expect(within(shared).getByText("1 l")).toBeInTheDocument();
+  });
+});
+
+describe("Offer Variants in ProductDetailSheet (#185, #186)", () => {
+  function renderOffers(
+    groups: ProductOfferGroupDto[],
+    options?: { onPostShoppingList?: (pathname: string) => void },
+  ) {
+    const responses: Record<string, unknown> = {
+      "/api/sync/status": syncStatusFixture,
+      "/api/chains": { chains: chainsFixture },
+      "/api/categories": { categories: categoriesFixture },
+      "/api/settings": settingsFixture,
+      "/api/offers": {
+        groups,
+        meta: {
+          window: "current",
+          sort: "category",
+          totalGroups: groups.length,
+          totalOffers: groups.reduce((acc, g) => acc + g.offerCount, 0),
+        },
+      } satisfies OffersResponse,
+    };
+    return render(
+      <App
+        fetchImpl={async (input, init) => {
+          const { pathname } = new URL(String(input), "http://localhost");
+          if (
+            pathname === "/api/shopping-list" &&
+            init?.method === "POST" &&
+            options?.onPostShoppingList
+          ) {
+            options.onPostShoppingList(pathname);
+            return jsonResponse({}, 201);
+          }
+          return pathname in responses
+            ? jsonResponse(responses[pathname])
+            : jsonResponse({ error: "Not found" }, 404);
+        }}
+      />,
+    );
+  }
+
+  it("renders Varianter (N) directly below the primary Offer box as a non-interactive text list without image boxes", async () => {
+    const user = userEvent.setup();
+    const bestOffer = makeOffer({
+      id: "rema-bologna-is",
+      title: "REMA 1000 Bologna Italiensk is",
+      totalPrice: 30,
+      unitPriceMin: 40,
+      unitPriceMax: 40,
+      standardUnit: "l",
+      packSizeDisplay: "750 ml",
+      products: [
+        {
+          id: "prod:rema-bologna-is",
+          name: "REMA 1000 Bologna Italiensk is",
+          brand: "REMA 1000",
+        },
+      ],
+      nextWeekWarning: productWarning,
+      variants: [
+        { name: "CARAMELLO IS", size: 750, unit: "milliliter", imageUrl: null },
+        { name: "Pistacie is", size: 0.75, unit: "liter", imageUrl: null },
+      ],
+    });
+    const altOffer = makeOffer({
+      id: "netto-bologna-is",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "REMA 1000 Bologna Italiensk is",
+      totalPrice: 35,
+      unitPriceMin: 46.67,
+      unitPriceMax: 46.67,
+      standardUnit: "l",
+      packSizeDisplay: "750 ml",
+      products: [
+        {
+          id: "prod:rema-bologna-is",
+          name: "REMA 1000 Bologna Italiensk is",
+          brand: "REMA 1000",
+        },
+      ],
+      variants: [],
+    });
+
+    renderOffers([
+      {
+        productId: "prod:rema-bologna-is",
+        productName: "REMA 1000 Bologna Italiensk is",
+        brand: "REMA 1000",
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer,
+        alternativeOffers: [altOffer],
+        offerCount: 2,
+        chainCount: 2,
+        nextWeekWarning: productWarning,
+      },
+    ]);
+
+    await user.click(
+      await screen.findByRole("button", { name: "REMA 1000 Bologna Italiensk is" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+
+    const variantsHeading = within(dialog).getByRole("heading", {
+      name: "Varianter (2)",
+    });
+    const variantsSection = variantsHeading.closest("section");
+    expect(variantsSection).not.toBeNull();
+    const bestOfferSection = dialog.querySelector(".detail-sheet-best-offer");
+    const warningEl = dialog.querySelector(".next-week-warning");
+    const alternativesSection = dialog.querySelector(".detail-sheet-alternatives");
+    expect(bestOfferSection).not.toBeNull();
+    expect(warningEl).not.toBeNull();
+    expect(alternativesSection).not.toBeNull();
+
+    // Variant A placement: best-offer < variants < warning < all offers
+    expect(
+      bestOfferSection!.compareDocumentPosition(variantsSection!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      variantsSection!.compareDocumentPosition(warningEl!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      variantsSection!.compareDocumentPosition(alternativesSection!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Text formatting & no empty image boxes or interactive controls
+    expect(within(variantsSection!).getByText("Caramello is")).toBeInTheDocument();
+    expect(within(variantsSection!).getByText("750 ml")).toBeInTheDocument();
+    expect(within(variantsSection!).getByText("Pistacie is")).toBeInTheDocument();
+    expect(within(variantsSection!).getByText("0,75 l")).toBeInTheDocument();
+    expect(variantsSection!.querySelectorAll("img")).toHaveLength(0);
+    expect(within(variantsSection!).queryAllByRole("button")).toHaveLength(0);
+    expect(within(variantsSection!).queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("hides Varianter for Offers with 0 variants, 1 variant, or duplicates collapsing to 1", async () => {
+    const user = userEvent.setup();
+    const zeroOffer = makeOffer({
+      id: "zero-offer",
+      title: "Zero Variant Offer",
+      products: [{ id: "prod:zero", name: "Zero Variant Offer", brand: null }],
+      variants: [],
+    });
+    const oneOffer = makeOffer({
+      id: "one-offer",
+      title: "One Variant Offer",
+      products: [{ id: "prod:one", name: "One Variant Offer", brand: null }],
+      variants: [{ name: "Lurpak Smør", size: 200, unit: "gram", imageUrl: null }],
+    });
+    const dupOffer = makeOffer({
+      id: "dup-offer",
+      title: "Duplicate Variant Offer",
+      products: [{ id: "prod:dup", name: "Duplicate Variant Offer", brand: null }],
+      variants: [
+        { name: "CARAMELLO IS", size: 750, unit: "milliliter", imageUrl: null },
+        { name: "  caramello is ", size: 750, unit: "milliliter", imageUrl: null },
+      ],
+    });
+    const groupOf = (offer: OfferDto, productId: string): ProductOfferGroupDto => ({
+      productId,
+      productName: offer.title,
+      brand: null,
+      categoryId: "ost",
+      categoryName: "Ost",
+      categorySortOrder: 8,
+      bestOffer: offer,
+      alternativeOffers: [],
+      offerCount: 1,
+      chainCount: 1,
+    });
+
+    renderOffers([
+      groupOf(zeroOffer, "prod:zero"),
+      groupOf(oneOffer, "prod:one"),
+      groupOf(dupOffer, "prod:dup"),
+    ]);
+
+    for (const title of [
+      "Zero Variant Offer",
+      "One Variant Offer",
+      "Duplicate Variant Offer",
+    ]) {
+      await user.click(await screen.findByRole("button", { name: title }));
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        within(dialog).queryByRole("heading", { name: /^Varianter/ }),
+      ).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    }
+  });
+
+  it("deduplicates exact duplicates, keeps distinct size/unit/imageUrl items, and formats ALL CAPS and Danish units", async () => {
+    const user = userEvent.setup();
+    const offer = makeOffer({
+      id: "format-offer",
+      title: "Blandet pakke",
+      products: [{ id: "prod:format", name: "Blandet pakke", brand: null }],
+      variants: [
+        { name: "SØDMÆLK 3,5%", size: 1, unit: "liter", imageUrl: null },
+        { name: "  sødmælk   3,5%  ", size: 1, unit: "liter", imageUrl: null },
+        { name: "SØDMÆLK 3,5%", size: 0.5, unit: "liter", imageUrl: null },
+        { name: "Arla Letmælk", size: 420, unit: "gram", imageUrl: null },
+        { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/a.webp" },
+        { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "  https://example.test/a.webp  " },
+        { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/b.webp" },
+        { name: "A|B", size: 1, unit: "liter", imageUrl: null },
+        { name: "A", size: 1, unit: "liter", imageUrl: null },
+        { name: "Kaffe uden størrelse", size: null, unit: null, imageUrl: null },
+      ],
+    });
+
+    renderOffers([
+      {
+        productId: "prod:format",
+        productName: "Blandet pakke",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: offer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: "Blandet pakke" }));
+    const dialog = await screen.findByRole("dialog");
+
+    // 10 raw rows minus 2 exact duplicates (collapsed whitespace + trimmed imageUrl) = 8 unique variants
+    const heading = within(dialog).getByRole("heading", { name: "Varianter (8)" });
+    const section = heading.closest("section")!;
+    const strip = section.querySelector(".detail-variants-strip");
+    expect(strip).not.toBeNull();
+    const cards = Array.from(strip!.querySelectorAll(".detail-variant-card"));
+    expect(cards).toHaveLength(8);
+
+    // Variants with images come first (preserving relative order), followed by imageless ones
+    expect(cards[0]).toHaveTextContent("Magnum6 stk.");
+    expect(cards[0]?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://example.test/a.webp",
+    );
+    expect(cards[1]).toHaveTextContent("Magnum6 stk.");
+    expect(cards[1]?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://example.test/b.webp",
+    );
+    expect(cards[2]).toHaveTextContent("Sødmælk 3,5%1 l");
+    expect(cards[2]?.querySelector("img")).toBeNull();
+    expect(cards[2]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[3]).toHaveTextContent("Sødmælk 3,5%0,5 l");
+    expect(cards[3]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[4]).toHaveTextContent("Arla Letmælk420 g");
+    expect(cards[4]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[5]).toHaveTextContent("A|b1 l");
+    expect(cards[6]).toHaveTextContent("A1 l");
+    expect(cards[7]).toHaveTextContent("Kaffe uden størrelse");
+    expect(cards[7]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(section.querySelector(".detail-variants-text-list")).toBeNull();
+  });
+
+  it("places Varianter (N) above Gælder for on an Alternative Offer", async () => {
+    const user = userEvent.setup();
+    const altOffer = makeOffer({
+      id: "rema-alt",
+      title: "Coca-Cola eller Fanta",
+      products: [
+        { id: "prod:coca-cola", name: "Coca-Cola", brand: "Coca-Cola" },
+        { id: "prod:fanta", name: "Fanta", brand: "Fanta" },
+      ],
+      nextWeekWarning: productWarning,
+      variants: [
+        { name: "COCA-COLA REGULAR", size: 1.5, unit: "liter", imageUrl: null },
+        { name: "Fanta Orange", size: 1.5, unit: "liter", imageUrl: null },
+      ],
+    });
+
+    renderOffers([
+      {
+        productId: "offer:rema-alt",
+        productName: "Coca-Cola eller Fanta",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: altOffer,
+        alternativeOffers: [],
+        offerCount: 1,
+        chainCount: 1,
+      },
+    ]);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Coca-Cola eller Fanta" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+
+    const bestOfferSection = dialog.querySelector(".detail-sheet-best-offer")!;
+    const variantsSection = within(dialog)
+      .getByRole("heading", { name: "Varianter (2)" })
+      .closest("section")!;
+    const offerProductsSection = dialog.querySelector(".detail-sheet-offer-products")!;
+    const warningEl = dialog.querySelector(".next-week-warning")!;
+
+    expect(
+      bestOfferSection.compareDocumentPosition(variantsSection) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      variantsSection.compareDocumentPosition(offerProductsSection) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      offerProductsSection.compareDocumentPosition(warningEl) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("updates or hides Varianter (N) when switching focused Offer under Alle tilbud and ignores variant taps", async () => {
+    const user = userEvent.setup();
+    const shoppingListRequests: string[] = [];
+    const offerA = makeOffer({
+      id: "rema-is",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Italiensk is",
+      totalPrice: 25,
+      products: [{ id: "prod:is", name: "Italiensk is", brand: null }],
+      variants: [
+        { name: "VANILJE", size: 750, unit: "milliliter", imageUrl: null },
+        { name: "CHOKOLADE", size: 750, unit: "milliliter", imageUrl: null },
+      ],
+    });
+    const offerB = makeOffer({
+      id: "netto-is",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Italiensk is",
+      totalPrice: 29,
+      products: [{ id: "prod:is", name: "Italiensk is", brand: null }],
+      variants: [
+        { name: "Jordbær", size: 500, unit: "milliliter", imageUrl: null },
+        { name: "Stracciatella", size: 500, unit: "milliliter", imageUrl: null },
+        { name: "Lemon", size: 500, unit: "milliliter", imageUrl: null },
+      ],
+    });
+    const offerC = makeOffer({
+      id: "lidl-is",
+      chainId: "rema-1000",
+      chainName: "Lidl",
+      title: "Italiensk is",
+      totalPrice: 32,
+      products: [{ id: "prod:is", name: "Italiensk is", brand: null }],
+      variants: [{ name: "Solo", size: 500, unit: "milliliter", imageUrl: null }],
+    });
+
+    renderOffers(
+      [
+        {
+          productId: "prod:is",
+          productName: "Italiensk is",
+          brand: null,
+          categoryId: "ost",
+          categoryName: "Ost",
+          categorySortOrder: 8,
+          bestOffer: offerA,
+          alternativeOffers: [offerB, offerC],
+          offerCount: 3,
+          chainCount: 3,
+        },
+      ],
+      { onPostShoppingList: (path) => shoppingListRequests.push(path) },
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Italiensk is" }));
+    const dialog = await screen.findByRole("dialog");
+
+    // Starts with offerA (2 variants)
+    expect(
+      within(dialog).getByRole("heading", { name: "Varianter (2)" }),
+    ).toBeInTheDocument();
+    // Clicking a variant chip opens no modal and does not add to shopping list
+    await user.click(within(dialog).getByText("Vanilje"));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(shoppingListRequests).toHaveLength(0);
+
+    // Switch to offerB (3 variants)
+    const nettoRow = within(dialog).getByRole("button", { name: /Netto.*29 kr\./ });
+    await user.click(nettoRow);
+    expect(
+      within(dialog).getByRole("heading", { name: "Varianter (3)" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Stracciatella")).toBeInTheDocument();
+
+    // Switch to offerC (1 variant -> hidden)
+    const lidlRow = within(dialog).getByRole("button", { name: /Lidl.*32 kr\./ });
+    await user.click(lidlRow);
+    expect(
+      within(dialog).queryByRole("heading", { name: /^Varianter/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("falls back to neutral placeholder on individual image error, collapses to text list when all images fail, and resets when switching Offer (#186)", async () => {
+    const user = userEvent.setup();
+    const offerWithImages = makeOffer({
+      id: "rema-bologna",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      title: "Bologna Italiensk is",
+      totalPrice: 25,
+      products: [{ id: "prod:bologna", name: "Bologna Italiensk is", brand: null }],
+      variants: [
+        { name: "Limone", size: null, unit: null, imageUrl: null },
+        { name: "CARAMELLO", size: 750, unit: "milliliter", imageUrl: "https://example.test/caramello.webp" },
+        { name: "CIOCCOLATO", size: 750, unit: "milliliter", imageUrl: "https://example.test/cioccolato.webp" },
+      ],
+    });
+    const offerOther = makeOffer({
+      id: "netto-bologna",
+      chainId: "netto",
+      chainName: "Netto",
+      chainColor: "#E5B800",
+      title: "Bologna Italiensk is",
+      totalPrice: 29,
+      products: [{ id: "prod:bologna", name: "Bologna Italiensk is", brand: null }],
+      variants: [
+        { name: "VANILJE", size: 750, unit: "milliliter", imageUrl: "https://example.test/vanilje.webp" },
+        { name: "PISTACCHIO", size: 750, unit: "milliliter", imageUrl: "https://example.test/pistacchio.webp" },
+      ],
+    });
+
+    renderOffers([
+      {
+        productId: "prod:bologna",
+        productName: "Bologna Italiensk is",
+        brand: null,
+        categoryId: "ost",
+        categoryName: "Ost",
+        categorySortOrder: 8,
+        bestOffer: offerWithImages,
+        alternativeOffers: [offerOther],
+        offerCount: 2,
+        chainCount: 2,
+      },
+    ]);
+
+    await user.click(await screen.findByRole("button", { name: "Bologna Italiensk is" }));
+    const dialog = await screen.findByRole("dialog");
+
+    // Initially: images first (Caramello, Cioccolato), missing last (Limone)
+    let section = within(dialog).getByRole("heading", { name: "Varianter (3)" }).closest("section")!;
+    const firstCards = section.querySelectorAll(".detail-variant-card");
+    expect(firstCards).toHaveLength(3);
+    expect(firstCards[0]).toHaveTextContent("Caramello750 ml");
+    expect(firstCards[1]).toHaveTextContent("Cioccolato750 ml");
+    expect(firstCards[2]).toHaveTextContent("Limone");
+
+    // First image fails -> strip stays, failed card shows neutral placeholder
+    const caramelloImg = section.querySelector('img[alt="Caramello"]')!;
+    fireEvent.error(caramelloImg);
+    expect(section.querySelector(".detail-variants-strip")).not.toBeNull();
+    expect(section.querySelector('img[alt="Caramello"]')).toBeNull();
+    expect(section.querySelectorAll(".detail-variant-placeholder")).toHaveLength(2);
+    expect(section.querySelector('img[alt="Cioccolato"]')).not.toBeNull();
+
+    // Remaining image fails -> falls back to compact text list without empty image boxes
+    const cioccolatoImg = section.querySelector('img[alt="Cioccolato"]')!;
+    fireEvent.error(cioccolatoImg);
+    expect(section.querySelector(".detail-variants-strip")).toBeNull();
+    expect(section.querySelectorAll(".detail-variant-placeholder")).toHaveLength(0);
+    expect(section.querySelectorAll("img")).toHaveLength(0);
+    expect(within(section).getAllByRole("listitem")).toHaveLength(3);
+
+    // Switch to offerOther -> fresh strip shown with its images
+    await user.click(within(dialog).getByRole("button", { name: /Netto.*29 kr\./ }));
+    section = within(dialog).getByRole("heading", { name: "Varianter (2)" }).closest("section")!;
+    expect(section.querySelector(".detail-variants-strip")).not.toBeNull();
+    expect(section.querySelectorAll("img")).toHaveLength(2);
+
+    // Switch back to offerWithImages -> failed image state is reset!
+    await user.click(within(dialog).getByRole("button", { name: /REMA 1000.*25 kr\./ }));
+    section = within(dialog).getByRole("heading", { name: "Varianter (3)" }).closest("section")!;
+    expect(section.querySelector(".detail-variants-strip")).not.toBeNull();
+    expect(section.querySelectorAll("img")).toHaveLength(2);
+    expect(section.querySelectorAll(".detail-variant-placeholder")).toHaveLength(1);
+  });
+
+  it("shows desktop scroll arrow buttons when the variant strip overflows and scrolls without opening modals or mutating shopping list (#186)", async () => {
+    const user = userEvent.setup();
+    const shoppingListRequests: string[] = [];
+    const scrollByMock = vi.fn();
+
+    // Mock layout dimensions so the strip reports horizontal overflow in jsdom.
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("detail-variants-strip") ? 320 : 0;
+      });
+    const scrollWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("detail-variants-strip") ? 800 : 0;
+      });
+
+    try {
+      const offer = makeOffer({
+        id: "rema-pizza",
+        title: "Modena Pizza",
+        products: [{ id: "prod:pizza", name: "Modena Pizza", brand: null }],
+        variants: [
+          { name: "Bolognese", size: 440, unit: "gram", imageUrl: "https://example.test/1.webp" },
+          { name: "Diavola", size: 430, unit: "gram", imageUrl: "https://example.test/2.webp" },
+          { name: "Margherita", size: 420, unit: "gram", imageUrl: "https://example.test/3.webp" },
+          { name: "Pepperoni", size: 400, unit: "gram", imageUrl: "https://example.test/4.webp" },
+        ],
+      });
+
+      renderOffers(
+        [
+          {
+            productId: "prod:pizza",
+            productName: "Modena Pizza",
+            brand: null,
+            categoryId: "ost",
+            categoryName: "Ost",
+            categorySortOrder: 8,
+            bestOffer: offer,
+            alternativeOffers: [],
+            offerCount: 1,
+            chainCount: 1,
+          },
+        ],
+        { onPostShoppingList: (path) => shoppingListRequests.push(path) },
+      );
+
+      await user.click(await screen.findByRole("button", { name: "Modena Pizza" }));
+      const dialog = await screen.findByRole("dialog");
+      const section = within(dialog).getByRole("heading", { name: "Varianter (4)" }).closest("section")!;
+      const strip = section.querySelector(".detail-variants-strip") as HTMLElement;
+      strip.scrollBy = scrollByMock;
+
+      const prevBtn = await within(section).findByRole("button", { name: "Forrige varianter" });
+      const nextBtn = within(section).getByRole("button", { name: "Næste varianter" });
+      expect(prevBtn).toBeDisabled();
+      expect(nextBtn).toBeEnabled();
+
+      // Clicking a variant card stays non-interactive
+      await user.click(within(section).getByText("Bolognese"));
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(shoppingListRequests).toHaveLength(0);
+
+      // Clicking next arrow scrolls right without side effects
+      await user.click(nextBtn);
+      expect(scrollByMock).toHaveBeenCalledTimes(1);
+      expect(scrollByMock.mock.calls[0]?.[0]).toMatchObject({
+        left: expect.any(Number),
+        behavior: "smooth",
+      });
+      expect(scrollByMock.mock.calls[0]?.[0].left).toBeGreaterThan(0);
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(shoppingListRequests).toHaveLength(0);
+
+      // Simulate scroll to end -> prev enabled, next disabled
+      Object.defineProperty(strip, "scrollLeft", { value: 480, configurable: true });
+      fireEvent.scroll(strip);
+      expect(prevBtn).toBeEnabled();
+      expect(nextBtn).toBeDisabled();
+    } finally {
+      clientWidthSpy.mockRestore();
+      scrollWidthSpy.mockRestore();
+    }
   });
 });

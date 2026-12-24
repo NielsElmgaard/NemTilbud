@@ -1,10 +1,9 @@
-import {
-  VARIANT_UNITS,
-  type OfferVariant,
-  type OfferVariantsAnswer,
-  type OfferVariantSource,
-  type VariantSourceOptions,
-  type VariantUnit,
+import { parseOfferVariant } from "../../shared/variant-utils.js";
+import type {
+  OfferVariant,
+  OfferVariantsAnswer,
+  OfferVariantSource,
+  VariantSourceOptions,
 } from "./offer-variant-source.js";
 
 const APP_API_URL = "https://etilbudsavis.tjek.com/";
@@ -40,19 +39,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function isVariantUnit(value: unknown): value is VariantUnit {
-  return (VARIANT_UNITS as readonly unknown[]).includes(value);
-}
-
 /** Returns null for a catalogue product in an unknown format. */
 function toVariant(product: unknown): OfferVariant | null {
-  if (!isRecord(product) || typeof product.name !== "string") {
+  if (!isRecord(product)) {
     return null;
   }
-  const { name, unitSize, unitSymbol } = product;
-  return typeof unitSize === "number" && unitSize > 0 && isVariantUnit(unitSymbol)
-    ? { name, size: unitSize, unit: unitSymbol }
-    : { name, size: null, unit: null };
+  const { name, unitSize, unitSymbol, image } = product;
+  return parseOfferVariant({
+    name,
+    size: unitSize,
+    unit: unitSymbol,
+    imageUrl: image,
+  });
 }
 
 function toAnswer(record: Record<string, unknown>): OfferVariantsAnswer {

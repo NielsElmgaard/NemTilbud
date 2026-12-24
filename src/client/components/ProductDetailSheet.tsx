@@ -30,6 +30,7 @@ import {
   OfferCorrectionControls,
   type TargetProductOption,
 } from "./OfferCorrectionControls.js";
+import { OfferVariantsSection } from "./OfferVariantsSection.js";
 import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu.js";
 import { PriceHistoryChart } from "./PriceHistoryChart.js";
 import { PriceVerdictBadge } from "./PriceVerdictBadge.js";
@@ -752,6 +753,11 @@ export function ProductDetailSheet({
               ) : null}
             </div>
           </section>
+
+          <OfferVariantsSection
+            key={focusedOffer.id}
+            variants={focusedOffer.variants}
+          />
 
           {offerProducts.length > 0 ? (
             <section className="detail-sheet-offer-products">

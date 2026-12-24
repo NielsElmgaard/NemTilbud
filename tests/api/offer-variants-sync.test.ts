@@ -13,7 +13,8 @@ import type {
   OfferVariantsAnswer,
   OfferVariantSource,
 } from "../../src/server/ingestion/offer-variant-source.js";
-import type { SyncRunResponse } from "../../src/shared/types.js";
+import { preferStoredVariants } from "../../src/server/ingestion/offer-variants.js";
+import type { OffersResponse, SyncRunResponse } from "../../src/shared/types.js";
 
 const NOW = new Date("2026-12-02T12:00:00.000Z");
 const WEEK = {
@@ -24,8 +25,26 @@ const WEEKEND = {
   validFrom: "2026-12-04T00:00:00.000Z",
   validTo: "2026-12-06T23:59:59.000Z",
 };
-const CREAM: OfferVariant = { name: "PISKEFLØDE 36%", size: 0.5, unit: "liter" };
-const MILK: OfferVariant = { name: "SØDMÆLK 3,5%", size: 1, unit: "liter" };
+const CREAM: OfferVariant = {
+  name: "PISKEFLØDE 36%",
+  size: 0.5,
+  unit: "liter",
+  imageUrl: null,
+};
+const MILK: OfferVariant = {
+  name: "SØDMÆLK 3,5%",
+  size: 1,
+  unit: "liter",
+  imageUrl: null,
+};
+const CREAM_WITH_IMAGE: OfferVariant = {
+  ...CREAM,
+  imageUrl: "https://example.test/piskefloede.webp",
+};
+const MILK_WITH_IMAGE: OfferVariant = {
+  ...MILK,
+  imageUrl: "https://example.test/soedmaelk.webp",
+};
 
 function circular(
   externalId: string,
@@ -171,13 +190,17 @@ describe("Offer variants from the variant source (#146)", () => {
         offer("smoer", "uge"),
         offer("kaffe", "uge", { title: "Merrild Kaffe 400 g", description: "400 g" }),
       ],
-      answers: { mejeri: read(CREAM, MILK, MILK), smoer: read(), kaffe: UNAVAILABLE },
+      answers: {
+        mejeri: read(CREAM_WITH_IMAGE, MILK, MILK),
+        smoer: read(),
+        kaffe: UNAVAILABLE,
+      },
     });
 
     await sync();
 
     expect(stored()).toEqual({
-      mejeri: [CREAM, MILK, MILK],
+      mejeri: [CREAM_WITH_IMAGE, MILK, MILK],
       smoer: [],
       kaffe: null,
     });
@@ -207,6 +230,77 @@ describe("Offer variants from the variant source (#146)", () => {
     upstream.answers = { smoer: read(MILK) };
     await sync();
     expect(stored()).toEqual({ smoer: [MILK] });
+  });
+
+  it("upgrades imageless stored variants when a new read carries imageUrl, and never downgrades on empty, unavailable or imageless re-reads", async () => {
+    const upstream: Upstream = {
+      circulars: [circular("uge")],
+      offers: [offer("smoer", "uge")],
+      answers: { smoer: read(CREAM) },
+    };
+    const { db, app, sync, stored } = setUp(upstream);
+    await sync();
+
+    // Simulate a legacy row stored before #186 (no imageUrl property at all).
+    db.sqlite
+      .prepare("UPDATE offers SET variants_json = ? WHERE external_id = ?")
+      .run(
+        JSON.stringify([{ name: "PISKEFLØDE 36%", size: 0.5, unit: "liter" }]),
+        "smoer",
+      );
+
+    upstream.answers = { smoer: read(CREAM_WITH_IMAGE) };
+    await sync();
+    expect(stored()).toEqual({ smoer: [CREAM_WITH_IMAGE] });
+
+    for (const answer of [UNAVAILABLE, read(), read(MILK)]) {
+      upstream.answers = { smoer: answer };
+      await sync();
+      expect(stored()).toEqual({ smoer: [CREAM_WITH_IMAGE] });
+    }
+
+    const res = await app.request("/api/offers?window=current");
+    const body = (await res.json()) as OffersResponse;
+    expect(body.groups[0]?.bestOffer.variants).toEqual([CREAM_WITH_IMAGE]);
+  });
+
+  it("merges per-variant imageUrl across stored and fresh reads while keeping fresh read order and ignoring non-https URLs", async () => {
+    const upstream: Upstream = {
+      circulars: [circular("uge")],
+      offers: [offer("mejeri", "uge")],
+      answers: { mejeri: read(CREAM_WITH_IMAGE, MILK) },
+    };
+    const { sync, stored } = setUp(upstream);
+    await sync();
+
+    // Fresh read carries image for MILK only (and reversed order); CREAM image must be retained.
+    upstream.answers = {
+      mejeri: read(MILK_WITH_IMAGE, { ...CREAM, name: "  piskefløde   36% " }),
+    };
+    await sync();
+    expect(stored()).toEqual({
+      mejeri: [
+        MILK_WITH_IMAGE,
+        { name: "  piskefløde   36% ", size: 0.5, unit: "liter", imageUrl: CREAM_WITH_IMAGE.imageUrl },
+      ],
+    });
+
+    // Non-https stored URL must not outrank valid imageless variants.
+    const imageless = JSON.stringify([CREAM]);
+    const insecure = JSON.stringify([
+      { ...MILK, imageUrl: "http://example.test/insecure.webp" },
+    ]);
+    expect(preferStoredVariants(imageless, insecure)).toBe(imageless);
+    // Ambiguous duplicate keys with distinct images in another candidate are not guessed.
+    const baseWithOtherImage = JSON.stringify([
+      CREAM_WITH_IMAGE,
+      { name: "MAGNUM", size: 6, unit: "piece", imageUrl: null },
+    ]);
+    const ambiguous = JSON.stringify([
+      { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/a.webp" },
+      { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/b.webp" },
+    ]);
+    expect(preferStoredVariants(baseWithOtherImage, ambiguous)).toBe(baseWithOtherImage);
   });
 
   it("remembers that an Offer was read without variants when the next answer is unavailable", async () => {
@@ -250,11 +344,23 @@ describe("Offer variants from the variant source (#146)", () => {
     it.each([
       ["keeps its own variants", read(CREAM), [CREAM]],
       ["takes the duplicate's when it has none", read(), [MILK]],
-    ])("a stored Offer %s when only a duplicate is fetched later", async (_, survivor, expected) => {
+      [
+        "upgrades from the duplicate when its stored variants lack imageUrl",
+        read(CREAM),
+        [MILK_WITH_IMAGE],
+        read(MILK_WITH_IMAGE),
+      ],
+      [
+        "keeps its own variants when both have imageUrl",
+        read(CREAM_WITH_IMAGE),
+        [CREAM_WITH_IMAGE],
+        read(MILK_WITH_IMAGE),
+      ],
+    ])("a stored Offer %s when only a duplicate is fetched later", async (_, survivor, expected, duplicateAnswer = read(MILK)) => {
       const upstream: Upstream = {
         circulars: [duplicates.circulars[0]!],
         offers: [duplicates.offers[0]!],
-        answers: { survivor, duplicate: read(MILK) },
+        answers: { survivor, duplicate: duplicateAnswer },
       };
       const { sync, stored } = setUp(upstream);
       await sync();
@@ -266,24 +372,31 @@ describe("Offer variants from the variant source (#146)", () => {
     });
 
     it.each([
-      ["keeps its own variants", read(CREAM), [CREAM]],
-      ["takes the duplicate's when it has none", read(), [MILK]],
-    ].flatMap(([outcome, survivor, expected]) => [
-      { outcome, survivor, expected, via: "sync" },
-      { outcome, survivor, expected, via: "backfill" },
+      ["keeps its own variants", read(CREAM), read(MILK), [CREAM]],
+      ["takes the duplicate's when it has none", read(), read(MILK), [MILK]],
+      [
+        "upgrades from the duplicate when its stored variants lack imageUrl",
+        read(CREAM),
+        read(MILK_WITH_IMAGE),
+        [MILK_WITH_IMAGE],
+      ],
+    ].flatMap(([outcome, survivor, duplicate, expected]) => [
+      { outcome, survivor, duplicate, expected, via: "sync" },
+      { outcome, survivor, duplicate, expected, via: "backfill" },
     ] as Array<{
       outcome: string;
       survivor: OfferVariantsAnswer;
+      duplicate: OfferVariantsAnswer;
       expected: OfferVariant[];
       via: string;
-    }>))("among stored rows merged by $via, the survivor $outcome", async ({ survivor, expected, via }) => {
+    }>))("among stored rows merged by $via, the survivor $outcome", async ({ survivor, duplicate, expected, via }) => {
       const upstream: Upstream = {
         circulars: duplicates.circulars,
         offers: [
           duplicates.offers[0]!,
           { ...duplicates.offers[1]!, totalPrice: 20 },
         ],
-        answers: { survivor, duplicate: read(MILK) },
+        answers: { survivor, duplicate },
       };
       const { db, sync, stored } = setUp(upstream);
       await sync();
@@ -445,7 +558,9 @@ describe("Offer variants from the variant source (#146)", () => {
       expect(requestedKeys).toEqual(["test-key-not-real", "test-key-not-real"]);
       expect(
         db.sqlite.prepare("SELECT DISTINCT variants_json AS v FROM offers").all(),
-      ).toEqual([{ v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram"}]' }]);
+      ).toEqual([
+        { v: '[{"name":"LURPAK SMØR","size":200,"unit":"gram","imageUrl":null}]' },
+      ]);
       expect(logged).toEqual([]);
     });
 
@@ -465,5 +580,99 @@ describe("Offer variants from the variant source (#146)", () => {
         logged.filter((line) => /variant|ETILBUDSAVIS_APP_API_KEY/i.test(line)),
       ).toEqual([expect.stringContaining("ETILBUDSAVIS_APP_API_KEY er ikke sat")]);
     });
+  });
+
+  it("returns stored variants inline on GET /api/offers with imageUrl defaulting to null", async () => {
+    const { db, app, sync } = setUp({
+      circulars: [circular("uge")],
+      offers: [
+        offer("is", "uge", { title: "REMA 1000 Bologna Italiensk is" }),
+        offer("tom", "uge", { title: "Lurpak Smør 200 g" }),
+        offer("ukendt", "uge", { title: "Merrild Kaffe 400 g" }),
+        offer("billede", "uge", { title: "Magnum is 4 stk" }),
+        offer("korrupt", "uge", { title: "Arla Mælk 1 l" }),
+      ],
+      answers: {
+        is: read(CREAM, MILK),
+        tom: read(),
+        ukendt: UNAVAILABLE,
+        billede: read(),
+        korrupt: read(),
+      },
+    });
+
+    await sync();
+
+    // Simulate a row that already carries imageUrl (#186) and a malformed row.
+    db.sqlite
+      .prepare("UPDATE offers SET variants_json = ? WHERE external_id = ?")
+      .run(
+        JSON.stringify([
+          {
+            name: "Magnum Classic",
+            size: 4,
+            unit: "piece",
+            imageUrl: "  https://example.test/magnum-classic.webp  ",
+          },
+          {
+            name: "Magnum Almond",
+            size: 4,
+            unit: "piece",
+          },
+          {
+            name: "Magnum HTTP",
+            size: 0,
+            unit: "piece",
+            imageUrl: "http://example.test/insecure.webp",
+          },
+          {
+            name: "   ",
+            size: 4,
+            unit: "piece",
+            imageUrl: "https://example.test/empty-name.webp",
+          },
+        ]),
+        "billede",
+      );
+    db.sqlite
+      .prepare("UPDATE offers SET variants_json = ? WHERE external_id = ?")
+      .run("{invalid json", "korrupt");
+
+    const res = await app.request("/api/offers?window=current");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as OffersResponse;
+    const byExternalId = new Map(
+      body.groups.flatMap((group) =>
+        [group.bestOffer, ...group.alternativeOffers].map((o) => [o.externalId, o]),
+      ),
+    );
+
+    expect(byExternalId.get("is")?.variants).toEqual([
+      { ...CREAM, imageUrl: null },
+      { ...MILK, imageUrl: null },
+    ]);
+    expect(byExternalId.get("tom")?.variants).toEqual([]);
+    expect(byExternalId.get("ukendt")?.variants).toEqual([]);
+    expect(byExternalId.get("billede")?.variants).toEqual([
+      {
+        name: "Magnum Classic",
+        size: 4,
+        unit: "piece",
+        imageUrl: "https://example.test/magnum-classic.webp",
+      },
+      {
+        name: "Magnum Almond",
+        size: 4,
+        unit: "piece",
+        imageUrl: null,
+      },
+      {
+        name: "Magnum HTTP",
+        size: null,
+        unit: null,
+        imageUrl: null,
+      },
+    ]);
+    expect(byExternalId.get("korrupt")?.variants).toEqual([]);
   });
 });
