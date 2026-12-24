@@ -13,7 +13,7 @@ import type {
   OfferVariantsAnswer,
   OfferVariantSource,
 } from "../../src/server/ingestion/offer-variant-source.js";
-import type { SyncRunResponse } from "../../src/shared/types.js";
+import type { OffersResponse, SyncRunResponse } from "../../src/shared/types.js";
 
 const NOW = new Date("2026-12-02T12:00:00.000Z");
 const WEEK = {
@@ -465,5 +465,81 @@ describe("Offer variants from the variant source (#146)", () => {
         logged.filter((line) => /variant|ETILBUDSAVIS_APP_API_KEY/i.test(line)),
       ).toEqual([expect.stringContaining("ETILBUDSAVIS_APP_API_KEY er ikke sat")]);
     });
+  });
+
+  it("returns stored variants inline on GET /api/offers with imageUrl defaulting to null", async () => {
+    const { db, app, sync } = setUp({
+      circulars: [circular("uge")],
+      offers: [
+        offer("is", "uge", { title: "REMA 1000 Bologna Italiensk is" }),
+        offer("tom", "uge", { title: "Lurpak Smør 200 g" }),
+        offer("ukendt", "uge", { title: "Merrild Kaffe 400 g" }),
+        offer("billede", "uge", { title: "Magnum is 4 stk" }),
+        offer("korrupt", "uge", { title: "Arla Mælk 1 l" }),
+      ],
+      answers: {
+        is: read(CREAM, MILK),
+        tom: read(),
+        ukendt: UNAVAILABLE,
+        billede: read(),
+        korrupt: read(),
+      },
+    });
+
+    await sync();
+
+    // Simulate a row that already carries imageUrl (#186) and a malformed row.
+    db.sqlite
+      .prepare("UPDATE offers SET variants_json = ? WHERE external_id = ?")
+      .run(
+        JSON.stringify([
+          {
+            name: "Magnum Classic",
+            size: 4,
+            unit: "piece",
+            imageUrl: "https://example.test/magnum-classic.webp",
+          },
+          {
+            name: "Magnum Almond",
+            size: 4,
+            unit: "piece",
+          },
+        ]),
+        "billede",
+      );
+    db.sqlite
+      .prepare("UPDATE offers SET variants_json = ? WHERE external_id = ?")
+      .run("{invalid json", "korrupt");
+
+    const res = await app.request("/api/offers?window=current");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as OffersResponse;
+    const byExternalId = new Map(
+      body.groups.flatMap((group) =>
+        [group.bestOffer, ...group.alternativeOffers].map((o) => [o.externalId, o]),
+      ),
+    );
+
+    expect(byExternalId.get("is")?.variants).toEqual([
+      { ...CREAM, imageUrl: null },
+      { ...MILK, imageUrl: null },
+    ]);
+    expect(byExternalId.get("tom")?.variants).toEqual([]);
+    expect(byExternalId.get("ukendt")?.variants).toEqual([]);
+    expect(byExternalId.get("billede")?.variants).toEqual([
+      {
+        name: "Magnum Classic",
+        size: 4,
+        unit: "piece",
+        imageUrl: "https://example.test/magnum-classic.webp",
+      },
+      {
+        name: "Magnum Almond",
+        size: 4,
+        unit: "piece",
+        imageUrl: null,
+      },
+    ]);
+    expect(byExternalId.get("korrupt")?.variants).toEqual([]);
   });
 });

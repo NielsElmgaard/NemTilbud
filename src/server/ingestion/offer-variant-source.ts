@@ -1,14 +1,6 @@
-/** The size units a variant can have; a variant in any other unit has no size. */
-export const VARIANT_UNITS = [
-  "gram",
-  "kilogram",
-  "milliliter",
-  "centiliter",
-  "liter",
-  "piece",
-] as const;
+import type { VariantUnit } from "../../shared/types.js";
 
-export type VariantUnit = (typeof VARIANT_UNITS)[number];
+export { VARIANT_UNITS, type VariantUnit } from "../../shared/types.js";
 
 /**
  * A variant (ADR-0012): a product in the source's catalogue that an Offer
