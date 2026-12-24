@@ -14,6 +14,8 @@ Her samler vi idéer til nye ting i app'en, før de bliver designet og oprettet 
 
 ## Idéer
 
+- **Butiksklar indkøbsliste og kobling fra Indkøbsplan** (2026-12-24, UI/Shopping List/Trip Plan) — Gør indkøbslisten nemmere at bruge i butikken med gruppering pr. kæde, samlet estimeret totalpris, redigering af fritekst-varer (og evt. kobling til tilbud), deling/kopiering af listen samt en "Brug denne plan"-handling fra Indkøbsplan, så foreslåede kædeskift kan anvendes direkte på indkøbslisten.
+
 ## Under design
 
 ## Overført til issues
