@@ -1,10 +1,9 @@
-import {
-  VARIANT_UNITS,
-  type OfferVariant,
-  type OfferVariantsAnswer,
-  type OfferVariantSource,
-  type VariantSourceOptions,
-  type VariantUnit,
+import { parseOfferVariant } from "../../shared/variant-utils.js";
+import type {
+  OfferVariant,
+  OfferVariantsAnswer,
+  OfferVariantSource,
+  VariantSourceOptions,
 } from "./offer-variant-source.js";
 
 const APP_API_URL = "https://etilbudsavis.tjek.com/";
@@ -40,35 +39,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function isVariantUnit(value: unknown): value is VariantUnit {
-  return (VARIANT_UNITS as readonly unknown[]).includes(value);
-}
-
-function toVariantImageUrl(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    return new URL(trimmed).protocol === "https:" ? trimmed : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Returns null for a catalogue product in an unknown format. */
 function toVariant(product: unknown): OfferVariant | null {
-  if (!isRecord(product) || typeof product.name !== "string") {
+  if (!isRecord(product)) {
     return null;
   }
   const { name, unitSize, unitSymbol, image } = product;
-  const imageUrl = toVariantImageUrl(image);
-  return typeof unitSize === "number" && unitSize > 0 && isVariantUnit(unitSymbol)
-    ? { name, size: unitSize, unit: unitSymbol, imageUrl }
-    : { name, size: null, unit: null, imageUrl };
+  return parseOfferVariant({
+    name,
+    size: unitSize,
+    unit: unitSymbol,
+    imageUrl: image,
+  });
 }
 
 function toAnswer(record: Record<string, unknown>): OfferVariantsAnswer {

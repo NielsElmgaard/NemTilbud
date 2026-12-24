@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OfferVariantDto, VariantUnit } from "../../shared/types.js";
+import { normalizeVariantNameKey } from "../../shared/variant-utils.js";
 
 const UNIT_SYMBOLS: Record<VariantUnit, string> = {
   gram: "g",
@@ -44,10 +45,22 @@ function prepareDisplayVariants(
   const seen = new Set<string>();
   const unique: DisplayVariantItem[] = [];
   for (const variant of variants) {
-    const dedupKey = `${variant.name.trim().toLocaleLowerCase("da-DK")}|${variant.size ?? ""}|${variant.unit ?? ""}|${variant.imageUrl ?? ""}`;
+    const normalizedImageUrl = variant.imageUrl?.trim() || null;
+    const dedupKey = JSON.stringify([
+      normalizeVariantNameKey(variant.name),
+      variant.size,
+      variant.unit,
+      normalizedImageUrl,
+    ]);
     if (!seen.has(dedupKey)) {
       seen.add(dedupKey);
-      unique.push({ key: dedupKey, variant });
+      unique.push({
+        key: dedupKey,
+        variant:
+          normalizedImageUrl === variant.imageUrl
+            ? variant
+            : { ...variant, imageUrl: normalizedImageUrl },
+      });
     }
   }
   const withImage = unique.filter((item) => Boolean(item.variant.imageUrl));
@@ -99,11 +112,7 @@ export function OfferVariantsSection({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
-  useEffect(() => {
-    setFailedKeys(new Set());
-  }, [variants]);
-
-  const anyHasImage = displayVariants.some(
+  const hasLoadableImage = displayVariants.some(
     (item) => Boolean(item.variant.imageUrl) && !failedKeys.has(item.key),
   );
 
@@ -127,7 +136,7 @@ export function OfferVariantsSection({
     const observer = new ResizeObserver(updateScrollState);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [anyHasImage, displayVariants.length, updateScrollState]);
+  }, [hasLoadableImage, displayVariants.length, updateScrollState]);
 
   if (displayVariants.length < 2) {
     return null;
@@ -139,11 +148,7 @@ export function OfferVariantsSection({
       return;
     }
     const amount = Math.max(220, Math.round(el.clientWidth * 0.72));
-    if (typeof el.scrollBy === "function") {
-      el.scrollBy({ left: direction * amount, behavior: "smooth" });
-    } else {
-      el.scrollLeft += direction * amount;
-    }
+    el.scrollBy({ left: direction * amount, behavior: "smooth" });
   };
 
   return (
@@ -155,7 +160,7 @@ export function OfferVariantsSection({
         <h3 className="detail-sheet-section-title detail-variants-title">
           Varianter ({displayVariants.length})
         </h3>
-        {anyHasImage && (canScrollLeft || canScrollRight) ? (
+        {hasLoadableImage && (canScrollLeft || canScrollRight) ? (
           <div className="detail-variants-desktop-arrows">
             <button
               type="button"
@@ -179,7 +184,7 @@ export function OfferVariantsSection({
         ) : null}
       </div>
 
-      {anyHasImage ? (
+      {hasLoadableImage ? (
         <div
           ref={scrollerRef}
           className="detail-variants-strip"

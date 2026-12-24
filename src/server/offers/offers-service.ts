@@ -5,16 +5,14 @@ import {
   resolveOfferSortMode,
 } from "../../shared/offer-filtering.js";
 import { productUnitPrice } from "../../shared/product-unit-price.js";
-import {
-  VARIANT_UNITS,
-  type OfferDto,
-  type OfferSortMode,
-  type OffersResponse,
-  type OfferVariantDto,
-  type OfferWindow,
-  type StandardUnit,
-  type VariantUnit,
+import type {
+  OfferDto,
+  OfferSortMode,
+  OffersResponse,
+  OfferWindow,
+  StandardUnit,
 } from "../../shared/types.js";
+import { parseStoredVariantDtos } from "../../shared/variant-utils.js";
 import type { AppDatabase } from "../db/database.js";
 import {
   linkedProductsColumn,
@@ -40,50 +38,6 @@ export interface QueryOffersParams {
   includeNonFood?: boolean;
   goodOffersOnly?: boolean;
   sort?: OfferSortMode;
-}
-
-function isVariantUnit(value: unknown): value is VariantUnit {
-  return (VARIANT_UNITS as readonly unknown[]).includes(value);
-}
-
-function parseOfferVariantDtos(stored: string | null): OfferVariantDto[] {
-  if (!stored) {
-    return [];
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stored);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) {
-    return [];
-  }
-  const result: OfferVariantDto[] = [];
-  for (const item of parsed) {
-    if (typeof item !== "object" || item === null) {
-      continue;
-    }
-    const record = item as Record<string, unknown>;
-    if (typeof record.name !== "string") {
-      continue;
-    }
-    const hasSize =
-      typeof record.size === "number" &&
-      Number.isFinite(record.size) &&
-      isVariantUnit(record.unit);
-    const imageUrl =
-      typeof record.imageUrl === "string" && record.imageUrl.trim().length > 0
-        ? record.imageUrl
-        : null;
-    result.push({
-      name: record.name,
-      size: hasSize ? (record.size as number) : null,
-      unit: hasSize ? (record.unit as VariantUnit) : null,
-      imageUrl,
-    });
-  }
-  return result;
 }
 
 export class OffersService {
@@ -257,7 +211,7 @@ export class OffersService {
         standardUnit: (row.offer.standardUnit as StandardUnit | null) ?? null,
         minBuyQuantity: row.offer.minBuyQuantity,
         packSizeDisplay: row.offer.packSizeDisplay,
-        variants: parseOfferVariantDtos(row.offer.variantsJson),
+        variants: parseStoredVariantDtos(row.offer.variantsJson),
         ...toMemberPricingDto(row.offer),
       };
 

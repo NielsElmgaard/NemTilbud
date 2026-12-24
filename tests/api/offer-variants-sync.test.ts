@@ -13,6 +13,7 @@ import type {
   OfferVariantsAnswer,
   OfferVariantSource,
 } from "../../src/server/ingestion/offer-variant-source.js";
+import { preferStoredVariants } from "../../src/server/ingestion/offer-variants.js";
 import type { OffersResponse, SyncRunResponse } from "../../src/shared/types.js";
 
 const NOW = new Date("2026-12-02T12:00:00.000Z");
@@ -261,6 +262,45 @@ describe("Offer variants from the variant source (#146)", () => {
     const res = await app.request("/api/offers?window=current");
     const body = (await res.json()) as OffersResponse;
     expect(body.groups[0]?.bestOffer.variants).toEqual([CREAM_WITH_IMAGE]);
+  });
+
+  it("merges per-variant imageUrl across stored and fresh reads while keeping fresh read order and ignoring non-https URLs", async () => {
+    const upstream: Upstream = {
+      circulars: [circular("uge")],
+      offers: [offer("mejeri", "uge")],
+      answers: { mejeri: read(CREAM_WITH_IMAGE, MILK) },
+    };
+    const { sync, stored } = setUp(upstream);
+    await sync();
+
+    // Fresh read carries image for MILK only (and reversed order); CREAM image must be retained.
+    upstream.answers = {
+      mejeri: read(MILK_WITH_IMAGE, { ...CREAM, name: "  piskefløde   36% " }),
+    };
+    await sync();
+    expect(stored()).toEqual({
+      mejeri: [
+        MILK_WITH_IMAGE,
+        { name: "  piskefløde   36% ", size: 0.5, unit: "liter", imageUrl: CREAM_WITH_IMAGE.imageUrl },
+      ],
+    });
+
+    // Non-https stored URL must not outrank valid imageless variants.
+    const imageless = JSON.stringify([CREAM]);
+    const insecure = JSON.stringify([
+      { ...MILK, imageUrl: "http://example.test/insecure.webp" },
+    ]);
+    expect(preferStoredVariants(imageless, insecure)).toBe(imageless);
+    // Ambiguous duplicate keys with distinct images in another candidate are not guessed.
+    const baseWithOtherImage = JSON.stringify([
+      CREAM_WITH_IMAGE,
+      { name: "MAGNUM", size: 6, unit: "piece", imageUrl: null },
+    ]);
+    const ambiguous = JSON.stringify([
+      { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/a.webp" },
+      { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/b.webp" },
+    ]);
+    expect(preferStoredVariants(baseWithOtherImage, ambiguous)).toBe(baseWithOtherImage);
   });
 
   it("remembers that an Offer was read without variants when the next answer is unavailable", async () => {
@@ -572,12 +612,24 @@ describe("Offer variants from the variant source (#146)", () => {
             name: "Magnum Classic",
             size: 4,
             unit: "piece",
-            imageUrl: "https://example.test/magnum-classic.webp",
+            imageUrl: "  https://example.test/magnum-classic.webp  ",
           },
           {
             name: "Magnum Almond",
             size: 4,
             unit: "piece",
+          },
+          {
+            name: "Magnum HTTP",
+            size: 0,
+            unit: "piece",
+            imageUrl: "http://example.test/insecure.webp",
+          },
+          {
+            name: "   ",
+            size: 4,
+            unit: "piece",
+            imageUrl: "https://example.test/empty-name.webp",
           },
         ]),
         "billede",
@@ -612,6 +664,12 @@ describe("Offer variants from the variant source (#146)", () => {
         name: "Magnum Almond",
         size: 4,
         unit: "piece",
+        imageUrl: null,
+      },
+      {
+        name: "Magnum HTTP",
+        size: null,
+        unit: null,
         imageUrl: null,
       },
     ]);

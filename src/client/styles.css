@@ -4498,7 +4498,7 @@ main {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 
 .detail-variants-title {
@@ -4508,7 +4508,8 @@ main {
 .detail-variants-desktop-arrows {
   display: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .detail-variants-arrow-btn {
@@ -4516,15 +4517,19 @@ main {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
   color: var(--text);
-  font-size: 1.05rem;
+  font-size: 1.2rem;
   line-height: 1;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .detail-variants-arrow-btn:hover:not(:disabled) {

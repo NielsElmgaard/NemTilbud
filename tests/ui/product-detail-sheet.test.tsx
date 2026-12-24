@@ -1578,8 +1578,11 @@ describe("NemTilbud Ticket #36 Distilled Offer Cards & Product Detail Sheet", ()
   });
 });
 
-describe("Offer Variants in ProductDetailSheet (#185)", () => {
-  function renderOffers(groups: ProductOfferGroupDto[]) {
+describe("Offer Variants in ProductDetailSheet (#185, #186)", () => {
+  function renderOffers(
+    groups: ProductOfferGroupDto[],
+    options?: { onPostShoppingList?: (pathname: string) => void },
+  ) {
     const responses: Record<string, unknown> = {
       "/api/sync/status": syncStatusFixture,
       "/api/chains": { chains: chainsFixture },
@@ -1597,8 +1600,16 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
     };
     return render(
       <App
-        fetchImpl={async (input) => {
+        fetchImpl={async (input, init) => {
           const { pathname } = new URL(String(input), "http://localhost");
+          if (
+            pathname === "/api/shopping-list" &&
+            init?.method === "POST" &&
+            options?.onPostShoppingList
+          ) {
+            options.onPostShoppingList(pathname);
+            return jsonResponse({}, 201);
+          }
           return pathname in responses
             ? jsonResponse(responses[pathname])
             : jsonResponse({ error: "Not found" }, 404);
@@ -1775,11 +1786,14 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
       products: [{ id: "prod:format", name: "Blandet pakke", brand: null }],
       variants: [
         { name: "SØDMÆLK 3,5%", size: 1, unit: "liter", imageUrl: null },
-        { name: "  sødmælk 3,5%  ", size: 1, unit: "liter", imageUrl: null },
+        { name: "  sødmælk   3,5%  ", size: 1, unit: "liter", imageUrl: null },
         { name: "SØDMÆLK 3,5%", size: 0.5, unit: "liter", imageUrl: null },
         { name: "Arla Letmælk", size: 420, unit: "gram", imageUrl: null },
         { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/a.webp" },
+        { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "  https://example.test/a.webp  " },
         { name: "MAGNUM", size: 6, unit: "piece", imageUrl: "https://example.test/b.webp" },
+        { name: "A|B", size: 1, unit: "liter", imageUrl: null },
+        { name: "A", size: 1, unit: "liter", imageUrl: null },
         { name: "Kaffe uden størrelse", size: null, unit: null, imageUrl: null },
       ],
     });
@@ -1802,13 +1816,13 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
     await user.click(await screen.findByRole("button", { name: "Blandet pakke" }));
     const dialog = await screen.findByRole("dialog");
 
-    // 7 raw rows minus 1 exact duplicate = 6 unique variants
-    const heading = within(dialog).getByRole("heading", { name: "Varianter (6)" });
+    // 10 raw rows minus 2 exact duplicates (collapsed whitespace + trimmed imageUrl) = 8 unique variants
+    const heading = within(dialog).getByRole("heading", { name: "Varianter (8)" });
     const section = heading.closest("section")!;
     const strip = section.querySelector(".detail-variants-strip");
     expect(strip).not.toBeNull();
     const cards = Array.from(strip!.querySelectorAll(".detail-variant-card"));
-    expect(cards).toHaveLength(6);
+    expect(cards).toHaveLength(8);
 
     // Variants with images come first (preserving relative order), followed by imageless ones
     expect(cards[0]).toHaveTextContent("Magnum6 stk.");
@@ -1828,8 +1842,10 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
     expect(cards[3]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
     expect(cards[4]).toHaveTextContent("Arla Letmælk420 g");
     expect(cards[4]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
-    expect(cards[5]).toHaveTextContent("Kaffe uden størrelse");
-    expect(cards[5]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
+    expect(cards[5]).toHaveTextContent("A|b1 l");
+    expect(cards[6]).toHaveTextContent("A1 l");
+    expect(cards[7]).toHaveTextContent("Kaffe uden størrelse");
+    expect(cards[7]?.querySelector(".detail-variant-placeholder")).not.toBeNull();
     expect(section.querySelector(".detail-variants-text-list")).toBeNull();
   });
 
@@ -1929,43 +1945,22 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
       variants: [{ name: "Solo", size: 500, unit: "milliliter", imageUrl: null }],
     });
 
-    const responses: Record<string, unknown> = {
-      "/api/sync/status": syncStatusFixture,
-      "/api/chains": { chains: chainsFixture },
-      "/api/categories": { categories: categoriesFixture },
-      "/api/settings": settingsFixture,
-      "/api/offers": {
-        groups: [
-          {
-            productId: "prod:is",
-            productName: "Italiensk is",
-            brand: null,
-            categoryId: "ost",
-            categoryName: "Ost",
-            categorySortOrder: 8,
-            bestOffer: offerA,
-            alternativeOffers: [offerB, offerC],
-            offerCount: 3,
-            chainCount: 3,
-          },
-        ],
-        meta: { window: "current", sort: "category", totalGroups: 1, totalOffers: 3 },
-      } satisfies OffersResponse,
-    };
-
-    render(
-      <App
-        fetchImpl={async (input, init) => {
-          const { pathname } = new URL(String(input), "http://localhost");
-          if (pathname === "/api/shopping-list" && init?.method === "POST") {
-            shoppingListRequests.push(pathname);
-            return jsonResponse({}, 201);
-          }
-          return pathname in responses
-            ? jsonResponse(responses[pathname])
-            : jsonResponse({ error: "Not found" }, 404);
-        }}
-      />,
+    renderOffers(
+      [
+        {
+          productId: "prod:is",
+          productName: "Italiensk is",
+          brand: null,
+          categoryId: "ost",
+          categoryName: "Ost",
+          categorySortOrder: 8,
+          bestOffer: offerA,
+          alternativeOffers: [offerB, offerC],
+          offerCount: 3,
+          chainCount: 3,
+        },
+      ],
+      { onPostShoppingList: (path) => shoppingListRequests.push(path) },
     );
 
     await user.click(await screen.findByRole("button", { name: "Italiensk is" }));
@@ -2111,43 +2106,22 @@ describe("Offer Variants in ProductDetailSheet (#185)", () => {
         ],
       });
 
-      const responses: Record<string, unknown> = {
-        "/api/sync/status": syncStatusFixture,
-        "/api/chains": { chains: chainsFixture },
-        "/api/categories": { categories: categoriesFixture },
-        "/api/settings": settingsFixture,
-        "/api/offers": {
-          groups: [
-            {
-              productId: "prod:pizza",
-              productName: "Modena Pizza",
-              brand: null,
-              categoryId: "ost",
-              categoryName: "Ost",
-              categorySortOrder: 8,
-              bestOffer: offer,
-              alternativeOffers: [],
-              offerCount: 1,
-              chainCount: 1,
-            },
-          ],
-          meta: { window: "current", sort: "category", totalGroups: 1, totalOffers: 1 },
-        } satisfies OffersResponse,
-      };
-
-      render(
-        <App
-          fetchImpl={async (input, init) => {
-            const { pathname } = new URL(String(input), "http://localhost");
-            if (pathname === "/api/shopping-list" && init?.method === "POST") {
-              shoppingListRequests.push(pathname);
-              return jsonResponse({}, 201);
-            }
-            return pathname in responses
-              ? jsonResponse(responses[pathname])
-              : jsonResponse({ error: "Not found" }, 404);
-          }}
-        />,
+      renderOffers(
+        [
+          {
+            productId: "prod:pizza",
+            productName: "Modena Pizza",
+            brand: null,
+            categoryId: "ost",
+            categoryName: "Ost",
+            categorySortOrder: 8,
+            bestOffer: offer,
+            alternativeOffers: [],
+            offerCount: 1,
+            chainCount: 1,
+          },
+        ],
+        { onPostShoppingList: (path) => shoppingListRequests.push(path) },
       );
 
       await user.click(await screen.findByRole("button", { name: "Modena Pizza" }));
