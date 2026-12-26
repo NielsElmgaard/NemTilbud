@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import type {
+  ApplyTripPlanResponse,
   CategoryDto,
   ChainDto,
   ClearShoppingListScope,
@@ -18,6 +19,8 @@ import type {
   ItemTypeDto,
   OfferDto,
   ProductOfferGroupDto,
+  ShoppingListEntryDto,
+  TripPlanOptionDto,
   TripPlanPriorityMode,
   UpdateWatchRequest,
   WatchDto,
@@ -29,6 +32,7 @@ import {
   type OffersViewFilterState,
 } from "./components/OffersView.js";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal.js";
+import { ShoppingListEditSheet } from "./components/ShoppingListEditSheet.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { TripPlanView } from "./components/TripPlanView.js";
 import {
@@ -61,8 +65,10 @@ import {
   EMPTY_SHOPPING_LIST,
   useAddFreeTextEntryMutation,
   useAddOfferToShoppingListMutation,
+  useApplyTripPlanMutation,
   useClearShoppingListMutation,
   useDeleteShoppingListEntryMutation,
+  useRestoreShoppingListSnapshotMutation,
   useShoppingListQuery,
   useUpdateShoppingListEntryMutation,
 } from "./queries/use-shopping-list-queries.js";
@@ -166,7 +172,13 @@ function AppContent({
     useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("defaults");
+  const [editingShoppingListEntry, setEditingShoppingListEntry] =
+    useState<ShoppingListEntryDto | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [tripPlanUndoBanner, setTripPlanUndoBanner] = useState<Pick<
+    ApplyTripPlanResponse,
+    "updatedCount" | "mergedCount" | "skippedCount" | "undoSnapshot"
+  > | null>(null);
 
   const hasInitializedSettingsRef = useRef(false);
   const hasAutoCheckedRef = useRef(false);
@@ -401,6 +413,12 @@ function AppContent({
   const deleteShoppingListMutation =
     useDeleteShoppingListEntryMutation(fetcher);
   const clearShoppingListMutation = useClearShoppingListMutation(fetcher);
+  const applyTripPlanMutation = useApplyTripPlanMutation(
+    fetcher,
+    shoppingListContext,
+  );
+  const restoreShoppingListSnapshotMutation =
+    useRestoreShoppingListSnapshotMutation(fetcher, shoppingListContext);
 
   const createWatchMutation = useCreateWatchMutation(fetcher);
   const updateWatchMutation = useUpdateWatchMutation(fetcher);
@@ -422,6 +440,9 @@ function AppContent({
   const runUpdateShoppingList = updateShoppingListMutation.mutateAsync;
   const runDeleteShoppingList = deleteShoppingListMutation.mutateAsync;
   const runClearShoppingList = clearShoppingListMutation.mutateAsync;
+  const runApplyTripPlan = applyTripPlanMutation.mutateAsync;
+  const runRestoreShoppingListSnapshot =
+    restoreShoppingListSnapshotMutation.mutateAsync;
   const runCreateWatch = createWatchMutation.mutateAsync;
   const runUpdateWatch = updateWatchMutation.mutateAsync;
   const runDeleteWatch = deleteWatchMutation.mutateAsync;
@@ -520,22 +541,28 @@ function AppContent({
     }, "Kunne ikke gemme indstillinger.");
   };
 
+  const clearTripPlanUndoBanner = useCallback(() => {
+    setTripPlanUndoBanner(null);
+  }, []);
+
   const handleAddOfferToShoppingList = useCallback(
     async (offer: OfferDto, productId?: string) => {
       await runWithErrorBanner(async () => {
         await runAddOffer({ offer, productId });
+        clearTripPlanUndoBanner();
       }, "Kunne ikke tilføje tilbud til indkøbsliste.");
     },
-    [runAddOffer, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runAddOffer, runWithErrorBanner],
   );
 
   const handleAddFreeTextEntry = useCallback(
     async (label: string) => {
       await runWithErrorBanner(async () => {
         await runAddFreeText(label);
+        clearTripPlanUndoBanner();
       }, "Kunne ikke tilføje vare til indkøbsliste.");
     },
-    [runAddFreeText, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runAddFreeText, runWithErrorBanner],
   );
 
   const handleUpdateShoppingListQuantity = useCallback(
@@ -545,9 +572,10 @@ function AppContent({
           id,
           patch: { quantity },
         });
+        clearTripPlanUndoBanner();
       }, "Kunne ikke opdatere antal på indkøbsliste.");
     },
-    [runUpdateShoppingList, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runUpdateShoppingList, runWithErrorBanner],
   );
 
   const handleToggleShoppingListChecked = useCallback(
@@ -557,28 +585,101 @@ function AppContent({
           id,
           patch: { checked },
         });
+        clearTripPlanUndoBanner();
       }, "Kunne ikke opdatere indkøbsliste.");
     },
-    [runUpdateShoppingList, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runUpdateShoppingList, runWithErrorBanner],
+  );
+
+  const handleSaveShoppingListLabel = useCallback(
+    async (id: number, label: string) => {
+      await runUpdateShoppingList({
+        id,
+        patch: { label },
+      });
+      clearTripPlanUndoBanner();
+    },
+    [clearTripPlanUndoBanner, runUpdateShoppingList],
+  );
+
+  const handleSelectShoppingListOffer = useCallback(
+    async (
+      id: number,
+      selectedOfferId: string,
+      productId?: string | null,
+    ) => {
+      await runUpdateShoppingList({
+        id,
+        patch: {
+          selectedOfferId,
+          ...(productId !== undefined ? { productId } : {}),
+        },
+      });
+      clearTripPlanUndoBanner();
+    },
+    [clearTripPlanUndoBanner, runUpdateShoppingList],
   );
 
   const handleDeleteShoppingListEntry = useCallback(
     async (id: number) => {
       await runWithErrorBanner(async () => {
         await runDeleteShoppingList(id);
+        clearTripPlanUndoBanner();
       }, "Kunne ikke fjerne vare fra indkøbsliste.");
     },
-    [runDeleteShoppingList, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runDeleteShoppingList, runWithErrorBanner],
   );
 
   const handleClearShoppingList = useCallback(
     async (scope: ClearShoppingListScope) => {
       await runWithErrorBanner(async () => {
         await runClearShoppingList(scope);
+        clearTripPlanUndoBanner();
       }, "Kunne ikke rydde indkøbsliste.");
     },
-    [runClearShoppingList, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runClearShoppingList, runWithErrorBanner],
   );
+
+  const handleApplyTripPlan = useCallback(
+    async (option: TripPlanOptionDto) => {
+      const assignments = option.chainGroups.flatMap((group) =>
+        group.entries.map((entry) => ({
+          shoppingListEntryId: entry.shoppingListEntryId,
+          offerId: entry.assignedOffer.offerId,
+        })),
+      );
+      await runWithErrorBanner(async () => {
+        const result = await runApplyTripPlan(assignments);
+        if (
+          result.updatedCount > 0 ||
+          result.mergedCount > 0 ||
+          result.skippedCount > 0
+        ) {
+          setTripPlanUndoBanner({
+            updatedCount: result.updatedCount,
+            mergedCount: result.mergedCount,
+            skippedCount: result.skippedCount,
+            undoSnapshot: result.undoSnapshot,
+          });
+        } else {
+          setTripPlanUndoBanner(null);
+        }
+        setActiveTab("shopping-list");
+      }, "Kunne ikke anvende indkøbsplanen.");
+    },
+    [runApplyTripPlan, runWithErrorBanner],
+  );
+
+  const handleUndoTripPlan = useCallback(async () => {
+    if (!tripPlanUndoBanner) {
+      return;
+    }
+    const snapshot = tripPlanUndoBanner.undoSnapshot;
+    await runWithErrorBanner(async () => {
+      await runRestoreShoppingListSnapshot(snapshot);
+      setTripPlanUndoBanner(null);
+    }, "Kunne ikke fortryde anvendelsen af indkøbsplanen.");
+  }, [runRestoreShoppingListSnapshot, runWithErrorBanner, tripPlanUndoBanner]);
 
   const handleCreateWatch = useCallback(
     (payload: CreateWatchRequest): Promise<boolean> =>
@@ -631,9 +732,10 @@ function AppContent({
     async (matchId: number) => {
       await runWithErrorBanner(async () => {
         await runConvertWatchMatch(matchId);
+        clearTripPlanUndoBanner();
       }, "Kunne ikke tilføje fund til indkøbsliste.");
     },
-    [runConvertWatchMatch, runWithErrorBanner],
+    [clearTripPlanUndoBanner, runConvertWatchMatch, runWithErrorBanner],
   );
 
   const shoppingListQuantitiesByOfferProduct = useMemo(() => {
@@ -755,7 +857,9 @@ function AppContent({
     addFreeTextMutation.isPending ||
     updateShoppingListMutation.isPending ||
     deleteShoppingListMutation.isPending ||
-    clearShoppingListMutation.isPending;
+    clearShoppingListMutation.isPending ||
+    applyTripPlanMutation.isPending ||
+    restoreShoppingListSnapshotMutation.isPending;
   const isUpdatingWatches =
     createWatchMutation.isPending ||
     updateWatchMutation.isPending ||
@@ -814,6 +918,7 @@ function AppContent({
       setIsSettingsOpen(false);
       setForcedUnauthenticated(false);
       setErrorMessage(null);
+      setTripPlanUndoBanner(null);
       setIsBootstrapped(false);
       hasInitializedSettingsRef.current = false;
       hasAutoCheckedRef.current = false;
@@ -1186,16 +1291,74 @@ function AppContent({
             )}
           </div>
         ) : activeTab === "shopping-list" ? (
-          <ShoppingListView
-            entries={shoppingList.entries}
-            summary={shoppingList.summary}
-            isBusy={isUpdatingShoppingList}
-            onAddFreeText={handleAddFreeTextEntry}
-            onUpdateQuantity={handleUpdateShoppingListQuantity}
-            onToggleChecked={handleToggleShoppingListChecked}
-            onDeleteEntry={handleDeleteShoppingListEntry}
-            onClearEntries={handleClearShoppingList}
-          />
+          <>
+            {tripPlanUndoBanner ? (
+              <div
+                className="trip-plan-undo-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="trip-plan-undo-banner-text">
+                  {tripPlanUndoBanner.updatedCount === 0
+                    ? "Ingen varer blev opdateret efter indkøbsplanen"
+                    : `Opdaterede ${tripPlanUndoBanner.updatedCount} ${
+                        tripPlanUndoBanner.updatedCount === 1 ? "vare" : "varer"
+                      } efter indkøbsplanen`}
+                  {tripPlanUndoBanner.mergedCount > 0
+                    ? ` · ${tripPlanUndoBanner.mergedCount} flettet`
+                    : ""}
+                  {tripPlanUndoBanner.skippedCount > 0
+                    ? ` · ${tripPlanUndoBanner.skippedCount} sprunget over`
+                    : ""}
+                </span>
+                <div className="trip-plan-undo-banner-actions">
+                  {tripPlanUndoBanner.undoSnapshot.updatedEntries.length > 0 ||
+                  tripPlanUndoBanner.undoSnapshot.deletedEntries.length > 0 ? (
+                    <button
+                      type="button"
+                      className="secondary-button trip-plan-undo-button"
+                      disabled={isUpdatingShoppingList}
+                      onClick={() => void handleUndoTripPlan()}
+                    >
+                      Fortryd
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="secondary-button trip-plan-dismiss-button"
+                    onClick={clearTripPlanUndoBanner}
+                  >
+                    Luk
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <ShoppingListView
+              entries={shoppingList.entries}
+              summary={shoppingList.summary}
+              chains={chains}
+              isBusy={isUpdatingShoppingList}
+              onAddFreeText={handleAddFreeTextEntry}
+              onUpdateQuantity={handleUpdateShoppingListQuantity}
+              onToggleChecked={handleToggleShoppingListChecked}
+              onDeleteEntry={handleDeleteShoppingListEntry}
+              onClearEntries={handleClearShoppingList}
+              onEditEntry={setEditingShoppingListEntry}
+            />
+            {editingShoppingListEntry ? (
+              <ShoppingListEditSheet
+                key={editingShoppingListEntry.id}
+                entry={editingShoppingListEntry}
+                fetcher={fetcher}
+                activeChainIds={activeChainIds}
+                includeNonFood={includeNonFood}
+                isBusy={isUpdatingShoppingList}
+                onSaveLabel={handleSaveShoppingListLabel}
+                onSelectOffer={handleSelectShoppingListOffer}
+                onClose={() => setEditingShoppingListEntry(null)}
+              />
+            ) : null}
+          </>
         ) : activeTab === "trip-plan" ? (
           <TripPlanView
             chains={chains}
@@ -1207,11 +1370,13 @@ function AppContent({
             plan={tripPlan}
             isLoading={isLoadingTripPlan}
             isSavingDefaults={isSavingTripPlanDefaults}
+            isApplyingPlan={applyTripPlanMutation.isPending}
             onToggleEligibleChain={handleToggleTripPlanChain}
             onMaxChainsChange={setTripPlanMaxChains}
             onPriorityModeChange={setTripPlanPriorityMode}
             onRefreshPlan={() => void tripPlanQuery.refetch()}
             onSaveDefaults={handleSaveTripPlanDefaults}
+            onApplyPlan={handleApplyTripPlan}
           />
         ) : (
           <OffersView

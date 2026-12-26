@@ -1,3 +1,8 @@
+import {
+  type CheckoutCostBreakdown,
+  computeOfferCheckoutCost,
+  round2,
+} from "../../shared/checkout-pricing.js";
 import type {
   MemberPricingFields,
   OptimizeTripPlanResponse,
@@ -12,12 +17,6 @@ import type {
   TripPlanStatus,
   TripPlanUncoveredEntryDto,
 } from "../../shared/types.js";
-
-export interface CheckoutCostBreakdown {
-  bundleCount: number;
-  effectiveUnits: number;
-  checkoutTotal: number;
-}
 
 export interface OptimizerChainInfo {
   id: string;
@@ -70,28 +69,6 @@ export interface OptimizeTripPlanInput {
 
 const MAX_ALTERNATIVES = 3;
 const EPSILON = 0.0001;
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-export function computeOfferCheckoutCost(
-  totalPrice: number,
-  requestedQuantity: number,
-  minBuyQuantity: number,
-): CheckoutCostBreakdown {
-  const safeQuantity = Math.max(1, Math.floor(requestedQuantity));
-  const safeMinBuy = Math.max(1, Math.floor(minBuyQuantity));
-  const bundleCount = Math.ceil(safeQuantity / safeMinBuy);
-  const effectiveUnits = bundleCount * safeMinBuy;
-  const checkoutTotal = round2(bundleCount * totalPrice);
-
-  return {
-    bundleCount,
-    effectiveUnits,
-    checkoutTotal,
-  };
-}
 
 function generateNonEmptySubsetsUpToSize<T>(
   items: readonly T[],
