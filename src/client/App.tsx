@@ -1338,6 +1338,7 @@ function AppContent({
             <ShoppingListView
               entries={shoppingList.entries}
               summary={shoppingList.summary}
+              chains={chains}
               isBusy={isUpdatingShoppingList}
               onAddFreeText={handleAddFreeTextEntry}
               onUpdateQuantity={handleUpdateShoppingListQuantity}

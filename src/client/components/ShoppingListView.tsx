@@ -1,17 +1,26 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { computeOfferCheckoutCost } from "../../shared/checkout-pricing.js";
 import type {
+  ChainDto,
   ClearShoppingListScope,
   ShoppingListEntryDto,
   ShoppingListSummaryDto,
 } from "../../shared/types.js";
 import { formatDanishPrice, formatUnitPrice } from "../format.js";
+import {
+  computeShoppingListEstimate,
+  formatOmittedEntriesNote,
+  formatShoppingListAsText,
+  groupShoppingListEntries,
+} from "../shopping-list-export.js";
 import { MemberRequirementMarker } from "./MemberRequirementMarker.js";
 import { NextWeekWarningBadge } from "./NextWeekWarningBadge.js";
-import { OverflowMenu } from "./OverflowMenu.js";
+import { OverflowMenu, type OverflowMenuItem } from "./OverflowMenu.js";
 
 export interface ShoppingListViewProps {
   entries: ShoppingListEntryDto[];
   summary: ShoppingListSummaryDto;
+  chains?: ChainDto[];
   isBusy?: boolean;
   onAddFreeText: (label: string) => Promise<void>;
   onUpdateQuantity: (id: number, quantity: number) => Promise<void>;
@@ -19,16 +28,6 @@ export interface ShoppingListViewProps {
   onDeleteEntry: (id: number) => Promise<void>;
   onClearEntries: (scope: ClearShoppingListScope) => Promise<void>;
   onEditEntry?: (entry: ShoppingListEntryDto) => void;
-}
-
-function computeEstimatedCheckoutTotal(
-  totalPrice: number,
-  quantity: number,
-  minBuyQuantity: number,
-): number {
-  const safeMinBuy = Math.max(1, minBuyQuantity);
-  const bundles = Math.ceil(quantity / safeMinBuy);
-  return Math.round(bundles * totalPrice * 100) / 100;
 }
 
 interface ShoppingListItemRowProps {
@@ -58,15 +57,66 @@ function ShoppingListItemRow({
     : null;
 
   const estimatedTotal = offer
-    ? computeEstimatedCheckoutTotal(
+    ? computeOfferCheckoutCost(
         offer.totalPrice,
         entry.quantity,
         offer.minBuyQuantity,
-      )
+      ).checkoutTotal
     : null;
 
   const showEstimatedLineTotal =
     offer !== null && estimatedTotal !== null && entry.quantity > 1;
+
+  const rowDetails = (
+    <>
+      {offer ? (
+        <div className="shopping-list-meta">
+          <span className="shopping-list-chain-meta">
+            <span
+              className="chain-dot"
+              style={{ backgroundColor: offer.chainColor }}
+              aria-hidden="true"
+            />
+            <span>{offer.chainName}</span>
+          </span>
+          <span className="shopping-list-price">
+            {formatDanishPrice(offer.totalPrice)}
+          </span>
+          {formattedUnitPrice ? (
+            <span className="unit-price-pill">{formattedUnitPrice}</span>
+          ) : null}
+          {offer.packSizeDisplay ? (
+            <span className="pack-size">{offer.packSizeDisplay}</span>
+          ) : null}
+          <MemberRequirementMarker requirement={offer.memberRequirement} />
+          {showEstimatedLineTotal && estimatedTotal !== null ? (
+            <span className="shopping-list-line-total">
+              I alt: {formatDanishPrice(estimatedTotal)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {offer &&
+      (offer.minBuyQuantity > 1 ||
+        offer.isExpired ||
+        (offer.isUpcoming && !offer.isExpired)) ? (
+        <div className="shopping-list-signals">
+          {offer.minBuyQuantity > 1 ? (
+            <span className="multibuy-badge multibuy-badge-sm">
+              Min. {offer.minBuyQuantity} stk.
+            </span>
+          ) : null}
+          {offer.isUpcoming && !offer.isExpired ? (
+            <span className="upcoming-badge">Næste uge</span>
+          ) : null}
+          {offer.isExpired ? (
+            <span className="expired-badge">Udløbet</span>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <li
@@ -100,100 +150,12 @@ function ShoppingListItemRow({
                   ›
                 </span>
               </div>
-
-              {offer ? (
-                <div className="shopping-list-meta">
-                  <span className="shopping-list-chain-meta">
-                    <span
-                      className="chain-dot"
-                      style={{ backgroundColor: offer.chainColor }}
-                      aria-hidden="true"
-                    />
-                    <span>{offer.chainName}</span>
-                  </span>
-                  <span className="shopping-list-price">
-                    {formatDanishPrice(offer.totalPrice)}
-                  </span>
-                  {formattedUnitPrice ? (
-                    <span className="unit-price-pill">
-                      {formattedUnitPrice}
-                    </span>
-                  ) : null}
-                  {offer.packSizeDisplay ? (
-                    <span className="pack-size">{offer.packSizeDisplay}</span>
-                  ) : null}
-                  <MemberRequirementMarker
-                    requirement={offer.memberRequirement}
-                  />
-                  {showEstimatedLineTotal && estimatedTotal !== null ? (
-                    <span className="shopping-list-line-total">
-                      I alt: {formatDanishPrice(estimatedTotal)}
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {offer && (offer.minBuyQuantity > 1 || offer.isExpired) ? (
-                <div className="shopping-list-signals">
-                  {offer.minBuyQuantity > 1 ? (
-                    <span className="multibuy-badge multibuy-badge-sm">
-                      Min. {offer.minBuyQuantity} stk.
-                    </span>
-                  ) : null}
-                  {offer.isExpired ? (
-                    <span className="expired-badge">Udløbet</span>
-                  ) : null}
-                </div>
-              ) : null}
+              {rowDetails}
             </button>
           ) : (
             <>
               <div className="shopping-list-title">{entry.label}</div>
-
-              {offer ? (
-                <div className="shopping-list-meta">
-                  <span className="shopping-list-chain-meta">
-                    <span
-                      className="chain-dot"
-                      style={{ backgroundColor: offer.chainColor }}
-                      aria-hidden="true"
-                    />
-                    <span>{offer.chainName}</span>
-                  </span>
-                  <span className="shopping-list-price">
-                    {formatDanishPrice(offer.totalPrice)}
-                  </span>
-                  {formattedUnitPrice ? (
-                    <span className="unit-price-pill">
-                      {formattedUnitPrice}
-                    </span>
-                  ) : null}
-                  {offer.packSizeDisplay ? (
-                    <span className="pack-size">{offer.packSizeDisplay}</span>
-                  ) : null}
-                  <MemberRequirementMarker
-                    requirement={offer.memberRequirement}
-                  />
-                  {showEstimatedLineTotal && estimatedTotal !== null ? (
-                    <span className="shopping-list-line-total">
-                      I alt: {formatDanishPrice(estimatedTotal)}
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {offer && (offer.minBuyQuantity > 1 || offer.isExpired) ? (
-                <div className="shopping-list-signals">
-                  {offer.minBuyQuantity > 1 ? (
-                    <span className="multibuy-badge multibuy-badge-sm">
-                      Min. {offer.minBuyQuantity} stk.
-                    </span>
-                  ) : null}
-                  {offer.isExpired ? (
-                    <span className="expired-badge">Udløbet</span>
-                  ) : null}
-                </div>
-              ) : null}
+              {rowDetails}
             </>
           )}
 
@@ -284,9 +246,30 @@ function ShoppingListItemRow({
   );
 }
 
+const VIEW_MODE_STORAGE_KEY = "nemtilbud:shopping-list-view-mode";
+type ShoppingListViewMode = "grouped" | "flat";
+
+function readPersistedViewMode(): ShoppingListViewMode {
+  try {
+    const raw = window.localStorage?.getItem(VIEW_MODE_STORAGE_KEY);
+    return raw === "flat" ? "flat" : "grouped";
+  } catch {
+    return "grouped";
+  }
+}
+
+function writePersistedViewMode(mode: ShoppingListViewMode): void {
+  try {
+    window.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors (private mode / restricted context).
+  }
+}
+
 export function ShoppingListView({
   entries,
   summary,
+  chains = [],
   isBusy = false,
   onAddFreeText,
   onUpdateQuantity,
@@ -297,9 +280,134 @@ export function ShoppingListView({
 }: ShoppingListViewProps) {
   const [freeTextLabel, setFreeTextLabel] = useState("");
   const [isSubmittingFreeText, setIsSubmittingFreeText] = useState(false);
+  const [viewMode, setViewMode] = useState<ShoppingListViewMode>(() =>
+    readPersistedViewMode(),
+  );
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
-  const uncheckedEntries = entries.filter((entry) => !entry.checked);
-  const checkedEntries = entries.filter((entry) => entry.checked);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showCopyFeedback = (message: string) => {
+    setCopyFeedback(message);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyFeedback(null);
+      copyTimerRef.current = null;
+    }, 2500);
+  };
+
+  const handleViewModeChange = (nextMode: ShoppingListViewMode) => {
+    setViewMode(nextMode);
+    writePersistedViewMode(nextMode);
+  };
+
+  const toggleGroupCollapsed = (groupKey: string) => {
+    setCollapsedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) {
+        next.delete(groupKey);
+      } else {
+        next.add(groupKey);
+      }
+      return next;
+    });
+  };
+
+  const uncheckedEntries = useMemo(
+    () => entries.filter((entry) => !entry.checked),
+    [entries],
+  );
+  const checkedEntries = useMemo(
+    () => entries.filter((entry) => entry.checked),
+    [entries],
+  );
+  const groupedUnchecked = useMemo(
+    () => groupShoppingListEntries(uncheckedEntries, chains),
+    [uncheckedEntries, chains],
+  );
+  const estimate = useMemo(
+    () => computeShoppingListEstimate(uncheckedEntries),
+    [uncheckedEntries],
+  );
+
+  const canExport = !isBusy && uncheckedEntries.length > 0;
+  const canShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  const handleCopyList = async () => {
+    const text = formatShoppingListAsText(uncheckedEntries, chains);
+    if (!text) {
+      return;
+    }
+    try {
+      if (!navigator.clipboard?.writeText) {
+        showCopyFeedback("Kunne ikke kopiere listen");
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      showCopyFeedback("Liste kopieret");
+    } catch {
+      showCopyFeedback("Kunne ikke kopiere listen");
+    }
+  };
+
+  const handleShareList = async () => {
+    if (!canShare) {
+      return;
+    }
+    const text = formatShoppingListAsText(uncheckedEntries, chains);
+    if (!text) {
+      return;
+    }
+    try {
+      await navigator.share({ title: "Indkøbsliste", text });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      showCopyFeedback("Kunne ikke dele listen");
+    }
+  };
+
+  const menuItems: OverflowMenuItem[] = [
+    {
+      label: "Kopiér liste",
+      disabled: !canExport,
+      onSelect: () => void handleCopyList(),
+    },
+    ...(canShare
+      ? [
+          {
+            label: "Del liste",
+            disabled: !canExport,
+            onSelect: () => void handleShareList(),
+          },
+        ]
+      : []),
+    {
+      label: "Ryd afkrydsede",
+      disabled: isBusy || summary.checkedEntries === 0,
+      onSelect: () => void onClearEntries("checked"),
+    },
+    {
+      label: "Ryd alle",
+      className: "shopping-list-overflow-danger",
+      disabled: isBusy || summary.totalEntries === 0,
+      onSelect: () => void onClearEntries("all"),
+    },
+  ];
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -344,21 +452,15 @@ export function ShoppingListView({
           buttonClassName="shopping-list-overflow-button"
           menuClassName="shopping-list-overflow-menu"
           disabled={isBusy}
-          items={[
-            {
-              label: "Ryd afkrydsede",
-              disabled: isBusy || summary.checkedEntries === 0,
-              onSelect: () => void onClearEntries("checked"),
-            },
-            {
-              label: "Ryd alle",
-              className: "shopping-list-overflow-danger",
-              disabled: isBusy || summary.totalEntries === 0,
-              onSelect: () => void onClearEntries("all"),
-            },
-          ]}
+          items={menuItems}
         />
       </div>
+
+      {copyFeedback ? (
+        <p role="status" aria-live="polite" className="shopping-list-copy-status">
+          {copyFeedback}
+        </p>
+      ) : null}
 
       <form
         className="shopping-list-add-form"
@@ -403,55 +505,208 @@ export function ShoppingListView({
           skriv en vare ovenfor.
         </div>
       ) : (
-        <div className="shopping-list-sections">
-          {uncheckedEntries.length > 0 ? (
-            <div className="shopping-list-group">
-              <h3 className="shopping-list-group-heading">
-                Skal købes{" "}
-                <span className="category-count">
-                  ({uncheckedEntries.length})
+        <>
+          <div className="shopping-list-toolbar">
+            {estimate.pricedCount > 0 ? (
+              <p className="shopping-list-estimate">
+                <span className="shopping-list-estimate-total">
+                  Est. total: {formatDanishPrice(estimate.total)}
                 </span>
-              </h3>
-              <ul className="shopping-list-items">
-                {uncheckedEntries.map((entry) => (
-                  <ShoppingListItemRow
-                    key={entry.id}
-                    entry={entry}
-                    isBusy={isBusy}
-                    onUpdateQuantity={onUpdateQuantity}
-                    onToggleChecked={onToggleChecked}
-                    onDeleteEntry={onDeleteEntry}
-                    onEditEntry={onEditEntry}
-                  />
-                ))}
-              </ul>
-            </div>
-          ) : null}
+                {estimate.omittedCount > 0 ? (
+                  <span className="shopping-list-estimate-note">
+                    {" "}
+                    (ekskl. {formatOmittedEntriesNote(estimate.omittedCount)})
+                  </span>
+                ) : null}
+              </p>
+            ) : estimate.omittedCount > 0 ? (
+              <p className="shopping-list-estimate">
+                <span className="shopping-list-estimate-note">
+                  Ingen estimeret pris ({formatOmittedEntriesNote(estimate.omittedCount)})
+                </span>
+              </p>
+            ) : null}
 
-          {checkedEntries.length > 0 ? (
-            <div className="shopping-list-group">
-              <h3 className="shopping-list-group-heading">
-                Afkrydsede{" "}
-                <span className="category-count">
-                  ({checkedEntries.length})
-                </span>
-              </h3>
-              <ul className="shopping-list-items">
-                {checkedEntries.map((entry) => (
-                  <ShoppingListItemRow
-                    key={entry.id}
-                    entry={entry}
-                    isBusy={isBusy}
-                    onUpdateQuantity={onUpdateQuantity}
-                    onToggleChecked={onToggleChecked}
-                    onDeleteEntry={onDeleteEntry}
-                    onEditEntry={onEditEntry}
-                  />
-                ))}
-              </ul>
+            <div
+              className="window-toggle shopping-list-view-toggle"
+              role="group"
+              aria-label="Visning"
+            >
+              <button
+                type="button"
+                className={`window-button shopping-list-view-button ${
+                  viewMode === "grouped" ? "is-active" : ""
+                }`}
+                aria-pressed={viewMode === "grouped"}
+                onClick={() => handleViewModeChange("grouped")}
+              >
+                Pr. kæde
+              </button>
+              <button
+                type="button"
+                className={`window-button shopping-list-view-button ${
+                  viewMode === "flat" ? "is-active" : ""
+                }`}
+                aria-pressed={viewMode === "flat"}
+                onClick={() => handleViewModeChange("flat")}
+              >
+                Flad
+              </button>
             </div>
-          ) : null}
-        </div>
+          </div>
+
+          <div className="shopping-list-sections">
+            {viewMode === "grouped" ? (
+              groupedUnchecked.map((group) => {
+                const isExpanded = !collapsedGroupKeys.has(group.key);
+                return (
+                  <div key={group.key} className="shopping-list-group">
+                    <h3 className="shopping-list-group-heading">
+                      <button
+                        type="button"
+                        className="shopping-list-group-toggle"
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleGroupCollapsed(group.key)}
+                      >
+                        <span className="shopping-list-group-label">
+                          {group.color ? (
+                            <span
+                              className="chain-dot"
+                              style={{ backgroundColor: group.color }}
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          <span>{group.name}</span>{" "}
+                          <span className="category-count">
+                            ({group.entries.length})
+                          </span>
+                        </span>
+                        <span className="shopping-list-group-meta">
+                          {group.pricedCount > 0 ? (
+                            <span className="shopping-list-group-subtotal">
+                              {formatDanishPrice(group.subtotal)}
+                            </span>
+                          ) : null}
+                          <span
+                            className="shopping-list-group-chevron"
+                            aria-hidden="true"
+                          >
+                            {isExpanded ? "▾" : "▸"}
+                          </span>
+                        </span>
+                      </button>
+                    </h3>
+                    {isExpanded ? (
+                      <ul className="shopping-list-items">
+                        {group.entries.map((entry) => (
+                          <ShoppingListItemRow
+                            key={entry.id}
+                            entry={entry}
+                            isBusy={isBusy}
+                            onUpdateQuantity={onUpdateQuantity}
+                            onToggleChecked={onToggleChecked}
+                            onDeleteEntry={onDeleteEntry}
+                            onEditEntry={onEditEntry}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : uncheckedEntries.length > 0 ? (
+              (() => {
+                const isExpanded = !collapsedGroupKeys.has("flat-unchecked");
+                return (
+                  <div className="shopping-list-group">
+                    <h3 className="shopping-list-group-heading">
+                      <button
+                        type="button"
+                        className="shopping-list-group-toggle"
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleGroupCollapsed("flat-unchecked")}
+                      >
+                        <span className="shopping-list-group-label">
+                          <span>Skal købes</span>{" "}
+                          <span className="category-count">
+                            ({uncheckedEntries.length})
+                          </span>
+                        </span>
+                        <span
+                          className="shopping-list-group-chevron"
+                          aria-hidden="true"
+                        >
+                          {isExpanded ? "▾" : "▸"}
+                        </span>
+                      </button>
+                    </h3>
+                    {isExpanded ? (
+                      <ul className="shopping-list-items">
+                        {uncheckedEntries.map((entry) => (
+                          <ShoppingListItemRow
+                            key={entry.id}
+                            entry={entry}
+                            isBusy={isBusy}
+                            onUpdateQuantity={onUpdateQuantity}
+                            onToggleChecked={onToggleChecked}
+                            onDeleteEntry={onDeleteEntry}
+                            onEditEntry={onEditEntry}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                );
+              })()
+            ) : null}
+
+            {checkedEntries.length > 0 ? (
+              (() => {
+                const isExpanded = !collapsedGroupKeys.has("checked");
+                return (
+                  <div className="shopping-list-group">
+                    <h3 className="shopping-list-group-heading">
+                      <button
+                        type="button"
+                        className="shopping-list-group-toggle"
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleGroupCollapsed("checked")}
+                      >
+                        <span className="shopping-list-group-label">
+                          <span>Afkrydsede</span>{" "}
+                          <span className="category-count">
+                            ({checkedEntries.length})
+                          </span>
+                        </span>
+                        <span
+                          className="shopping-list-group-chevron"
+                          aria-hidden="true"
+                        >
+                          {isExpanded ? "▾" : "▸"}
+                        </span>
+                      </button>
+                    </h3>
+                    {isExpanded ? (
+                      <ul className="shopping-list-items">
+                        {checkedEntries.map((entry) => (
+                          <ShoppingListItemRow
+                            key={entry.id}
+                            entry={entry}
+                            isBusy={isBusy}
+                            onUpdateQuantity={onUpdateQuantity}
+                            onToggleChecked={onToggleChecked}
+                            onDeleteEntry={onDeleteEntry}
+                            onEditEntry={onEditEntry}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                );
+              })()
+            ) : null}
+          </div>
+        </>
       )}
     </section>
   );
