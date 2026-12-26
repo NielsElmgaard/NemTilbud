@@ -18,6 +18,7 @@ import type {
   ItemTypeDto,
   OfferDto,
   ProductOfferGroupDto,
+  ShoppingListEntryDto,
   TripPlanPriorityMode,
   UpdateWatchRequest,
   WatchDto,
@@ -29,6 +30,7 @@ import {
   type OffersViewFilterState,
 } from "./components/OffersView.js";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal.js";
+import { ShoppingListEditSheet } from "./components/ShoppingListEditSheet.js";
 import { ShoppingListView } from "./components/ShoppingListView.js";
 import { TripPlanView } from "./components/TripPlanView.js";
 import {
@@ -166,6 +168,8 @@ function AppContent({
     useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("defaults");
+  const [editingShoppingListEntry, setEditingShoppingListEntry] =
+    useState<ShoppingListEntryDto | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasInitializedSettingsRef = useRef(false);
@@ -560,6 +564,33 @@ function AppContent({
       }, "Kunne ikke opdatere indkøbsliste.");
     },
     [runUpdateShoppingList, runWithErrorBanner],
+  );
+
+  const handleSaveShoppingListLabel = useCallback(
+    async (id: number, label: string) => {
+      await runUpdateShoppingList({
+        id,
+        patch: { label },
+      });
+    },
+    [runUpdateShoppingList],
+  );
+
+  const handleSelectShoppingListOffer = useCallback(
+    async (
+      id: number,
+      selectedOfferId: string,
+      productId?: string | null,
+    ) => {
+      await runUpdateShoppingList({
+        id,
+        patch: {
+          selectedOfferId,
+          ...(productId !== undefined ? { productId } : {}),
+        },
+      });
+    },
+    [runUpdateShoppingList],
   );
 
   const handleDeleteShoppingListEntry = useCallback(
@@ -1186,16 +1217,32 @@ function AppContent({
             )}
           </div>
         ) : activeTab === "shopping-list" ? (
-          <ShoppingListView
-            entries={shoppingList.entries}
-            summary={shoppingList.summary}
-            isBusy={isUpdatingShoppingList}
-            onAddFreeText={handleAddFreeTextEntry}
-            onUpdateQuantity={handleUpdateShoppingListQuantity}
-            onToggleChecked={handleToggleShoppingListChecked}
-            onDeleteEntry={handleDeleteShoppingListEntry}
-            onClearEntries={handleClearShoppingList}
-          />
+          <>
+            <ShoppingListView
+              entries={shoppingList.entries}
+              summary={shoppingList.summary}
+              isBusy={isUpdatingShoppingList}
+              onAddFreeText={handleAddFreeTextEntry}
+              onUpdateQuantity={handleUpdateShoppingListQuantity}
+              onToggleChecked={handleToggleShoppingListChecked}
+              onDeleteEntry={handleDeleteShoppingListEntry}
+              onClearEntries={handleClearShoppingList}
+              onEditEntry={setEditingShoppingListEntry}
+            />
+            {editingShoppingListEntry ? (
+              <ShoppingListEditSheet
+                key={editingShoppingListEntry.id}
+                entry={editingShoppingListEntry}
+                fetcher={fetcher}
+                activeChainIds={activeChainIds}
+                includeNonFood={includeNonFood}
+                isBusy={isUpdatingShoppingList}
+                onSaveLabel={handleSaveShoppingListLabel}
+                onSelectOffer={handleSelectShoppingListOffer}
+                onClose={() => setEditingShoppingListEntry(null)}
+              />
+            ) : null}
+          </>
         ) : activeTab === "trip-plan" ? (
           <TripPlanView
             chains={chains}
