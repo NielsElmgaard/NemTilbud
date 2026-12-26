@@ -2563,13 +2563,115 @@ main {
   gap: 20px;
 }
 
+.shopping-list-copy-status {
+  margin: -6px 0 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.shopping-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.shopping-list-estimate {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.shopping-list-estimate-total {
+  font-weight: 700;
+}
+
+.shopping-list-estimate-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.shopping-list-view-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.shopping-list-view-button {
+  min-height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .shopping-list-group-heading {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-size: 0.96rem;
   font-weight: 700;
   color: var(--text);
   border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
+}
+
+.shopping-list-group-toggle {
+  appearance: none;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shopping-list-group-toggle:hover {
+  color: var(--primary);
+}
+
+.shopping-list-group-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.shopping-list-group-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.shopping-list-group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.shopping-list-group-subtotal {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.shopping-list-group-chevron {
+  font-size: 0.85rem;
+  color: var(--text-muted);
 }
 
 .shopping-list-items {
@@ -2642,6 +2744,15 @@ main {
 .expired-badge {
   background: #fee2e2;
   color: var(--danger-text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.upcoming-badge {
+  background: #e0f2fe;
+  color: #075985;
   font-size: 0.72rem;
   font-weight: 700;
   padding: 2px 8px;
@@ -2802,6 +2913,15 @@ main {
 
   .shopping-list-view {
     padding: 14px;
+  }
+
+  .shopping-list-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .shopping-list-view-toggle {
+    margin-left: 0;
   }
 
   .shopping-list-controls {
