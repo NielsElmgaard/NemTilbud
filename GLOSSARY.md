@@ -84,11 +84,11 @@ An in-app notification record created when a newly ingested **Offer** satisfies 
 _Avoid_: Notification, hit, alert
 
 **Shopping List**:
-The user's unified purchase-planning list containing both free-text entries and offer-backed entries that display the chosen **Offer** (with **Chain**, price, and quantity) while retaining their link to the underlying **Product** or **Category** for cross-chain **Trip Plan** optimization.
+The user's unified purchase-planning list containing both free-text entries (which can later be linked to an **Offer**) and offer-backed entries that display the chosen **Offer** (with **Chain**, price, and quantity) while retaining their link to the underlying **Product** or **Category** for cross-chain **Trip Plan** optimization.
 _Avoid_: Cart, basket, checklist
 
 **Trip Plan**:
-An optimized assignment of **Shopping List** entries across at most a user-chosen number of **Chains** (selected from the active **Chains**), ranked by a configurable priority (e.g. maximum item coverage first vs. lowest checkout total), surfacing any uncovered items and top alternative combinations.
+An optimized assignment of **Shopping List** entries across at most a user-chosen number of **Chains** (selected from the active **Chains**), ranked by a configurable priority (e.g. maximum item coverage first vs. lowest checkout total), surfacing any uncovered items and top alternative combinations; applying a **Trip Plan** updates the chosen **Offer** on covered **Shopping List** entries while leaving uncovered entries untouched.
 _Avoid_: Route, store split, shopping optimization
 
 **Alias Rule**:
