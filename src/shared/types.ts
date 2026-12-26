@@ -499,6 +499,8 @@ export interface UpdateShoppingListEntryRequest {
   quantity?: number;
   checked?: boolean;
   label?: string;
+  selectedOfferId?: string;
+  productId?: string | null;
 }
 
 export interface ClearShoppingListResponse {

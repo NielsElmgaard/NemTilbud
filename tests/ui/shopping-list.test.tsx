@@ -3,6 +3,11 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App.js";
+import {
+  createAppQueryClient,
+  shoppingListQueryPrefix,
+  tripPlanQueryPrefix,
+} from "../../src/client/query-client.js";
 import type {
   AppSettingsDto,
   CategoryDto,
@@ -798,6 +803,475 @@ describe("NemTilbud Ticket #7 Unified Shopping List UI", () => {
       within(row).queryByText("Smør & blandingsprodukter"),
     ).not.toBeInTheDocument();
   });
+
+  it("opens a SheetModal from the row text area to edit free-text label, reuse Offers cache, link to current or next-week Offer, and invalidate Shopping List + Trip Plan", async () => {
+    const user = userEvent.setup();
+    const queryClient = createAppQueryClient();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const upcomingLurpak = makeOffer({
+      id: "lidl:w50:lurpak",
+      chainId: "lidl",
+      chainName: "Lidl",
+      chainColor: "#0347A1",
+      title: "Lurpak Smørbar",
+      totalPrice: 11,
+      isUpcoming: true,
+      validFrom: "2026-12-05T23:00:00.000Z",
+      validTo: "2026-12-12T22:59:59.000Z",
+      products: [{ id: "prod:lurpak-smoer", name: "Lurpak Smør", brand: "Lurpak" }],
+      brand: "Lurpak",
+      categoryId: "smoer-og-blandingsprodukter",
+      categoryName: "Smør & blandingsprodukter",
+      unitPriceMin: 44,
+      unitPriceMax: 44,
+      standardUnit: "kg",
+      packSizeDisplay: "250 g",
+    });
+
+    let currentOffersFetchCount = 0;
+    const upcomingOffersUrls: string[] = [];
+    const patchPayloads: Array<{ id: number; body: UpdateShoppingListEntryRequest }> = [];
+
+    let entries: ShoppingListEntryDto[] = [
+      {
+        id: 10,
+        kind: "free_text",
+        label: "lurpk",
+        quantity: 2,
+        checked: false,
+        selectedOfferId: null,
+        productId: null,
+        productName: null,
+        brand: null,
+        categoryId: null,
+        categoryName: null,
+        selectedOffer: null,
+        nextWeekWarning: null,
+        createdAt: "2026-11-30T10:00:00.000Z",
+        updatedAt: "2026-11-30T10:00:00.000Z",
+      },
+    ];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === "string" ? input : input.toString(),
+        "http://localhost",
+      );
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/chains") {
+        return jsonResponse({ chains: chainsFixture });
+      }
+      if (url.pathname === "/api/categories") {
+        return jsonResponse({ categories: categoriesFixture });
+      }
+      if (url.pathname === "/api/settings") {
+        return jsonResponse(settingsFixture);
+      }
+      if (url.pathname === "/api/sync/status") {
+        return jsonResponse(syncStatusFixture);
+      }
+      if (url.pathname === "/api/offers") {
+        const win = url.searchParams.get("window") ?? "current";
+        if (win === "upcoming") {
+          upcomingOffersUrls.push(`${url.pathname}${url.search}`);
+          return jsonResponse({
+            groups: [
+              {
+                productId: "prod:lurpak-smoer",
+                productName: "Lurpak Smør",
+                brand: "Lurpak",
+                categoryId: "smoer-og-blandingsprodukter",
+                categoryName: "Smør & blandingsprodukter",
+                categorySortOrder: 7,
+                bestOffer: upcomingLurpak,
+                alternativeOffers: [],
+                offerCount: 1,
+                chainCount: 1,
+                nextWeekWarning: null,
+              },
+            ],
+            meta: {
+              window: "upcoming",
+              sort: "category",
+              totalGroups: 1,
+              totalOffers: 1,
+            },
+          } satisfies OffersResponse);
+        }
+        currentOffersFetchCount += 1;
+        return jsonResponse({
+          groups: groupsFixture,
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: groupsFixture.length,
+            totalOffers: allOffersFixture.length,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "GET") {
+        return jsonResponse({
+          entries,
+          summary: {
+            totalEntries: entries.length,
+            uncheckedEntries: entries.filter((e) => !e.checked).length,
+            checkedEntries: entries.filter((e) => e.checked).length,
+            offerEntries: entries.filter((e) => e.kind === "offer").length,
+            freeTextEntries: entries.filter((e) => e.kind === "free_text").length,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      const itemMatch = /^\/api\/shopping-list\/(\d+)$/.exec(url.pathname);
+      if (itemMatch && method === "PATCH") {
+        const id = Number(itemMatch[1]);
+        const body = JSON.parse(String(init?.body ?? "{}")) as UpdateShoppingListEntryRequest;
+        patchPayloads.push({ id, body });
+        const current = entries.find((e) => e.id === id)!;
+        if (body.selectedOfferId === upcomingLurpak.id) {
+          const updated: ShoppingListEntryDto = {
+            ...current,
+            kind: "offer",
+            label: upcomingLurpak.title,
+            selectedOfferId: upcomingLurpak.id,
+            productId: upcomingLurpak.products[0]!.id,
+            productName: upcomingLurpak.products[0]!.name,
+            brand: upcomingLurpak.brand,
+            categoryId: upcomingLurpak.categoryId,
+            categoryName: upcomingLurpak.categoryName,
+            selectedOffer: {
+              id: upcomingLurpak.id,
+              chainId: upcomingLurpak.chainId,
+              chainName: upcomingLurpak.chainName,
+              chainColor: upcomingLurpak.chainColor,
+              title: upcomingLurpak.title,
+              description: null,
+              totalPrice: upcomingLurpak.totalPrice,
+              currency: "DKK",
+              validFrom: upcomingLurpak.validFrom,
+              validTo: upcomingLurpak.validTo,
+              isNonFood: false,
+              isUpcoming: true,
+              isExpired: false,
+              unitPriceMin: 44,
+              unitPriceMax: 44,
+              standardUnit: "kg",
+              minBuyQuantity: 1,
+              packSizeDisplay: "250 g",
+              nonMemberPrice: null,
+              memberRequirement: null,
+            },
+          };
+          entries = entries.map((e) => (e.id === id ? updated : e));
+          return jsonResponse(updated);
+        }
+        const updated: ShoppingListEntryDto = {
+          ...current,
+          label: body.label?.trim() ?? current.label,
+        };
+        entries = entries.map((e) => (e.id === id ? updated : e));
+        return jsonResponse(updated);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    }) as unknown as typeof fetch;
+
+    render(<App fetchImpl={fetchImpl} queryClient={queryClient} />);
+
+    // Wait for Offers tab to warm the current Offers cache (ADR-0005)
+    await screen.findByText("Lurpak Smør");
+    expect(currentOffersFetchCount).toBe(1);
+
+    await user.click(await screen.findByRole("tab", { name: /indkøbsliste/i }));
+    const row = (await screen.findByText("lurpk")).closest("li")!;
+
+    // No extra icon buttons in row controls (only minus, plus, delete)
+    const controls = row.querySelector(".shopping-list-controls")!;
+    expect(controls.querySelectorAll("button")).toHaveLength(3);
+
+    // Tap row text area to open edit SheetModal
+    await user.click(within(row).getByText("lurpk"));
+    const dialog = await screen.findByRole("dialog");
+
+    // Current Offers cache was reused without another network fetch
+    expect(currentOffersFetchCount).toBe(1);
+
+    // Search input is prefilled with the entry's free-text label
+    const searchInput = within(dialog).getByRole("searchbox");
+    expect(searchInput).toHaveValue("lurpk");
+
+    // Edit label and save
+    const labelInput = within(dialog).getByLabelText(/varenavn/i);
+    await user.clear(labelInput);
+    await user.type(labelInput, "Lurpak");
+    await user.click(within(dialog).getByRole("button", { name: /gem navn/i }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toContainEqual({ id: 10, body: { label: "Lurpak" } });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: shoppingListQueryPrefix(),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: tripPlanQueryPrefix(),
+    });
+
+    // Dialog closed; reopen on renamed row and link to a next-week Offer
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    const renamedRow = (await screen.findByText("Lurpak")).closest("li")!;
+    await user.click(within(renamedRow).getByText("Lurpak"));
+    const linkDialog = await screen.findByRole("dialog");
+
+    expect(within(linkDialog).getByRole("searchbox")).toHaveValue("Lurpak");
+    // Current offers match Lurpak from cache
+    expect(within(linkDialog).getByText(/netto/i)).toBeInTheDocument();
+    expect(currentOffersFetchCount).toBe(1);
+
+    // Switch to Næste uge
+    await user.click(within(linkDialog).getByRole("button", { name: /næste uge/i }));
+    await waitFor(() => {
+      expect(within(linkDialog).getByText("Lurpak Smørbar")).toBeInTheDocument();
+    });
+    expect(upcomingOffersUrls[0]).toContain("window=upcoming");
+    expect(upcomingOffersUrls[0]).toContain("includeNonFood=false");
+    expect(upcomingOffersUrls[0]).toContain("chainIds=rema-1000%2Cnetto%2Clidl");
+
+    invalidateSpy.mockClear();
+    await user.click(within(linkDialog).getByRole("button", { name: /lurpak smørbar/i }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toContainEqual({
+        id: 10,
+        body: { selectedOfferId: upcomingLurpak.id, productId: "prod:lurpak-smoer" },
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: shoppingListQueryPrefix(),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: tripPlanQueryPrefix(),
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText("Lurpak Smørbar")).toBeInTheDocument();
+  });
+
+  it("switches an expired offer entry to a specific Product card on an Alternative Offer and surfaces PATCH errors", async () => {
+    const user = userEvent.setup();
+    const queryClient = createAppQueryClient();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const altSodaOffer = makeOffer({
+      id: "rema:w49:soda-alt",
+      chainId: "rema-1000",
+      chainName: "REMA 1000",
+      chainColor: "#014693",
+      title: "Coca-Cola eller Fanta",
+      totalPrice: 12,
+      products: [
+        { id: "prod:coca-cola", name: "Coca-Cola", brand: "Coca-Cola" },
+        { id: "prod:fanta", name: "Fanta", brand: "Fanta" },
+      ],
+      brand: null,
+      categoryId: "sodavand",
+      categoryName: "Sodavand",
+      unitPriceMin: 8,
+      unitPriceMax: 8,
+      standardUnit: "l",
+      packSizeDisplay: "1,5 l",
+    });
+
+    const patchPayloads: Array<{ id: number; body: UpdateShoppingListEntryRequest }> = [];
+    let shouldFailNextPatch = true;
+
+    let entries: ShoppingListEntryDto[] = [
+      {
+        id: 20,
+        kind: "offer",
+        label: "Coca-Cola (udløbet)",
+        quantity: 2,
+        checked: false,
+        selectedOfferId: "netto:w48:old-cola",
+        productId: "prod:coca-cola",
+        productName: "Coca-Cola",
+        brand: "Coca-Cola",
+        categoryId: "sodavand",
+        categoryName: "Sodavand",
+        selectedOffer: {
+          id: "netto:w48:old-cola",
+          chainId: "netto",
+          chainName: "Netto",
+          chainColor: "#E5B800",
+          title: "Coca-Cola (udløbet)",
+          description: null,
+          totalPrice: 15,
+          currency: "DKK",
+          validFrom: "2026-11-21T23:00:00.000Z",
+          validTo: "2026-11-28T22:59:59.000Z",
+          isNonFood: false,
+          isUpcoming: false,
+          isExpired: true,
+          unitPriceMin: 10,
+          unitPriceMax: 10,
+          standardUnit: "l",
+          minBuyQuantity: 1,
+          packSizeDisplay: "1,5 l",
+          nonMemberPrice: null,
+          memberRequirement: null,
+        },
+        nextWeekWarning: null,
+        createdAt: "2026-11-30T10:00:00.000Z",
+        updatedAt: "2026-11-30T10:00:00.000Z",
+      },
+    ];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === "string" ? input : input.toString(),
+        "http://localhost",
+      );
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.pathname === "/api/chains") {
+        return jsonResponse({ chains: chainsFixture });
+      }
+      if (url.pathname === "/api/categories") {
+        return jsonResponse({ categories: categoriesFixture });
+      }
+      if (url.pathname === "/api/settings") {
+        return jsonResponse(settingsFixture);
+      }
+      if (url.pathname === "/api/sync/status") {
+        return jsonResponse(syncStatusFixture);
+      }
+      if (url.pathname === "/api/offers") {
+        return jsonResponse({
+          groups: [
+            {
+              productId: "products:prod:coca-cola+prod:fanta",
+              productName: "Coca-Cola / Fanta",
+              brand: null,
+              categoryId: "sodavand",
+              categoryName: "Sodavand",
+              categorySortOrder: 15,
+              bestOffer: altSodaOffer,
+              alternativeOffers: [],
+              offerCount: 1,
+              chainCount: 1,
+              nextWeekWarning: null,
+            },
+          ],
+          meta: {
+            window: "current",
+            sort: "category",
+            totalGroups: 1,
+            totalOffers: 1,
+          },
+        } satisfies OffersResponse);
+      }
+      if (url.pathname === "/api/shopping-list" && method === "GET") {
+        return jsonResponse({
+          entries,
+          summary: {
+            totalEntries: 1,
+            uncheckedEntries: 1,
+            checkedEntries: 0,
+            offerEntries: 1,
+            freeTextEntries: 0,
+            warningCount: 0,
+          },
+        } satisfies ShoppingListResponse);
+      }
+      const itemMatch = /^\/api\/shopping-list\/(\d+)$/.exec(url.pathname);
+      if (itemMatch && method === "PATCH") {
+        const id = Number(itemMatch[1]);
+        const body = JSON.parse(String(init?.body ?? "{}")) as UpdateShoppingListEntryRequest;
+        patchPayloads.push({ id, body });
+        if (shouldFailNextPatch) {
+          shouldFailNextPatch = false;
+          return jsonResponse({ error: "Tilbuddet kunne ikke opdateres" }, 400);
+        }
+        const updated: ShoppingListEntryDto = {
+          ...entries[0]!,
+          label: altSodaOffer.title,
+          selectedOfferId: altSodaOffer.id,
+          productId: body.productId ?? null,
+          productName: "Fanta",
+          selectedOffer: {
+            id: altSodaOffer.id,
+            chainId: altSodaOffer.chainId,
+            chainName: altSodaOffer.chainName,
+            chainColor: altSodaOffer.chainColor,
+            title: altSodaOffer.title,
+            description: null,
+            totalPrice: altSodaOffer.totalPrice,
+            currency: "DKK",
+            validFrom: altSodaOffer.validFrom,
+            validTo: altSodaOffer.validTo,
+            isNonFood: false,
+            isUpcoming: false,
+            isExpired: false,
+            unitPriceMin: 8,
+            unitPriceMax: 8,
+            standardUnit: "l",
+            minBuyQuantity: 1,
+            packSizeDisplay: "1,5 l",
+            nonMemberPrice: null,
+            memberRequirement: null,
+          },
+        };
+        entries = [updated];
+        return jsonResponse(updated);
+      }
+      return jsonResponse({ error: "Not found" }, 404);
+    }) as unknown as typeof fetch;
+
+    render(<App fetchImpl={fetchImpl} queryClient={queryClient} />);
+    await user.click(await screen.findByRole("tab", { name: /indkøbsliste/i }));
+
+    const row = (await screen.findByText("Coca-Cola (udløbet)")).closest("li")!;
+    await user.click(within(row).getByText("Coca-Cola (udløbet)"));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("searchbox")).toHaveValue("Coca-Cola");
+
+    // Both alternative Products appear as selectable cards
+    expect(
+      await within(dialog).findByRole("button", { name: /^coca-cola\b/i }),
+    ).toBeInTheDocument();
+    const fantaCard = within(dialog).getByRole("button", { name: /^fanta\b/i });
+
+    // First attempt fails -> error alert shown and dialog stays open
+    await user.click(fantaCard);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /tilbuddet kunne ikke opdateres/i,
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    // Retry succeeds -> sends concrete productId for Fanta and invalidates caches
+    invalidateSpy.mockClear();
+    await user.click(within(dialog).getByRole("button", { name: /^fanta\b/i }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(2);
+      expect(patchPayloads[1]).toEqual({
+        id: 20,
+        body: { selectedOfferId: altSodaOffer.id, productId: "prod:fanta" },
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: shoppingListQueryPrefix(),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: tripPlanQueryPrefix(),
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText("Coca-Cola eller Fanta")).toBeInTheDocument();
+  });
 });
 
 function makeShoppingListEntry(
@@ -1137,9 +1611,15 @@ describe("NemTilbud Ticket #191 Store-ready Shopping List UI", () => {
     );
     await screen.findByText("REMA Smør");
 
-    const remaToggle = screen.getByRole("button", { name: /rema 1000/i });
-    const noChainToggle = screen.getByRole("button", { name: /uden kæde/i });
-    const checkedToggle = screen.getByRole("button", { name: /afkrydsede/i });
+    const remaToggle = within(
+      screen.getByRole("heading", { name: /rema 1000/i }),
+    ).getByRole("button");
+    const noChainToggle = within(
+      screen.getByRole("heading", { name: /uden kæde/i }),
+    ).getByRole("button");
+    const checkedToggle = within(
+      screen.getByRole("heading", { name: /afkrydsede/i }),
+    ).getByRole("button");
 
     expect(remaToggle).toHaveAttribute("aria-expanded", "true");
     expect(noChainToggle).toHaveAttribute("aria-expanded", "true");
