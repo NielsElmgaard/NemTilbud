@@ -803,6 +803,17 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
     });
     expect(blankOfferRes.status).toBe(400);
 
+    // Reject productId without selectedOfferId
+    const productWithoutOfferRes = await app.request(
+      `/api/shopping-list/${freeTextEntry.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ productId: milkGroup.productId }),
+      },
+    );
+    expect(productWithoutOfferRes.status).toBe(400);
+
     // 2. Link free-text entry to the Offer in-place
     const linkedRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
       method: "PATCH",

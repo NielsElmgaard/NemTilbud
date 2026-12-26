@@ -57,8 +57,8 @@ export function computeShoppingListEstimate(
 
 export function formatOmittedEntriesNote(omittedCount: number): string {
   return omittedCount === 1
-    ? "1 post uden gyldig pris"
-    : `${omittedCount} poster uden gyldig pris`;
+    ? "1 vare uden gyldig pris"
+    : `${omittedCount} varer uden gyldig pris`;
 }
 
 /**

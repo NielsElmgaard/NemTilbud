@@ -372,7 +372,10 @@ export class TripPlanService {
 
   /**
    * The entries that fall back to their Category: those with no Product, a
-   * Category, and a selected Offer that links to several Products.
+   * Category, and a selected Offer that links to at least one Product (an
+   * Alternative Offer, or a single-Product Offer that kept productId = null
+   * when applyTripPlan switched from an Alternative Offer). Unmatched Offers
+   * with 0 linked Products stay excluded.
    */
   private async findCategoryFallbackEntryIds(
     entries: readonly ShoppingListEntryDto[],
@@ -399,7 +402,7 @@ export class TripPlanService {
     return new Set(
       candidates
         .filter(
-          (entry) => (linkCountByOfferId.get(entry.selectedOfferId!) ?? 0) > 1,
+          (entry) => (linkCountByOfferId.get(entry.selectedOfferId!) ?? 0) > 0,
         )
         .map((entry) => entry.id),
     );

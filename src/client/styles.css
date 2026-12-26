@@ -2836,6 +2836,10 @@ main {
   gap: 8px;
 }
 
+.edit-sheet-picker-header .window-button {
+  min-height: 44px;
+}
+
 .edit-sheet-section-heading {
   margin: 0;
   font-size: 0.96rem;
@@ -2953,8 +2957,8 @@ main {
 }
 
 .upcoming-badge {
-  background: #e0f2fe;
-  color: #075985;
+  background: var(--info-bg);
+  color: var(--info-text);
   font-size: 0.72rem;
   font-weight: 700;
   padding: 2px 8px;
@@ -4247,7 +4251,7 @@ main {
   cursor: not-allowed;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 600px) {
   .trip-plan-apply-button {
     width: auto;
     min-width: 200px;

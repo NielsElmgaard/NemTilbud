@@ -1748,7 +1748,7 @@ describe("NemTilbud Ticket #191 Store-ready Shopping List UI", () => {
     // Grand total: 12.50 + ceil(4/3)*20 (=40) + 29.95 = 82,45 kr. (excludes expired, checked, free text)
     expect(screen.getByText(/82,45 kr\./)).toBeInTheDocument();
     expect(
-      screen.getByText(/2 poster uden gyldig pris/i),
+      screen.getByText(/2 varer uden gyldig pris/i),
     ).toBeInTheDocument();
 
     // Chain subtotals in headers
@@ -1797,7 +1797,7 @@ describe("NemTilbud Ticket #191 Store-ready Shopping List UI", () => {
     expect(screen.queryByText(/\b0(?:,00)? kr\./)).not.toBeInTheDocument();
     expect(screen.queryByText(/est\.\s*total/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/2 poster uden gyldig pris/i),
+      screen.getByText(/2 varer uden gyldig pris/i),
     ).toBeInTheDocument();
 
     const lidlHeading = screen.getByRole("heading", { name: /lidl/i });
@@ -1925,7 +1925,7 @@ describe("NemTilbud Ticket #191 Store-ready Shopping List UI", () => {
         "Uden kæde",
         "- 2x Bagepapir",
         "",
-        "Estimeret total: 65 kr. (ekskl. 2 poster uden gyldig pris)",
+        "Estimeret total: 65 kr. (ekskl. 2 varer uden gyldig pris)",
       ].join("\n");
 
       expect(writeText).toHaveBeenCalledTimes(1);

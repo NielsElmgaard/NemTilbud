@@ -136,20 +136,37 @@ function parseLabel(raw: unknown): string {
   return trimmed;
 }
 
+function snapshotToRowValues(snap: ShoppingListEntrySnapshot) {
+  return {
+    kind: snap.kind,
+    label: snap.label,
+    quantity: snap.quantity,
+    checked: snap.checked,
+    selectedOfferId: snap.selectedOfferId,
+    productId: snap.productId,
+    categoryId: snap.categoryId,
+    createdAt: snap.createdAt,
+    updatedAt: snap.updatedAt,
+  };
+}
+
 function toEntrySnapshot(
   row: typeof shoppingListEntries.$inferSelect,
 ): ShoppingListEntrySnapshot {
   return {
     id: row.id,
-    kind: row.kind as ShoppingListEntryKind,
-    label: row.label,
-    quantity: row.quantity,
-    checked: row.checked,
-    selectedOfferId: row.selectedOfferId,
-    productId: row.productId,
-    categoryId: row.categoryId,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
+    ...snapshotToRowValues({
+      id: row.id,
+      kind: row.kind as ShoppingListEntryKind,
+      label: row.label,
+      quantity: row.quantity,
+      checked: row.checked,
+      selectedOfferId: row.selectedOfferId,
+      productId: row.productId,
+      categoryId: row.categoryId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    }),
   };
 }
 
@@ -461,9 +478,6 @@ export class ShoppingListService {
       nextChecked = patch.checked;
     }
 
-    const nextLabel =
-      patch.label !== undefined ? parseLabel(patch.label) : existing.label;
-
     const nowIso = this.clock().toISOString();
 
     if (patch.selectedOfferId !== undefined) {
@@ -556,6 +570,15 @@ export class ShoppingListService {
 
       return this.hydrateSingleEntry(id, context);
     }
+
+    if (patch.productId !== undefined) {
+      throw new ShoppingListValidationError(
+        "selectedOfferId skal være angivet når productId opdateres",
+      );
+    }
+
+    const nextLabel =
+      patch.label !== undefined ? parseLabel(patch.label) : existing.label;
 
     await this.db.db
       .update(shoppingListEntries)
@@ -654,6 +677,18 @@ export class ShoppingListService {
       });
     }
 
+    // Deduplicate assignments by shoppingListEntryId (last entry wins).
+    const deduplicatedByEntryId = new Map<number, string>();
+    for (const assignment of parsedAssignments) {
+      deduplicatedByEntryId.set(
+        assignment.shoppingListEntryId,
+        assignment.offerId,
+      );
+    }
+    const effectiveAssignments = [...deduplicatedByEntryId.entries()].map(
+      ([shoppingListEntryId, offerId]) => ({ shoppingListEntryId, offerId }),
+    );
+
     const nowIso = this.clock().toISOString();
     const allRows = await this.db.db
       .select()
@@ -662,7 +697,7 @@ export class ShoppingListService {
       .all();
 
     const uniqueOfferIds = [
-      ...new Set(parsedAssignments.map((a) => a.offerId)),
+      ...new Set(effectiveAssignments.map((a) => a.offerId)),
     ];
     const offerRows = await queryInChunks(uniqueOfferIds, (chunk) =>
       this.db.db
@@ -684,7 +719,7 @@ export class ShoppingListService {
     let updatedCount = 0;
     let skippedCount = 0;
 
-    for (const assignment of parsedAssignments) {
+    for (const assignment of effectiveAssignments) {
       const entry = stateById.get(assignment.shoppingListEntryId);
       if (!entry || entry.checked || entry.kind !== "offer") {
         skippedCount += 1;
@@ -725,7 +760,7 @@ export class ShoppingListService {
       ) {
         continue;
       }
-      const key = `${current.selectedOfferId}\0${current.productId ?? "__null__"}`;
+      const key = JSON.stringify([current.selectedOfferId, current.productId]);
       const group = groupsByKey.get(key);
       if (group) {
         group.push(current);
@@ -831,52 +866,23 @@ export class ShoppingListService {
 
     const statements: BatchItem<"sqlite">[] = [];
     for (const snap of updatedEntries) {
+      const values = snapshotToRowValues(snap);
       statements.push(
         this.db.db
           .update(shoppingListEntries)
-          .set({
-            kind: snap.kind,
-            label: snap.label,
-            quantity: snap.quantity,
-            checked: snap.checked,
-            selectedOfferId: snap.selectedOfferId,
-            productId: snap.productId,
-            categoryId: snap.categoryId,
-            createdAt: snap.createdAt,
-            updatedAt: snap.updatedAt,
-          })
+          .set(values)
           .where(eq(shoppingListEntries.id, snap.id)),
       );
     }
     for (const snap of deletedEntries) {
+      const values = snapshotToRowValues(snap);
       statements.push(
         this.db.db
           .insert(shoppingListEntries)
-          .values({
-            id: snap.id,
-            kind: snap.kind,
-            label: snap.label,
-            quantity: snap.quantity,
-            checked: snap.checked,
-            selectedOfferId: snap.selectedOfferId,
-            productId: snap.productId,
-            categoryId: snap.categoryId,
-            createdAt: snap.createdAt,
-            updatedAt: snap.updatedAt,
-          })
+          .values({ id: snap.id, ...values })
           .onConflictDoUpdate({
             target: shoppingListEntries.id,
-            set: {
-              kind: snap.kind,
-              label: snap.label,
-              quantity: snap.quantity,
-              checked: snap.checked,
-              selectedOfferId: snap.selectedOfferId,
-              productId: snap.productId,
-              categoryId: snap.categoryId,
-              createdAt: snap.createdAt,
-              updatedAt: snap.updatedAt,
-            },
+            set: values,
           }),
       );
     }
@@ -989,7 +995,10 @@ export class ShoppingListService {
       if (resolvedProductId) {
         productIds.add(resolvedProductId);
       }
-      const rawCategoryId = row.entry.categoryId ?? row.offer?.categoryId;
+      const rawCategoryId =
+        resolvedProductId === null
+          ? (row.entry.categoryId ?? row.offer?.categoryId)
+          : (row.offer?.categoryId ?? row.entry.categoryId);
       if (rawCategoryId) {
         rawCategoryIds.add(rawCategoryId);
       }
@@ -1014,7 +1023,9 @@ export class ShoppingListService {
           ? productsById.get(resolvedProductId)
           : undefined;
         const resolvedCategoryId =
-          row.entry.categoryId ?? offer.categoryId ?? product?.categoryId ?? null;
+          resolvedProductId === null
+            ? (row.entry.categoryId ?? offer.categoryId ?? product?.categoryId ?? null)
+            : (offer.categoryId ?? product?.categoryId ?? row.entry.categoryId ?? null);
 
         warningTargetsByOfferId.set(offer.id, {
           id: offer.id,
@@ -1084,7 +1095,9 @@ export class ShoppingListService {
         ? productsById.get(resolvedProductId)
         : undefined;
       const resolvedCategoryId =
-        entry.categoryId ?? offer?.categoryId ?? product?.categoryId ?? null;
+        resolvedProductId === null
+          ? (entry.categoryId ?? offer?.categoryId ?? product?.categoryId ?? null)
+          : (offer?.categoryId ?? product?.categoryId ?? entry.categoryId ?? null);
       const category = resolvedCategoryId
         ? categoriesById.get(resolvedCategoryId)
         : undefined;

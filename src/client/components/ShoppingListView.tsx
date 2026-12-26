@@ -30,6 +30,84 @@ export interface ShoppingListViewProps {
   onEditEntry?: (entry: ShoppingListEntryDto) => void;
 }
 
+interface ShoppingListGroupSectionProps {
+  title: string;
+  entries: ShoppingListEntryDto[];
+  isExpanded: boolean;
+  onToggleExpanded: () => void;
+  color?: string | null;
+  subtotal?: number | null;
+  isBusy: boolean;
+  onUpdateQuantity: (id: number, quantity: number) => Promise<void>;
+  onToggleChecked: (id: number, checked: boolean) => Promise<void>;
+  onDeleteEntry: (id: number) => Promise<void>;
+  onEditEntry?: (entry: ShoppingListEntryDto) => void;
+}
+
+function ShoppingListGroupSection({
+  title,
+  entries,
+  isExpanded,
+  onToggleExpanded,
+  color = null,
+  subtotal = null,
+  isBusy,
+  onUpdateQuantity,
+  onToggleChecked,
+  onDeleteEntry,
+  onEditEntry,
+}: ShoppingListGroupSectionProps) {
+  return (
+    <div className="shopping-list-group">
+      <h3 className="shopping-list-group-heading">
+        <button
+          type="button"
+          className="shopping-list-group-toggle"
+          aria-expanded={isExpanded}
+          onClick={onToggleExpanded}
+        >
+          <span className="shopping-list-group-label">
+            {color ? (
+              <span
+                className="chain-dot"
+                style={{ backgroundColor: color }}
+                aria-hidden="true"
+              />
+            ) : null}
+            <span>{title}</span>{" "}
+            <span className="category-count">({entries.length})</span>
+          </span>
+          <span className="shopping-list-group-meta">
+            {subtotal !== null ? (
+              <span className="shopping-list-group-subtotal">
+                {formatDanishPrice(subtotal)}
+              </span>
+            ) : null}
+            <span className="shopping-list-group-chevron" aria-hidden="true">
+              {isExpanded ? "▾" : "▸"}
+            </span>
+          </span>
+        </button>
+      </h3>
+      {isExpanded ? (
+        <ul className="shopping-list-items">
+          {entries.map((entry) => (
+            <ShoppingListItemRow
+              key={entry.id}
+              entry={entry}
+              isBusy={isBusy}
+              onUpdateQuantity={onUpdateQuantity}
+              onToggleChecked={onToggleChecked}
+              onDeleteEntry={onDeleteEntry}
+              onEditEntry={onEditEntry}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 interface ShoppingListItemRowProps {
   entry: ShoppingListEntryDto;
   isBusy: boolean;
@@ -557,153 +635,48 @@ export function ShoppingListView({
 
           <div className="shopping-list-sections">
             {viewMode === "grouped" ? (
-              groupedUnchecked.map((group) => {
-                const isExpanded = !collapsedGroupKeys.has(group.key);
-                return (
-                  <div key={group.key} className="shopping-list-group">
-                    <h3 className="shopping-list-group-heading">
-                      <button
-                        type="button"
-                        className="shopping-list-group-toggle"
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleGroupCollapsed(group.key)}
-                      >
-                        <span className="shopping-list-group-label">
-                          {group.color ? (
-                            <span
-                              className="chain-dot"
-                              style={{ backgroundColor: group.color }}
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                          <span>{group.name}</span>{" "}
-                          <span className="category-count">
-                            ({group.entries.length})
-                          </span>
-                        </span>
-                        <span className="shopping-list-group-meta">
-                          {group.pricedCount > 0 ? (
-                            <span className="shopping-list-group-subtotal">
-                              {formatDanishPrice(group.subtotal)}
-                            </span>
-                          ) : null}
-                          <span
-                            className="shopping-list-group-chevron"
-                            aria-hidden="true"
-                          >
-                            {isExpanded ? "▾" : "▸"}
-                          </span>
-                        </span>
-                      </button>
-                    </h3>
-                    {isExpanded ? (
-                      <ul className="shopping-list-items">
-                        {group.entries.map((entry) => (
-                          <ShoppingListItemRow
-                            key={entry.id}
-                            entry={entry}
-                            isBusy={isBusy}
-                            onUpdateQuantity={onUpdateQuantity}
-                            onToggleChecked={onToggleChecked}
-                            onDeleteEntry={onDeleteEntry}
-                            onEditEntry={onEditEntry}
-                          />
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                );
-              })
+              groupedUnchecked.map((group) => (
+                <ShoppingListGroupSection
+                  key={group.key}
+                  title={group.name}
+                  entries={group.entries}
+                  isExpanded={!collapsedGroupKeys.has(group.key)}
+                  onToggleExpanded={() => toggleGroupCollapsed(group.key)}
+                  color={group.color}
+                  subtotal={group.pricedCount > 0 ? group.subtotal : null}
+                  isBusy={isBusy}
+                  onUpdateQuantity={onUpdateQuantity}
+                  onToggleChecked={onToggleChecked}
+                  onDeleteEntry={onDeleteEntry}
+                  onEditEntry={onEditEntry}
+                />
+              ))
             ) : uncheckedEntries.length > 0 ? (
-              (() => {
-                const isExpanded = !collapsedGroupKeys.has("flat-unchecked");
-                return (
-                  <div className="shopping-list-group">
-                    <h3 className="shopping-list-group-heading">
-                      <button
-                        type="button"
-                        className="shopping-list-group-toggle"
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleGroupCollapsed("flat-unchecked")}
-                      >
-                        <span className="shopping-list-group-label">
-                          <span>Skal købes</span>{" "}
-                          <span className="category-count">
-                            ({uncheckedEntries.length})
-                          </span>
-                        </span>
-                        <span
-                          className="shopping-list-group-chevron"
-                          aria-hidden="true"
-                        >
-                          {isExpanded ? "▾" : "▸"}
-                        </span>
-                      </button>
-                    </h3>
-                    {isExpanded ? (
-                      <ul className="shopping-list-items">
-                        {uncheckedEntries.map((entry) => (
-                          <ShoppingListItemRow
-                            key={entry.id}
-                            entry={entry}
-                            isBusy={isBusy}
-                            onUpdateQuantity={onUpdateQuantity}
-                            onToggleChecked={onToggleChecked}
-                            onDeleteEntry={onDeleteEntry}
-                            onEditEntry={onEditEntry}
-                          />
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                );
-              })()
+              <ShoppingListGroupSection
+                title="Skal købes"
+                entries={uncheckedEntries}
+                isExpanded={!collapsedGroupKeys.has("flat-unchecked")}
+                onToggleExpanded={() => toggleGroupCollapsed("flat-unchecked")}
+                isBusy={isBusy}
+                onUpdateQuantity={onUpdateQuantity}
+                onToggleChecked={onToggleChecked}
+                onDeleteEntry={onDeleteEntry}
+                onEditEntry={onEditEntry}
+              />
             ) : null}
 
             {checkedEntries.length > 0 ? (
-              (() => {
-                const isExpanded = !collapsedGroupKeys.has("checked");
-                return (
-                  <div className="shopping-list-group">
-                    <h3 className="shopping-list-group-heading">
-                      <button
-                        type="button"
-                        className="shopping-list-group-toggle"
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleGroupCollapsed("checked")}
-                      >
-                        <span className="shopping-list-group-label">
-                          <span>Afkrydsede</span>{" "}
-                          <span className="category-count">
-                            ({checkedEntries.length})
-                          </span>
-                        </span>
-                        <span
-                          className="shopping-list-group-chevron"
-                          aria-hidden="true"
-                        >
-                          {isExpanded ? "▾" : "▸"}
-                        </span>
-                      </button>
-                    </h3>
-                    {isExpanded ? (
-                      <ul className="shopping-list-items">
-                        {checkedEntries.map((entry) => (
-                          <ShoppingListItemRow
-                            key={entry.id}
-                            entry={entry}
-                            isBusy={isBusy}
-                            onUpdateQuantity={onUpdateQuantity}
-                            onToggleChecked={onToggleChecked}
-                            onDeleteEntry={onDeleteEntry}
-                            onEditEntry={onEditEntry}
-                          />
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                );
-              })()
+              <ShoppingListGroupSection
+                title="Afkrydsede"
+                entries={checkedEntries}
+                isExpanded={!collapsedGroupKeys.has("checked")}
+                onToggleExpanded={() => toggleGroupCollapsed("checked")}
+                isBusy={isBusy}
+                onUpdateQuantity={onUpdateQuantity}
+                onToggleChecked={onToggleChecked}
+                onDeleteEntry={onDeleteEntry}
+                onEditEntry={onEditEntry}
+              />
             ) : null}
           </div>
         </>

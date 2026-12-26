@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import type {
+  ApplyTripPlanResponse,
   CategoryDto,
   ChainDto,
   ClearShoppingListScope,
@@ -19,7 +20,6 @@ import type {
   OfferDto,
   ProductOfferGroupDto,
   ShoppingListEntryDto,
-  ShoppingListUndoSnapshot,
   TripPlanOptionDto,
   TripPlanPriorityMode,
   UpdateWatchRequest,
@@ -175,12 +175,10 @@ function AppContent({
   const [editingShoppingListEntry, setEditingShoppingListEntry] =
     useState<ShoppingListEntryDto | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [tripPlanUndoBanner, setTripPlanUndoBanner] = useState<{
-    updatedCount: number;
-    mergedCount: number;
-    skippedCount: number;
-    undoSnapshot: ShoppingListUndoSnapshot;
-  } | null>(null);
+  const [tripPlanUndoBanner, setTripPlanUndoBanner] = useState<Pick<
+    ApplyTripPlanResponse,
+    "updatedCount" | "mergedCount" | "skippedCount" | "undoSnapshot"
+  > | null>(null);
 
   const hasInitializedSettingsRef = useRef(false);
   const hasAutoCheckedRef = useRef(false);

@@ -503,24 +503,26 @@ export function TripPlanView({
                 </div>
               </div>
 
-              <div className="trip-plan-apply-bar">
-                <button
-                  type="button"
-                  className="refresh-button trip-plan-apply-button"
-                  disabled={!hasChangesToApply || isApplyingPlan || !onApplyPlan}
-                  onClick={() => {
-                    if (displayedOption && onApplyPlan) {
-                      void onApplyPlan(displayedOption);
-                    }
-                  }}
-                >
-                  {!hasChangesToApply
-                    ? "Allerede på indkøbslisten"
-                    : isApplyingPlan
-                      ? "Anvender..."
-                      : "Brug denne plan"}
-                </button>
-              </div>
+              {displayedOption.chainGroups.length > 0 ? (
+                <div className="trip-plan-apply-bar">
+                  <button
+                    type="button"
+                    className="refresh-button trip-plan-apply-button"
+                    disabled={!hasChangesToApply || isApplyingPlan || !onApplyPlan}
+                    onClick={() => {
+                      if (displayedOption && onApplyPlan) {
+                        void onApplyPlan(displayedOption);
+                      }
+                    }}
+                  >
+                    {!hasChangesToApply
+                      ? "Allerede på indkøbslisten"
+                      : isApplyingPlan
+                        ? "Anvender..."
+                        : "Brug denne plan"}
+                  </button>
+                </div>
+              ) : null}
 
               {selectedAlternativeIndex !== null ? (
                 <div className="trip-plan-alt-banner" role="status">

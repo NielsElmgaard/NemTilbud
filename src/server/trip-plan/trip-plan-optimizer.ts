@@ -18,8 +18,6 @@ import type {
   TripPlanUncoveredEntryDto,
 } from "../../shared/types.js";
 
-export { type CheckoutCostBreakdown, computeOfferCheckoutCost };
-
 export interface OptimizerChainInfo {
   id: string;
   name: string;

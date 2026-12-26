@@ -585,4 +585,146 @@ describe("POST /api/shopping-list/apply-trip-plan & restore-snapshot API + SQLit
 
     db.close();
   });
+
+  it("keeps category-fallback matching a 3rd offer at another chain after apply switches to a single-product offer, deduplicates duplicate assignments, and keeps live categoryId on product-linked entries", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+
+    const dataSource = createFakeDataSource(
+      {
+        "rema-1000": [makeCircular("rema-c1", "rema-1000", 2)],
+        netto: [makeCircular("netto-c1", "netto", 1)],
+        lidl: [makeCircular("lidl-c1", "lidl", 1)],
+      },
+      {
+        "rema-c1": [
+          makeOffer("rema-cola-alt", "rema-c1", "rema-1000", "Coca-Cola eller Fanta", "1,5 l", 20),
+          makeOffer("rema-butter", "rema-c1", "rema-1000", "Lurpak Smør 200 g", "200 g", 25),
+        ],
+        "netto-c1": [
+          makeOffer("netto-cola", "netto-c1", "netto", "Coca-Cola 1,5 l", "1,5 l", 15),
+        ],
+        "lidl-c1": [
+          makeOffer("lidl-pepsi", "lidl-c1", "lidl", "Pepsi Max 1,5 l", "1,5 l", 10),
+        ],
+      },
+    );
+
+    const app = createApp({ db, dataSource, clock: () => now });
+    await app.request("/api/sync", { method: "POST" });
+
+    const offersData = (await (
+      await app.request("/api/offers?window=current")
+    ).json()) as OffersResponse;
+    const allOffers = offersData.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const findOffer = (extId: string) => {
+      const found = allOffers.find((o) => o.externalId === extId);
+      if (!found) {
+        throw new Error(`Missing offer ${extId}`);
+      }
+      return found;
+    };
+
+    const remaColaAlt = findOffer("rema-cola-alt");
+    const remaButter = findOffer("rema-butter");
+    const nettoCola = findOffer("netto-cola");
+    const lidlPepsi = findOffer("lidl-pepsi");
+
+    // Card-added Alternative Offer (productId = null, category-fallback)
+    const altEntry = (await (
+      await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "offer",
+          selectedOfferId: remaColaAlt.id,
+          quantity: 1,
+        }),
+      })
+    ).json()) as ShoppingListEntryDto;
+    expect(altEntry.productId).toBeNull();
+    expect(altEntry.categoryId).not.toBeNull();
+
+    // Product-linked entry for testing live categoryId precedence
+    const butterEntry = (await (
+      await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "offer",
+          selectedOfferId: remaButter.id,
+          quantity: 1,
+        }),
+      })
+    ).json()) as ShoppingListEntryDto;
+    expect(butterEntry.productId).not.toBeNull();
+
+    // Apply duplicate assignments for altEntry: last entry (nettoCola) wins and counts once.
+    const applyRes = await app.request("/api/shopping-list/apply-trip-plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        assignments: [
+          { shoppingListEntryId: altEntry.id, offerId: "missing-offer" },
+          { shoppingListEntryId: altEntry.id, offerId: nettoCola.id },
+        ],
+      }),
+    });
+    expect(applyRes.status).toBe(200);
+    const applied = (await applyRes.json()) as ApplyTripPlanResponse;
+    expect(applied.updatedCount).toBe(1);
+    expect(applied.skippedCount).toBe(0);
+
+    // Re-optimize against Lidl only -> even though altEntry now points to single-product
+    // nettoCola, its preserved productId=null still triggers category-fallback and matches lidlPepsi!
+    const lidlPlan = (await (
+      await app.request("/api/trip-plan/optimize", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          eligibleChainIds: ["lidl"],
+          maxChains: 1,
+          priorityMode: "max_coverage_then_lowest_total",
+        }),
+      })
+    ).json()) as OptimizeTripPlanResponse;
+
+    const matchedInLidl = lidlPlan.recommendedPlan?.chainGroups
+      .flatMap((g) => g.entries)
+      .find((e) => e.shoppingListEntryId === altEntry.id);
+    expect(matchedInLidl?.assignedOffer.offerId).toBe(lidlPepsi.id);
+    expect(matchedInLidl?.productId).toBeNull();
+
+    // Simulate reclassification of the live offer while shopping_list_entries.category_id is stale.
+    const liveOfferCategory = db.sqlite!
+      .prepare("SELECT category_id FROM offers WHERE id = ?")
+      .get(remaButter.id) as { category_id: string };
+    const otherCategory = db.sqlite!
+      .prepare("SELECT id FROM categories WHERE id != ? LIMIT 1")
+      .get(liveOfferCategory.category_id) as { id: string };
+    const fallbackOtherCategory = db.sqlite!
+      .prepare("SELECT id FROM categories WHERE id != ? LIMIT 1")
+      .get(nettoCola.categoryId) as { id: string };
+
+    db.sqlite!
+      .prepare("UPDATE shopping_list_entries SET category_id = ? WHERE id = ?")
+      .run(otherCategory.id, butterEntry.id);
+    db.sqlite!
+      .prepare("UPDATE shopping_list_entries SET category_id = ? WHERE id = ?")
+      .run(fallbackOtherCategory.id, altEntry.id);
+
+    const listAfter = (await (
+      await app.request("/api/shopping-list")
+    ).json()) as ShoppingListResponse;
+    const byId = new Map(listAfter.entries.map((e) => [e.id, e]));
+    expect(byId.get(butterEntry.id)?.categoryId).toBe(
+      liveOfferCategory.category_id,
+    );
+    expect(byId.get(altEntry.id)?.categoryId).toBe(fallbackOtherCategory.id);
+
+    db.close();
+  });
 });
