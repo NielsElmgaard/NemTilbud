@@ -508,6 +508,44 @@ export interface ClearShoppingListResponse {
   scope: ClearShoppingListScope;
 }
 
+export interface TripPlanEntryAssignment {
+  shoppingListEntryId: number;
+  offerId: string;
+}
+
+export interface ApplyTripPlanRequest {
+  assignments: TripPlanEntryAssignment[];
+}
+
+export interface ShoppingListEntrySnapshot {
+  id: number;
+  kind: ShoppingListEntryKind;
+  label: string;
+  quantity: number;
+  checked: boolean;
+  selectedOfferId: string | null;
+  productId: string | null;
+  categoryId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShoppingListUndoSnapshot {
+  updatedEntries: ShoppingListEntrySnapshot[];
+  deletedEntries: ShoppingListEntrySnapshot[];
+}
+
+export interface ApplyTripPlanResponse extends ShoppingListResponse {
+  updatedCount: number;
+  mergedCount: number;
+  skippedCount: number;
+  undoSnapshot: ShoppingListUndoSnapshot;
+}
+
+export interface RestoreShoppingListSnapshotRequest {
+  undoSnapshot: ShoppingListUndoSnapshot;
+}
+
 export type WatchTargetType =
   | "product"
   | "brand"

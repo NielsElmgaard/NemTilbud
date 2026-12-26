@@ -36,11 +36,13 @@ export interface TripPlanViewProps {
   plan: OptimizeTripPlanResponse | null;
   isLoading: boolean;
   isSavingDefaults: boolean;
+  isApplyingPlan?: boolean;
   onToggleEligibleChain: (chainId: string) => void;
   onMaxChainsChange: (maxChains: number) => void;
   onPriorityModeChange: (mode: TripPlanPriorityMode) => void;
   onRefreshPlan: () => void;
   onSaveDefaults: () => Promise<void>;
+  onApplyPlan?: (option: TripPlanOptionDto) => Promise<void>;
 }
 
 function formatSavingsLabel(savings: number): string {
@@ -269,11 +271,13 @@ export function TripPlanView({
   plan,
   isLoading,
   isSavingDefaults,
+  isApplyingPlan = false,
   onToggleEligibleChain,
   onMaxChainsChange,
   onPriorityModeChange,
   onRefreshPlan,
   onSaveDefaults,
+  onApplyPlan,
 }: TripPlanViewProps) {
   const [selectedAlternativeIndex, setSelectedAlternativeIndex] = useState<
     number | null
@@ -300,6 +304,14 @@ export function TripPlanView({
     selectedAlternativeIndex !== null && plan?.alternatives[selectedAlternativeIndex]
       ? plan.alternatives[selectedAlternativeIndex] ?? null
       : plan?.recommendedPlan ?? null;
+
+  const hasChangesToApply = displayedOption
+    ? displayedOption.chainGroups.some((group) =>
+        group.entries.some(
+          (entry) => entry.assignedOffer.offerId !== entry.selectedOfferId,
+        ),
+      )
+    : false;
 
   const displayedUncovered =
     displayedOption?.uncoveredEntries ?? plan?.uncoveredEntries ?? [];
@@ -489,6 +501,25 @@ export function TripPlanView({
                     {formatDanishPrice(displayedOption.selectedBaselineTotal)}
                   </span>
                 </div>
+              </div>
+
+              <div className="trip-plan-apply-bar">
+                <button
+                  type="button"
+                  className="refresh-button trip-plan-apply-button"
+                  disabled={!hasChangesToApply || isApplyingPlan || !onApplyPlan}
+                  onClick={() => {
+                    if (displayedOption && onApplyPlan) {
+                      void onApplyPlan(displayedOption);
+                    }
+                  }}
+                >
+                  {!hasChangesToApply
+                    ? "Allerede på indkøbslisten"
+                    : isApplyingPlan
+                      ? "Anvender..."
+                      : "Brug denne plan"}
+                </button>
               </div>
 
               {selectedAlternativeIndex !== null ? (

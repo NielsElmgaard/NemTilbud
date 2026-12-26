@@ -1,12 +1,18 @@
-import { and, asc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import type {
+  ApplyTripPlanRequest,
+  ApplyTripPlanResponse,
   ClearShoppingListResponse,
   ClearShoppingListScope,
   CreateShoppingListEntryRequest,
+  RestoreShoppingListSnapshotRequest,
   ShoppingListEntryDto,
   ShoppingListEntryKind,
   ShoppingListEntryOfferDto,
+  ShoppingListEntrySnapshot,
   ShoppingListResponse,
+  ShoppingListUndoSnapshot,
   StandardUnit,
   UpdateShoppingListEntryRequest,
 } from "../../shared/types.js";
@@ -15,6 +21,7 @@ import {
   type AppDatabase,
   batchInChunks,
   getAffectedRows,
+  queryInChunks,
 } from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
@@ -127,6 +134,71 @@ function parseLabel(raw: unknown): string {
     );
   }
   return trimmed;
+}
+
+function toEntrySnapshot(
+  row: typeof shoppingListEntries.$inferSelect,
+): ShoppingListEntrySnapshot {
+  return {
+    id: row.id,
+    kind: row.kind as ShoppingListEntryKind,
+    label: row.label,
+    quantity: row.quantity,
+    checked: row.checked,
+    selectedOfferId: row.selectedOfferId,
+    productId: row.productId,
+    categoryId: row.categoryId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function parseEntrySnapshot(raw: unknown): ShoppingListEntrySnapshot {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ShoppingListValidationError("Ugyldigt snapshot-element");
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== "number" || !Number.isInteger(obj.id) || obj.id < 1) {
+    throw new ShoppingListValidationError("Snapshot id skal være et heltal >= 1");
+  }
+  if (obj.kind !== "offer" && obj.kind !== "free_text") {
+    throw new ShoppingListValidationError(
+      "Snapshot kind skal være 'offer' eller 'free_text'",
+    );
+  }
+  const label = parseLabel(obj.label);
+  const quantity = parseQuantity(obj.quantity);
+  if (typeof obj.checked !== "boolean") {
+    throw new ShoppingListValidationError("Snapshot checked skal være en boolean");
+  }
+  const parseNullableString = (val: unknown, field: string): string | null => {
+    if (val === null || val === undefined) {
+      return null;
+    }
+    if (typeof val !== "string") {
+      throw new ShoppingListValidationError(
+        `Snapshot ${field} skal være en tekststreng eller null`,
+      );
+    }
+    return val;
+  };
+  if (typeof obj.createdAt !== "string" || typeof obj.updatedAt !== "string") {
+    throw new ShoppingListValidationError(
+      "Snapshot tidsstempler skal være tekststrenge",
+    );
+  }
+  return {
+    id: obj.id,
+    kind: obj.kind,
+    label,
+    quantity,
+    checked: obj.checked,
+    selectedOfferId: parseNullableString(obj.selectedOfferId, "selectedOfferId"),
+    productId: parseNullableString(obj.productId, "productId"),
+    categoryId: parseNullableString(obj.categoryId, "categoryId"),
+    createdAt: obj.createdAt,
+    updatedAt: obj.updatedAt,
+  };
 }
 
 export class ShoppingListService {
@@ -535,6 +607,287 @@ export class ShoppingListService {
     };
   }
 
+  async applyTripPlan(
+    body: ApplyTripPlanRequest,
+    context?: ShoppingListWarningContext,
+  ): Promise<ApplyTripPlanResponse> {
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      !Array.isArray(body.assignments)
+    ) {
+      throw new ShoppingListValidationError(
+        "assignments skal være en liste af { shoppingListEntryId, offerId }",
+      );
+    }
+
+    const parsedAssignments: Array<{
+      shoppingListEntryId: number;
+      offerId: string;
+    }> = [];
+    for (const item of body.assignments) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        throw new ShoppingListValidationError("Ugyldig tildeling i assignments");
+      }
+      const { shoppingListEntryId, offerId } = item as {
+        shoppingListEntryId: unknown;
+        offerId: unknown;
+      };
+      if (
+        typeof shoppingListEntryId !== "number" ||
+        !Number.isInteger(shoppingListEntryId) ||
+        shoppingListEntryId < 1
+      ) {
+        throw new ShoppingListValidationError(
+          "shoppingListEntryId skal være et heltal >= 1",
+        );
+      }
+      if (typeof offerId !== "string" || offerId.trim().length === 0) {
+        throw new ShoppingListValidationError(
+          "offerId skal være en ikke-tom tekststreng",
+        );
+      }
+      parsedAssignments.push({
+        shoppingListEntryId,
+        offerId: offerId.trim(),
+      });
+    }
+
+    const nowIso = this.clock().toISOString();
+    const allRows = await this.db.db
+      .select()
+      .from(shoppingListEntries)
+      .orderBy(asc(shoppingListEntries.id))
+      .all();
+
+    const uniqueOfferIds = [
+      ...new Set(parsedAssignments.map((a) => a.offerId)),
+    ];
+    const offerRows = await queryInChunks(uniqueOfferIds, (chunk) =>
+      this.db.db
+        .select({
+          id: offers.id,
+          title: offers.title,
+          validFrom: offers.validFrom,
+          validTo: offers.validTo,
+        })
+        .from(offers)
+        .where(inArray(offers.id, chunk))
+        .all(),
+    );
+    const offersById = new Map(offerRows.map((o) => [o.id, o]));
+
+    const originalById = new Map(allRows.map((row) => [row.id, row]));
+    const stateById = new Map(allRows.map((row) => [row.id, { ...row }]));
+    const changedIds = new Set<number>();
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    for (const assignment of parsedAssignments) {
+      const entry = stateById.get(assignment.shoppingListEntryId);
+      if (!entry || entry.checked || entry.kind !== "offer") {
+        skippedCount += 1;
+        continue;
+      }
+
+      const offer = offersById.get(assignment.offerId);
+      if (!offer || offer.validFrom > nowIso || offer.validTo < nowIso) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (entry.selectedOfferId === offer.id) {
+        continue;
+      }
+
+      // Preserve quantity (no multibuy inflation) and productId/categoryId
+      // (preserves category-fallback productId = null for Alternative Offers).
+      entry.selectedOfferId = offer.id;
+      entry.label = offer.title;
+      entry.updatedAt = nowIso;
+      if (!changedIds.has(entry.id)) {
+        changedIds.add(entry.id);
+        updatedCount += 1;
+      }
+    }
+
+    // Merge unchecked offer entries that now share identical (selectedOfferId, productId)
+    // whenever at least one entry in the group was touched by this apply.
+    const groupsByKey = new Map<string, Array<typeof allRows[number]>>();
+    for (const row of allRows) {
+      const current = stateById.get(row.id);
+      if (
+        !current ||
+        current.checked ||
+        current.kind !== "offer" ||
+        current.selectedOfferId === null
+      ) {
+        continue;
+      }
+      const key = `${current.selectedOfferId}\0${current.productId ?? "__null__"}`;
+      const group = groupsByKey.get(key);
+      if (group) {
+        group.push(current);
+      } else {
+        groupsByKey.set(key, [current]);
+      }
+    }
+
+    const deletedIds = new Set<number>();
+    const modifiedIds = new Set<number>(changedIds);
+    let mergedCount = 0;
+
+    for (const group of groupsByKey.values()) {
+      if (group.length < 2) {
+        continue;
+      }
+      if (!group.some((item) => changedIds.has(item.id))) {
+        continue;
+      }
+      const survivor = group[0]!;
+      for (const duplicate of group.slice(1)) {
+        survivor.quantity += duplicate.quantity;
+        survivor.updatedAt = nowIso;
+        deletedIds.add(duplicate.id);
+        mergedCount += 1;
+      }
+      modifiedIds.add(survivor.id);
+    }
+
+    const statements: BatchItem<"sqlite">[] = [];
+    const updatedSnapshots: ShoppingListEntrySnapshot[] = [];
+    const deletedSnapshots: ShoppingListEntrySnapshot[] = [];
+
+    for (const row of allRows) {
+      if (deletedIds.has(row.id)) {
+        deletedSnapshots.push(toEntrySnapshot(originalById.get(row.id)!));
+        statements.push(
+          this.db.db
+            .delete(shoppingListEntries)
+            .where(eq(shoppingListEntries.id, row.id)),
+        );
+      } else if (modifiedIds.has(row.id)) {
+        const next = stateById.get(row.id)!;
+        updatedSnapshots.push(toEntrySnapshot(originalById.get(row.id)!));
+        statements.push(
+          this.db.db
+            .update(shoppingListEntries)
+            .set({
+              selectedOfferId: next.selectedOfferId,
+              label: next.label,
+              quantity: next.quantity,
+              updatedAt: next.updatedAt,
+            })
+            .where(eq(shoppingListEntries.id, row.id)),
+        );
+      }
+    }
+
+    if (statements.length > 0) {
+      await batchInChunks(this.db.db, statements);
+    }
+
+    const list = await this.listEntries(context);
+    return {
+      ...list,
+      updatedCount,
+      mergedCount,
+      skippedCount,
+      undoSnapshot: {
+        updatedEntries: updatedSnapshots,
+        deletedEntries: deletedSnapshots,
+      },
+    };
+  }
+
+  async restoreSnapshot(
+    body: RestoreShoppingListSnapshotRequest,
+    context?: ShoppingListWarningContext,
+  ): Promise<ShoppingListResponse> {
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      !body.undoSnapshot ||
+      typeof body.undoSnapshot !== "object" ||
+      Array.isArray(body.undoSnapshot)
+    ) {
+      throw new ShoppingListValidationError("undoSnapshot skal være angivet");
+    }
+
+    const rawSnapshot = body.undoSnapshot as Partial<ShoppingListUndoSnapshot>;
+    if (
+      !Array.isArray(rawSnapshot.updatedEntries) ||
+      !Array.isArray(rawSnapshot.deletedEntries)
+    ) {
+      throw new ShoppingListValidationError(
+        "undoSnapshot skal indeholde updatedEntries og deletedEntries lister",
+      );
+    }
+
+    const updatedEntries = rawSnapshot.updatedEntries.map(parseEntrySnapshot);
+    const deletedEntries = rawSnapshot.deletedEntries.map(parseEntrySnapshot);
+
+    const statements: BatchItem<"sqlite">[] = [];
+    for (const snap of updatedEntries) {
+      statements.push(
+        this.db.db
+          .update(shoppingListEntries)
+          .set({
+            kind: snap.kind,
+            label: snap.label,
+            quantity: snap.quantity,
+            checked: snap.checked,
+            selectedOfferId: snap.selectedOfferId,
+            productId: snap.productId,
+            categoryId: snap.categoryId,
+            createdAt: snap.createdAt,
+            updatedAt: snap.updatedAt,
+          })
+          .where(eq(shoppingListEntries.id, snap.id)),
+      );
+    }
+    for (const snap of deletedEntries) {
+      statements.push(
+        this.db.db
+          .insert(shoppingListEntries)
+          .values({
+            id: snap.id,
+            kind: snap.kind,
+            label: snap.label,
+            quantity: snap.quantity,
+            checked: snap.checked,
+            selectedOfferId: snap.selectedOfferId,
+            productId: snap.productId,
+            categoryId: snap.categoryId,
+            createdAt: snap.createdAt,
+            updatedAt: snap.updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: shoppingListEntries.id,
+            set: {
+              kind: snap.kind,
+              label: snap.label,
+              quantity: snap.quantity,
+              checked: snap.checked,
+              selectedOfferId: snap.selectedOfferId,
+              productId: snap.productId,
+              categoryId: snap.categoryId,
+              createdAt: snap.createdAt,
+              updatedAt: snap.updatedAt,
+            },
+          }),
+      );
+    }
+
+    if (statements.length > 0) {
+      await batchInChunks(this.db.db, statements);
+    }
+
+    return this.listEntries(context);
+  }
+
   private async resolveWarningContext(
     context?: ShoppingListWarningContext,
   ): Promise<{ activeChainIds: readonly string[]; includeNonFood: boolean }> {
@@ -620,14 +973,14 @@ export class ShoppingListService {
       return [];
     }
 
-    // An entry stands for its Offer's one Product, or for the Product it was
-    // added for when its Offer has several (ADR-0010).
+    // An entry keeps its own Product/Category link (including productId = null
+    // for category-fallback Alternative Offers preserved across Trip Plan apply).
     const rows = queriedRows.map(({ offerProductsJson, ...row }) => ({
       ...row,
       offerProducts: parseLinkedProducts(offerProductsJson),
     }));
     const entryProductId = (row: (typeof rows)[number]): string | null =>
-      soleLinkedProduct(row.offerProducts)?.id ?? row.entry.productId;
+      row.entry.productId;
 
     const productIds = new Set<string>();
     const rawCategoryIds = new Set<string>();
@@ -636,7 +989,7 @@ export class ShoppingListService {
       if (resolvedProductId) {
         productIds.add(resolvedProductId);
       }
-      const rawCategoryId = row.offer?.categoryId ?? row.entry.categoryId;
+      const rawCategoryId = row.entry.categoryId ?? row.offer?.categoryId;
       if (rawCategoryId) {
         rawCategoryIds.add(rawCategoryId);
       }
@@ -661,7 +1014,7 @@ export class ShoppingListService {
           ? productsById.get(resolvedProductId)
           : undefined;
         const resolvedCategoryId =
-          offer.categoryId ?? product?.categoryId ?? row.entry.categoryId;
+          row.entry.categoryId ?? offer.categoryId ?? product?.categoryId ?? null;
 
         warningTargetsByOfferId.set(offer.id, {
           id: offer.id,
@@ -731,7 +1084,7 @@ export class ShoppingListService {
         ? productsById.get(resolvedProductId)
         : undefined;
       const resolvedCategoryId =
-        offer?.categoryId ?? product?.categoryId ?? entry.categoryId;
+        entry.categoryId ?? offer?.categoryId ?? product?.categoryId ?? null;
       const category = resolvedCategoryId
         ? categoriesById.get(resolvedCategoryId)
         : undefined;
