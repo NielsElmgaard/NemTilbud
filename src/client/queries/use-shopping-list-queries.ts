@@ -7,6 +7,7 @@ import type {
   ShoppingListResponse,
   ShoppingListUndoSnapshot,
   TripPlanEntryAssignment,
+  UpdateShoppingListEntryRequest,
 } from "../../shared/types.js";
 import {
   shoppingListQueryKey,
@@ -124,7 +125,7 @@ export function useAddFreeTextEntryMutation(fetcher: typeof fetch) {
   });
 }
 
-/** Update quantity or checked status on a Shopping List entry. */
+/** Update quantity, checked status, label, or linked Offer on a Shopping List entry. */
 export function useUpdateShoppingListEntryMutation(
   fetcher: typeof fetch,
   params: { chainIds: string[] | null; includeNonFood: boolean },
@@ -136,9 +137,17 @@ export function useUpdateShoppingListEntryMutation(
       patch,
     }: {
       id: number;
-      patch: { quantity?: number; checked?: boolean };
+      patch: UpdateShoppingListEntryRequest;
     }) => {
       const query = buildShoppingListQueryString(params);
+      const fallbackError =
+        patch.selectedOfferId !== undefined
+          ? "Kunne ikke opdatere tilbud"
+          : patch.label !== undefined
+            ? "Kunne ikke opdatere varenavn"
+            : patch.quantity !== undefined
+              ? "Kunne ikke opdatere antal"
+              : "Kunne ikke opdatere status";
       return fetchJson<ShoppingListEntryDto>(
         fetcher,
         `/api/shopping-list/${id}${query}`,
@@ -147,9 +156,7 @@ export function useUpdateShoppingListEntryMutation(
           headers: { "content-type": "application/json" },
           body: JSON.stringify(patch),
         },
-        patch.quantity !== undefined
-          ? "Kunne ikke opdatere antal"
-          : "Kunne ikke opdatere status",
+        fallbackError,
       );
     },
     onSuccess: invalidate,

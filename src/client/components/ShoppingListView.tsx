@@ -18,6 +18,7 @@ export interface ShoppingListViewProps {
   onToggleChecked: (id: number, checked: boolean) => Promise<void>;
   onDeleteEntry: (id: number) => Promise<void>;
   onClearEntries: (scope: ClearShoppingListScope) => Promise<void>;
+  onEditEntry?: (entry: ShoppingListEntryDto) => void;
 }
 
 function computeEstimatedCheckoutTotal(
@@ -36,6 +37,7 @@ interface ShoppingListItemRowProps {
   onUpdateQuantity: (id: number, quantity: number) => Promise<void>;
   onToggleChecked: (id: number, checked: boolean) => Promise<void>;
   onDeleteEntry: (id: number) => Promise<void>;
+  onEditEntry?: (entry: ShoppingListEntryDto) => void;
 }
 
 function ShoppingListItemRow({
@@ -44,6 +46,7 @@ function ShoppingListItemRow({
   onUpdateQuantity,
   onToggleChecked,
   onDeleteEntry,
+  onEditEntry,
 }: ShoppingListItemRowProps) {
   const offer = entry.selectedOffer;
   const formattedUnitPrice = offer
@@ -85,48 +88,114 @@ function ShoppingListItemRow({
         </label>
 
         <div className="shopping-list-content">
-          <div className="shopping-list-title">{entry.label}</div>
-
-          {offer ? (
-            <div className="shopping-list-meta">
-              <span className="shopping-list-chain-meta">
-                <span
-                  className="chain-dot"
-                  style={{ backgroundColor: offer.chainColor }}
-                  aria-hidden="true"
-                />
-                <span>{offer.chainName}</span>
-              </span>
-              <span className="shopping-list-price">
-                {formatDanishPrice(offer.totalPrice)}
-              </span>
-              {formattedUnitPrice ? (
-                <span className="unit-price-pill">{formattedUnitPrice}</span>
-              ) : null}
-              {offer.packSizeDisplay ? (
-                <span className="pack-size">{offer.packSizeDisplay}</span>
-              ) : null}
-              <MemberRequirementMarker requirement={offer.memberRequirement} />
-              {showEstimatedLineTotal && estimatedTotal !== null ? (
-                <span className="shopping-list-line-total">
-                  I alt: {formatDanishPrice(estimatedTotal)}
+          {onEditEntry ? (
+            <button
+              type="button"
+              className="shopping-list-edit-trigger"
+              onClick={() => onEditEntry(entry)}
+            >
+              <div className="shopping-list-title-row">
+                <div className="shopping-list-title">{entry.label}</div>
+                <span className="shopping-list-edit-chevron" aria-hidden="true">
+                  ›
                 </span>
-              ) : null}
-            </div>
-          ) : null}
+              </div>
 
-          {offer && (offer.minBuyQuantity > 1 || offer.isExpired) ? (
-            <div className="shopping-list-signals">
-              {offer.minBuyQuantity > 1 ? (
-                <span className="multibuy-badge multibuy-badge-sm">
-                  Min. {offer.minBuyQuantity} stk.
-                </span>
+              {offer ? (
+                <div className="shopping-list-meta">
+                  <span className="shopping-list-chain-meta">
+                    <span
+                      className="chain-dot"
+                      style={{ backgroundColor: offer.chainColor }}
+                      aria-hidden="true"
+                    />
+                    <span>{offer.chainName}</span>
+                  </span>
+                  <span className="shopping-list-price">
+                    {formatDanishPrice(offer.totalPrice)}
+                  </span>
+                  {formattedUnitPrice ? (
+                    <span className="unit-price-pill">
+                      {formattedUnitPrice}
+                    </span>
+                  ) : null}
+                  {offer.packSizeDisplay ? (
+                    <span className="pack-size">{offer.packSizeDisplay}</span>
+                  ) : null}
+                  <MemberRequirementMarker
+                    requirement={offer.memberRequirement}
+                  />
+                  {showEstimatedLineTotal && estimatedTotal !== null ? (
+                    <span className="shopping-list-line-total">
+                      I alt: {formatDanishPrice(estimatedTotal)}
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
-              {offer.isExpired ? (
-                <span className="expired-badge">Udløbet</span>
+
+              {offer && (offer.minBuyQuantity > 1 || offer.isExpired) ? (
+                <div className="shopping-list-signals">
+                  {offer.minBuyQuantity > 1 ? (
+                    <span className="multibuy-badge multibuy-badge-sm">
+                      Min. {offer.minBuyQuantity} stk.
+                    </span>
+                  ) : null}
+                  {offer.isExpired ? (
+                    <span className="expired-badge">Udløbet</span>
+                  ) : null}
+                </div>
               ) : null}
-            </div>
-          ) : null}
+            </button>
+          ) : (
+            <>
+              <div className="shopping-list-title">{entry.label}</div>
+
+              {offer ? (
+                <div className="shopping-list-meta">
+                  <span className="shopping-list-chain-meta">
+                    <span
+                      className="chain-dot"
+                      style={{ backgroundColor: offer.chainColor }}
+                      aria-hidden="true"
+                    />
+                    <span>{offer.chainName}</span>
+                  </span>
+                  <span className="shopping-list-price">
+                    {formatDanishPrice(offer.totalPrice)}
+                  </span>
+                  {formattedUnitPrice ? (
+                    <span className="unit-price-pill">
+                      {formattedUnitPrice}
+                    </span>
+                  ) : null}
+                  {offer.packSizeDisplay ? (
+                    <span className="pack-size">{offer.packSizeDisplay}</span>
+                  ) : null}
+                  <MemberRequirementMarker
+                    requirement={offer.memberRequirement}
+                  />
+                  {showEstimatedLineTotal && estimatedTotal !== null ? (
+                    <span className="shopping-list-line-total">
+                      I alt: {formatDanishPrice(estimatedTotal)}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {offer && (offer.minBuyQuantity > 1 || offer.isExpired) ? (
+                <div className="shopping-list-signals">
+                  {offer.minBuyQuantity > 1 ? (
+                    <span className="multibuy-badge multibuy-badge-sm">
+                      Min. {offer.minBuyQuantity} stk.
+                    </span>
+                  ) : null}
+                  {offer.isExpired ? (
+                    <span className="expired-badge">Udløbet</span>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
 
           {entry.nextWeekWarning ? (
             <div className="shopping-list-warning-wrap">
@@ -224,6 +293,7 @@ export function ShoppingListView({
   onToggleChecked,
   onDeleteEntry,
   onClearEntries,
+  onEditEntry,
 }: ShoppingListViewProps) {
   const [freeTextLabel, setFreeTextLabel] = useState("");
   const [isSubmittingFreeText, setIsSubmittingFreeText] = useState(false);
@@ -351,6 +421,7 @@ export function ShoppingListView({
                     onUpdateQuantity={onUpdateQuantity}
                     onToggleChecked={onToggleChecked}
                     onDeleteEntry={onDeleteEntry}
+                    onEditEntry={onEditEntry}
                   />
                 ))}
               </ul>
@@ -374,6 +445,7 @@ export function ShoppingListView({
                     onUpdateQuantity={onUpdateQuantity}
                     onToggleChecked={onToggleChecked}
                     onDeleteEntry={onDeleteEntry}
+                    onEditEntry={onEditEntry}
                   />
                 ))}
               </ul>
