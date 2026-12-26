@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  ApplyTripPlanResponse,
   ClearShoppingListScope,
   OfferDto,
   ShoppingListEntryDto,
   ShoppingListResponse,
+  ShoppingListUndoSnapshot,
+  TripPlanEntryAssignment,
 } from "../../shared/types.js";
 import {
   shoppingListQueryKey,
@@ -179,6 +182,54 @@ export function useClearShoppingListMutation(fetcher: typeof fetch) {
         { method: "DELETE" },
         "Kunne ikke rydde indkøbsliste",
       ),
+    onSuccess: invalidate,
+  });
+}
+
+/** Apply a Trip Plan option's Offer assignments to the Shopping List (#193). */
+export function useApplyTripPlanMutation(
+  fetcher: typeof fetch,
+  params: { chainIds: string[] | null; includeNonFood: boolean },
+) {
+  const invalidate = useInvalidateShoppingListAndTripPlan();
+  return useMutation({
+    mutationFn: (assignments: TripPlanEntryAssignment[]) => {
+      const query = buildShoppingListQueryString(params);
+      return fetchJson<ApplyTripPlanResponse>(
+        fetcher,
+        `/api/shopping-list/apply-trip-plan${query}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ assignments }),
+        },
+        "Kunne ikke anvende indkøbsplanen",
+      );
+    },
+    onSuccess: invalidate,
+  });
+}
+
+/** Restore a Shopping List undo snapshot produced by applying a Trip Plan (#193). */
+export function useRestoreShoppingListSnapshotMutation(
+  fetcher: typeof fetch,
+  params: { chainIds: string[] | null; includeNonFood: boolean },
+) {
+  const invalidate = useInvalidateShoppingListAndTripPlan();
+  return useMutation({
+    mutationFn: (undoSnapshot: ShoppingListUndoSnapshot) => {
+      const query = buildShoppingListQueryString(params);
+      return fetchJson<ShoppingListResponse>(
+        fetcher,
+        `/api/shopping-list/restore-snapshot${query}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ undoSnapshot }),
+        },
+        "Kunne ikke fortryde anvendelsen af indkøbsplanen",
+      );
+    },
     onSuccess: invalidate,
   });
 }

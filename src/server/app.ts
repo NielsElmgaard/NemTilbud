@@ -1,6 +1,7 @@
 import { asc, desc, eq, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import {
+  type ApplyTripPlanRequest,
   type AssignItemTypeRequest,
   type CreateShoppingListEntryRequest,
   type CreateWatchRequest,
@@ -12,6 +13,7 @@ import {
   type OptimizeTripPlanRequest,
   type ProductSummaryDto,
   type ReassignAliasRuleRequest,
+  type RestoreShoppingListSnapshotRequest,
   type StandardUnit,
   type UpdateAppSettingsRequest,
   type UpdateShoppingListEntryRequest,
@@ -505,6 +507,58 @@ export function createApp(options: CreateAppOptions): Hono {
         context,
       );
       return c.json(entry, created ? 201 : 200);
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/shopping-list/apply-trip-plan", async (c) => {
+    let body: ApplyTripPlanRequest;
+    try {
+      body = (await c.req.json()) as ApplyTripPlanRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      return c.json(await shoppingListService.applyTripPlan(body, context));
+    } catch (error) {
+      if (error instanceof ShoppingListValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof ShoppingListNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/shopping-list/restore-snapshot", async (c) => {
+    let body: RestoreShoppingListSnapshotRequest;
+    try {
+      body = (await c.req.json()) as RestoreShoppingListSnapshotRequest;
+    } catch {
+      return c.json({ error: "Ugyldigt JSON-format" }, 400);
+    }
+
+    const context = parseWarningContextQuery(
+      c.req.query("chainIds"),
+      c.req.query("includeNonFood"),
+    );
+
+    try {
+      return c.json(await shoppingListService.restoreSnapshot(body, context));
     } catch (error) {
       if (error instanceof ShoppingListValidationError) {
         return c.json({ error: error.message }, 400);
