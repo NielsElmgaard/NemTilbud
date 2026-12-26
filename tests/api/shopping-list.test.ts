@@ -700,4 +700,352 @@ describe("NemTilbud Ticket #7 Unified Shopping List API + SQLite seam", () => {
 
     db.close();
   });
+
+  it("edits free-text label and links a free-text entry to a single-product Offer in-place, preserving quantity and validating offer existence", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+
+    const dataSource = createFakeDataSource(
+      {
+        "rema-1000": [
+          {
+            source: "fake",
+            externalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            label: "REMA 1000 Uge 49",
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T10:00:00.000Z",
+            isNonFood: false,
+            offerCount: 1,
+            rawSnapshot: { id: "rema-w49" },
+          },
+        ],
+      },
+      {
+        "rema-w49": [
+          {
+            source: "fake",
+            externalId: "rema-milk",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Arla letmælk",
+            description: "1 l",
+            totalPrice: 10,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T10:00:00.000Z",
+            circularPage: 1,
+            rawQuantity: null,
+            rawSnapshot: { id: "rema-milk" },
+          },
+        ],
+      },
+    );
+
+    const app = createApp({ db, dataSource, clock: () => now });
+    await app.request("/api/sync", { method: "POST" });
+
+    const offersBody = (await (
+      await app.request("/api/offers?window=current")
+    ).json()) as OffersResponse;
+    const milkGroup = offersBody.groups[0]!;
+    const milkOffer = milkGroup.bestOffer;
+
+    const freeTextEntry = (await (
+      await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "free_text", label: "mælk", quantity: 3 }),
+      })
+    ).json()) as ShoppingListEntryDto;
+
+    // 1. Edit label
+    const renamedRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "  øko letmælk  " }),
+    });
+    expect(renamedRes.status).toBe(200);
+    const renamed = (await renamedRes.json()) as ShoppingListEntryDto;
+    expect(renamed).toMatchObject({
+      id: freeTextEntry.id,
+      kind: "free_text",
+      label: "øko letmælk",
+      quantity: 3,
+      selectedOfferId: null,
+    });
+
+    // Reject empty label
+    const badLabelRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "   " }),
+    });
+    expect(badLabelRes.status).toBe(400);
+
+    // Reject unknown selectedOfferId
+    const missingOfferRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ selectedOfferId: "does-not-exist" }),
+    });
+    expect(missingOfferRes.status).toBe(404);
+
+    // Reject blank selectedOfferId
+    const blankOfferRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ selectedOfferId: "   " }),
+    });
+    expect(blankOfferRes.status).toBe(400);
+
+    // 2. Link free-text entry to the Offer in-place
+    const linkedRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ selectedOfferId: milkOffer.id }),
+    });
+    expect(linkedRes.status).toBe(200);
+    const linked = (await linkedRes.json()) as ShoppingListEntryDto;
+    expect(linked).toMatchObject({
+      id: freeTextEntry.id,
+      kind: "offer",
+      label: "Arla letmælk",
+      quantity: 3,
+      checked: false,
+      selectedOfferId: milkOffer.id,
+      productId: milkGroup.productId,
+      categoryId: milkGroup.categoryId,
+    });
+    expect(linked.selectedOffer).toMatchObject({
+      id: milkOffer.id,
+      chainId: "rema-1000",
+      totalPrice: 10,
+    });
+
+    db.close();
+  });
+
+  it("validates productId for Alternative Offers on PATCH, switches offers in-place, merges duplicate unchecked entries, and never merges checked entries", async () => {
+    const db = createDatabase(":memory:");
+    const now = new Date("2026-11-30T10:00:00.000Z");
+
+    const dataSource = createFakeDataSource(
+      {
+        "rema-1000": [
+          {
+            source: "fake",
+            externalId: "rema-w48",
+            chainExternalId: "rema-1000",
+            label: "REMA 1000 Uge 48",
+            validFrom: "2026-11-21T23:00:00.000Z",
+            validTo: "2026-11-28T22:59:59.000Z",
+            publishedAt: "2026-11-18T10:00:00.000Z",
+            isNonFood: false,
+            offerCount: 1,
+            rawSnapshot: { id: "rema-w48" },
+          },
+          {
+            source: "fake",
+            externalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            label: "REMA 1000 Uge 49",
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T10:00:00.000Z",
+            isNonFood: false,
+            offerCount: 1,
+            rawSnapshot: { id: "rema-w49" },
+          },
+        ],
+      },
+      {
+        "rema-w48": [
+          {
+            source: "fake",
+            externalId: "rema-old-soda",
+            circularExternalId: "rema-w48",
+            chainExternalId: "rema-1000",
+            title: "Coca-Cola",
+            description: "1,5 l",
+            totalPrice: 15,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-11-21T23:00:00.000Z",
+            validTo: "2026-11-28T22:59:59.000Z",
+            publishedAt: "2026-11-18T10:00:00.000Z",
+            circularPage: 1,
+            rawQuantity: null,
+            rawSnapshot: { id: "rema-old-soda" },
+          },
+        ],
+        "rema-w49": [
+          {
+            source: "fake",
+            externalId: "rema-alt-soda",
+            circularExternalId: "rema-w49",
+            chainExternalId: "rema-1000",
+            title: "Coca-Cola eller Fanta",
+            description: "1,5 l",
+            totalPrice: 12,
+            prePrice: null,
+            currency: "DKK",
+            imageUrl: null,
+            validFrom: "2026-11-28T23:00:00.000Z",
+            validTo: "2026-12-05T22:59:59.000Z",
+            publishedAt: "2026-11-25T10:00:00.000Z",
+            circularPage: 1,
+            rawQuantity: null,
+            rawSnapshot: { id: "rema-alt-soda" },
+          },
+        ],
+      },
+    );
+
+    const app = createApp({ db, dataSource, clock: () => now });
+    await app.request("/api/sync", { method: "POST" });
+
+    const allOffersBody = (await (
+      await app.request("/api/offers?window=all")
+    ).json()) as OffersResponse;
+    const allOffers = allOffersBody.groups.flatMap((g) => [
+      g.bestOffer,
+      ...g.alternativeOffers,
+    ]);
+    const expiredCola = allOffers.find((o) => o.externalId === "rema-old-soda")!;
+    const altSodaOffer = allOffers.find((o) => o.externalId === "rema-alt-soda")!;
+    expect(altSodaOffer.products.length).toBe(2);
+    const colaProduct = altSodaOffer.products.find((p) =>
+      p.name.toLowerCase().includes("coca"),
+    )!;
+    const fantaProduct = altSodaOffer.products.find((p) =>
+      p.name.toLowerCase().includes("fanta"),
+    )!;
+
+    // Seed: expired Coca-Cola entry (qty 2) + free-text entry (qty 1) + checked Coca-Cola alt entry (qty 5)
+    const expiredEntry = (await (
+      await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "offer",
+          selectedOfferId: expiredCola.id,
+          quantity: 2,
+        }),
+      })
+    ).json()) as ShoppingListEntryDto;
+
+    const freeTextEntry = (await (
+      await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "free_text",
+          label: "cola",
+          quantity: 1,
+        }),
+      })
+    ).json()) as ShoppingListEntryDto;
+
+    const checkedEntry = (await (
+      await app.request("/api/shopping-list", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "offer",
+          selectedOfferId: altSodaOffer.id,
+          productId: colaProduct.id,
+          quantity: 5,
+        }),
+      })
+    ).json()) as ShoppingListEntryDto;
+    await app.request(`/api/shopping-list/${checkedEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ checked: true }),
+    });
+
+    // Reject invalid productId on Alternative Offer (400)
+    const badProductRes = await app.request(`/api/shopping-list/${expiredEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        selectedOfferId: altSodaOffer.id,
+        productId: "prod:not-in-offer",
+      }),
+    });
+    expect(badProductRes.status).toBe(400);
+
+    // Switch expired Coca-Cola to Alternative Offer with specific productId (does NOT merge with checkedEntry)
+    const switchedRes = await app.request(`/api/shopping-list/${expiredEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        selectedOfferId: altSodaOffer.id,
+        productId: colaProduct.id,
+      }),
+    });
+    expect(switchedRes.status).toBe(200);
+    const switched = (await switchedRes.json()) as ShoppingListEntryDto;
+    expect(switched).toMatchObject({
+      id: expiredEntry.id,
+      kind: "offer",
+      label: altSodaOffer.title,
+      quantity: 2,
+      checked: false,
+      selectedOfferId: altSodaOffer.id,
+      productId: colaProduct.id,
+    });
+
+    // Link free-text entry to the same (altSodaOffer, fantaProduct) -> different productId, stays separate
+    const fantaRes = await app.request(`/api/shopping-list/${freeTextEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        selectedOfferId: altSodaOffer.id,
+        productId: fantaProduct.id,
+      }),
+    });
+    expect(fantaRes.status).toBe(200);
+    const fantaEntry = (await fantaRes.json()) as ShoppingListEntryDto;
+    expect(fantaEntry.id).toBe(freeTextEntry.id);
+    expect(fantaEntry.productId).toBe(fantaProduct.id);
+    expect(fantaEntry.quantity).toBe(1);
+
+    // Switch fantaEntry to (altSodaOffer, colaProduct) -> merges into unchecked switched entry (qty 2 + 1 = 3)
+    const mergedRes = await app.request(`/api/shopping-list/${fantaEntry.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        selectedOfferId: altSodaOffer.id,
+        productId: colaProduct.id,
+      }),
+    });
+    expect(mergedRes.status).toBe(200);
+    const merged = (await mergedRes.json()) as ShoppingListEntryDto;
+    expect(merged).toMatchObject({
+      id: switched.id,
+      quantity: 3,
+      checked: false,
+      selectedOfferId: altSodaOffer.id,
+      productId: colaProduct.id,
+    });
+
+    // List now contains only the merged unchecked entry (qty 3) and the untouched checked entry (qty 5)
+    const listBody = (await (
+      await app.request("/api/shopping-list")
+    ).json()) as ShoppingListResponse;
+    expect(listBody.entries).toHaveLength(2);
+    expect(listBody.entries.map((e) => ({ id: e.id, qty: e.quantity, checked: e.checked }))).toEqual([
+      { id: switched.id, qty: 3, checked: false },
+      { id: checkedEntry.id, qty: 5, checked: true },
+    ]);
+
+    db.close();
+  });
 });

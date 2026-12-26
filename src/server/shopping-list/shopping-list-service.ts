@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import type {
   ClearShoppingListResponse,
   ClearShoppingListScope,
@@ -11,7 +11,11 @@ import type {
   UpdateShoppingListEntryRequest,
 } from "../../shared/types.js";
 import { productUnitPrice } from "../../shared/product-unit-price.js";
-import { type AppDatabase, getAffectedRows } from "../db/database.js";
+import {
+  type AppDatabase,
+  batchInChunks,
+  getAffectedRows,
+} from "../db/database.js";
 import { hydrateProductsAndCategories } from "../db/hydration.js";
 import {
   linkedProductIdsColumn,
@@ -389,6 +393,97 @@ export class ShoppingListService {
       patch.label !== undefined ? parseLabel(patch.label) : existing.label;
 
     const nowIso = this.clock().toISOString();
+
+    if (patch.selectedOfferId !== undefined) {
+      if (
+        typeof patch.selectedOfferId !== "string" ||
+        patch.selectedOfferId.trim().length === 0
+      ) {
+        throw new ShoppingListValidationError(
+          "selectedOfferId skal være angivet",
+        );
+      }
+      const selectedOfferId = patch.selectedOfferId.trim();
+
+      const offerRow = await this.db.db
+        .select({
+          id: offers.id,
+          title: offers.title,
+          linkedProductIdsJson: linkedProductIdsColumn,
+          categoryId: offers.categoryId,
+        })
+        .from(offers)
+        .where(eq(offers.id, selectedOfferId))
+        .get();
+
+      if (!offerRow) {
+        throw new ShoppingListNotFoundError(
+          `Tilbud ikke fundet: ${selectedOfferId}`,
+        );
+      }
+
+      const linkedProductIds = parseLinkedProductIds(
+        offerRow.linkedProductIdsJson,
+      );
+      const nextProductId = resolveEntryProductId(
+        linkedProductIds,
+        patch.productId,
+      );
+
+      if (!nextChecked) {
+        const duplicate = await this.db.db
+          .select()
+          .from(shoppingListEntries)
+          .where(
+            and(
+              ne(shoppingListEntries.id, id),
+              eq(shoppingListEntries.kind, "offer"),
+              eq(shoppingListEntries.selectedOfferId, offerRow.id),
+              nextProductId === null
+                ? isNull(shoppingListEntries.productId)
+                : eq(shoppingListEntries.productId, nextProductId),
+              eq(shoppingListEntries.checked, false),
+            ),
+          )
+          .get();
+
+        if (duplicate) {
+          await batchInChunks(this.db.db, [
+            this.db.db
+              .update(shoppingListEntries)
+              .set({
+                label: offerRow.title,
+                quantity: duplicate.quantity + nextQuantity,
+                categoryId: offerRow.categoryId,
+                updatedAt: nowIso,
+              })
+              .where(eq(shoppingListEntries.id, duplicate.id)),
+            this.db.db
+              .delete(shoppingListEntries)
+              .where(eq(shoppingListEntries.id, id)),
+          ]);
+
+          return this.hydrateSingleEntry(duplicate.id, context);
+        }
+      }
+
+      await this.db.db
+        .update(shoppingListEntries)
+        .set({
+          kind: "offer",
+          label: offerRow.title,
+          quantity: nextQuantity,
+          checked: nextChecked,
+          selectedOfferId: offerRow.id,
+          productId: nextProductId,
+          categoryId: offerRow.categoryId,
+          updatedAt: nowIso,
+        })
+        .where(eq(shoppingListEntries.id, id))
+        .run();
+
+      return this.hydrateSingleEntry(id, context);
+    }
 
     await this.db.db
       .update(shoppingListEntries)
